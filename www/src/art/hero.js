@@ -625,16 +625,19 @@ const POSES = {
     r.capRim = true;
     finish(r);
     // The far leg starts higher in the shorts and arches over the lead one;
-    // its shoe is hidden behind the lead shoe.
+    // its shoe is hidden behind the lead shoe. It comes down well inside
+    // that shoe's outline: two black edges that only just touch leave a
+    // hairline of paper between them.
     r.footF = r.footB = { x: 65, y: -13 + w * 0.5, a: -1.2 };
     r.kneeF = { x: 0, y: 3 };
     r.hipB = { x: 18, y: -40 };
-    r.kneeB = { x: 6, y: -33 };
-    // The far arm comes out from under his head to the cap. The near arm
-    // stays out of sight behind him.
-    r.shB = { x: -72, y: -11.5 };
-    r.handB = { x: -104, y: -9.5 + w * 0.5 };
-    r.elbowB = { x: 0, y: 1 };
+    r.kneeB = { x: 10, y: -33 };
+    // The far arm comes out from under his head to the cap, low enough to
+    // take in the cap's lower corner. The near arm stays out of sight
+    // behind him.
+    r.shB = { x: -72, y: -10 };
+    r.handB = { x: -104, y: -8 + w * 0.5 };
+    r.elbowB = { x: 0, y: 1.5 };
     r.capHand = true;
     r.shF = r.handF = { x: -57.5, y: -16 };
     r.elbowF = { x: 0, y: 0 };

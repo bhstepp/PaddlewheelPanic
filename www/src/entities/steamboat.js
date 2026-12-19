@@ -1,20 +1,36 @@
 // The Captain's sidewheel steamboat, chasing from the left edge.
 // Drawn in screen space; it slides further on as the Captain meter rises.
 // The Captain appears only as a dark silhouette in the wheelhouse.
+//
+// The boat is built like a wedding cake at the bow, so that even the little
+// of it that shows at a low meter reads as "the Captain's steamboat": the
+// prow, the tall white tiers, and on top the wheelhouse with the Captain
+// glaring out of it. As the meter rises the two black stacks slide on, then
+// the big paddle box.
 import { PALETTE as C } from "../art/palette.js";
-import { TAU, roundRect, fillStroke, puff } from "../art/draw.js";
-import { rng, cached, pen, brush, hatch, woodGrain } from "../art/ink.js";
+import { TAU, puff } from "../art/draw.js";
+import { LINE, cached, shape, cel, shapeCel, ink, rimShade, alpha } from "../art/ink.js";
+import { CONFIG } from "../config.js";
+import { captain, drawSmoke } from "./chaser.js";
 
 // Boat-local coordinates: x = 0 at the bow, y = 0 at the waterline.
 const BODY_X = 920;
 const BODY_Y = 440;
 const BODY_W = 960;
 const BODY_H = 480;
-const HX = -370; // wheelhouse left edge
+const DECK = -62; // the main deck
+const CABIN = { x0: -700, x1: -40, top: -150 }; // main cabin, on the deck
+const BOILER = { x0: -720, x1: -24, top: -164 }; // the deck over it (14 thick)
+const TEXAS = { x0: -610, x1: -50, top: -213 }; // upper cabin
+const ROOF = { x0: -624, x1: -38, top: -226 }; // its roof (13 thick)
+const HX = -178; // wheelhouse left edge
+const HOUSE = { w: 120, top: -312 }; // the wheelhouse stands on the roof
+const WIN = { x: HX + 10, y: -302, w: 100, h: 58 }; // the Captain's window
+const STACKS = [-240, -195]; // where update() makes the smoke
+const STK = { x: -266, y: -432, w: 98, h: 240, px: -217.5, py: ROOF.top + 13 }; // stack sprite box and its pivot
 const WX = -450; // paddlewheel hub
 const WY = -30;
 const R = 92;
-import { CONFIG } from "../config.js";
 
 export class Steamboat {
   constructor() {
@@ -73,420 +89,337 @@ export class Steamboat {
     const bx = this.bow;
     const W = CONFIG.waterY;
     const t = g.time;
+    const beat = g.beat ?? 0;
     const bob = Math.sin(t * 1.7) * 3;
 
     // Smoke behind the boat.
-    for (const p of this.smoke) {
-      ctx.globalAlpha = Math.max(0, 1 - p.life / 2.2) * 0.9;
-      puff(ctx, [[p.x, p.y, p.r], [p.x + p.r * 0.7, p.y + p.r * 0.2, p.r * 0.7]], p.life < 0.7 ? C.slate : C.ash, 1.5);
-    }
-    ctx.globalAlpha = 1;
+    drawSmoke(ctx, this.smoke, 2.2);
 
     ctx.save();
     ctx.translate(bx, W + bob);
+    // She rocks a little as she comes.
+    ctx.translate(-260, 0);
+    ctx.rotate(Math.sin(t * 1.7 + 1.3) * 0.006);
+    ctx.translate(260, 0);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+
+    // The stacks pump on the beat, behind everything else.
+    const stacks = cached("boat:stacks", STK.w, STK.h, paintStacks, 64);
+    ctx.save();
+    ctx.translate(STK.px, STK.py);
+    ctx.scale(1 - beat * 0.04, 1 + beat * 0.06);
+    ctx.drawImage(stacks.canvas, STK.x - STK.px, STK.y - STK.py, STK.w, STK.h);
+    ctx.restore();
+
     const body = cached("boat:body", BODY_W, BODY_H, paintBody, 64);
     ctx.drawImage(body.canvas, -BODY_X, -BODY_Y, BODY_W, BODY_H);
 
     // The Captain at the wheelhouse window.
     ctx.save();
-    roundRect(ctx, HX + 10, -290, 90, 50, 5);
+    ctx.beginPath();
+    ctx.rect(WIN.x + 2, WIN.y + 2, WIN.w - 4, WIN.h - 4);
     ctx.clip();
-    this.drawCaptain(ctx, HX + 58, -240, g);
+    this.drawCaptain(ctx, WIN.x + WIN.w / 2 - 2, WIN.y + WIN.h, g);
     ctx.restore();
+
+    // A toot of the whistle: a burst of steam.
     if (this.tootT > 0) {
-      const k = this.tootT / 0.7;
-      puff(ctx, [[HX + 93, -350 - (1 - k) * 30, 10 + (1 - k) * 18], [HX + 110, -360 - (1 - k) * 40, 8 + (1 - k) * 14]], C.paper, 2);
+      const k = 1 - this.tootT / 0.7;
+      const wx = HX + 101;
+      const wy = -358;
+      if (k < 0.55) {
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = LINE.small;
+        ctx.beginPath();
+        for (const a of [-2.2, -1.57, -0.94]) {
+          const r0 = 26 + k * 40;
+          ctx.moveTo(wx + Math.cos(a) * r0, wy + Math.sin(a) * r0);
+          ctx.lineTo(wx + Math.cos(a) * (r0 + 12), wy + Math.sin(a) * (r0 + 12));
+        }
+        ctx.stroke();
+      }
+      const grow = Math.min(1, k * 4) * Math.min(1, (1 - k) * 3);
+      puff(ctx, [[wx + 2, wy - 6 - k * 22, (10 + k * 12) * grow], [wx + 15 + k * 6, wy - 14 - k * 28, (8 + k * 9) * grow]], C.paper, LINE.small, C.ink, C.silver);
     }
+
+    // The Captain's pennant streams back from the jackstaff.
+    ctx.fillStyle = C.ink;
+    ctx.beginPath();
+    for (let i = 0; i <= 8; i++) {
+      const u = i / 8;
+      ctx.lineTo(-1 - u * 44, -203 + u * 12 + Math.sin(t * 9 - u * 4) * 4 * u);
+    }
+    for (let i = 8; i >= 0; i--) {
+      const u = i / 8;
+      ctx.lineTo(-1 - u * 44, -177 - u * 12 + Math.sin(t * 9 - u * 4) * 4 * u);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = C.paper;
+    ctx.beginPath();
+    ctx.arc(-13, -190 + Math.sin(t * 9 - 1.1) * 1.1, 4.2, 0, TAU);
+    ctx.fill();
 
     // Sidewheel: the wheel turns behind the paddle box.
     ctx.save();
     ctx.beginPath();
     ctx.arc(WX, WY, R + 6, 0, TAU);
     ctx.clip();
-    ctx.fillStyle = C.charcoal;
-    ctx.fillRect(WX - R - 6, WY - R - 6, 2 * R + 12, 2 * R + 12);
-    for (let i = 0; i < 10; i++) {
-      const a = this.wheel + (i * TAU) / 10;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      ctx.strokeStyle = C.ash;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
+    ctx.fillStyle = C.ink;
+    ctx.fillRect(WX - R - 6, WY - 12, 2 * R + 12, R + 18);
+    ctx.strokeStyle = C.silver;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = this.wheel + (i * TAU) / 8;
       ctx.moveTo(WX, WY);
-      ctx.lineTo(WX + ca * R, WY + sa * R);
-      ctx.stroke();
+      ctx.lineTo(WX + Math.cos(a) * (R - 8), WY + Math.sin(a) * (R - 8));
+    }
+    ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = this.wheel + (i * TAU) / 8;
+      if (Math.sin(a) < -0.2) continue; // behind the paddle box
       ctx.save();
-      ctx.translate(WX + ca * (R - 10), WY + sa * (R - 10));
+      ctx.translate(WX + Math.cos(a) * (R - 10), WY + Math.sin(a) * (R - 10));
       ctx.rotate(a);
-      roundRect(ctx, -12, -9, 24, 18, 3);
-      fillStroke(ctx, C.silver, 3);
+      ctx.beginPath();
+      ctx.rect(-13, -10, 26, 20);
+      ctx.fillStyle = C.paper;
+      ctx.fill();
+      ctx.strokeStyle = C.ink;
+      ctx.lineWidth = LINE.small;
+      ctx.stroke();
       ctx.restore();
     }
     ctx.restore();
     const box = cached("boat:box", 260, 140, paintPaddleBox, 64);
     ctx.drawImage(box.canvas, WX - 130, WY - 130, 260, 140);
 
-    // Foam at the bow and under the wheel.
-    ctx.fillStyle = C.paper;
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 2.5;
-    for (let i = 0; i < 6; i++) {
-      const fx = WX - R + i * 36 + Math.sin(t * 9 + i) * 6;
-      const fr = 12 + Math.sin(t * 11 + i * 2) * 4;
+    // Foam under the wheel and at the bow: a row of round bumps under one
+    // outline.
+    const pulse = 1 + beat * 0.12;
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.fillStyle = pass ? C.paper : C.ink;
+      const grow = pass ? 0 : 3.5;
       ctx.beginPath();
-      ctx.arc(fx, 4, fr, Math.PI, 0);
+      for (let i = 0; i < 6; i++) {
+        const fx = WX - R + 4 + i * 36 + Math.sin(t * 9 + i) * 6;
+        const fr = (13 + Math.sin(t * 11 + i * 2) * 4) * pulse + grow;
+        ctx.moveTo(fx + fr, 5);
+        ctx.arc(fx, 5, fr, 0, TAU);
+      }
+      for (let i = 0; i < 4; i++) {
+        const fx = 9 - i * 25 + Math.sin(t * 8 + i * 1.7) * 3;
+        const fr = ([6, 12, 15, 10][i] + Math.sin(t * 9 + i * 2.1) * 2.5) * pulse + grow;
+        ctx.moveTo(fx + fr, 6);
+        ctx.arc(fx, 6, fr, 0, TAU);
+      }
       ctx.fill();
-      ctx.stroke();
-    }
-    for (let i = 0; i < 3; i++) {
-      const fr = 10 + i * 6 + Math.sin(t * 8 + i) * 3;
-      ctx.beginPath();
-      ctx.arc(-30 - i * 26, 2, fr, Math.PI, 0);
-      ctx.fill();
-      ctx.stroke();
     }
     ctx.restore();
   }
 
+  // The Captain, swaying in time.
   drawCaptain(ctx, x, y, g) {
-    // Burly silhouette: broad shoulders, jowly head, peaked cap, pipe.
-    const sway = Math.sin(g.time * Math.PI * 2 * (CONFIG.bpm / 120)) * 2;
-    ctx.fillStyle = C.ink;
-    ctx.beginPath();
-    ctx.ellipse(x + sway * 0.5, y + 6, 40, 22, 0, Math.PI, 0);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(x + 2 + sway, y - 22, 17, 16, 0, 0, TAU);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(x + 17 + sway, y - 18, 8, 6, 0.2, 0, TAU);
-    ctx.fill();
-    // Cap.
-    ctx.beginPath();
-    ctx.moveTo(x - 16 + sway, y - 30);
-    ctx.lineTo(x - 12 + sway, y - 46);
-    ctx.lineTo(x + 18 + sway, y - 44);
-    ctx.lineTo(x + 22 + sway, y - 33);
-    ctx.lineTo(x + 34 + sway, y - 30);
-    ctx.lineTo(x + 18 + sway, y - 28);
-    ctx.closePath();
-    ctx.fill();
-    // Pipe.
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(x + 22 + sway, y - 14);
-    ctx.lineTo(x + 34 + sway, y - 10);
-    ctx.stroke();
-    ctx.fillRect(x + 31 + sway, y - 18, 7, 9);
-    // Glaring eye glint.
-    ctx.fillStyle = C.paper;
-    ctx.beginPath();
-    ctx.ellipse(x + 11 + sway, y - 26, 3, 1.6, -0.3, 0, TAU);
-    ctx.fill();
+    captain(ctx, x, y, g.time * (CONFIG.bpm / 120), 1.15);
   }
 }
 
 // ---------------------------------------------------------------- painted parts
 
-function paintBody(ctx) {
-  const r = rng(404);
-  ctx.translate(BODY_X, BODY_Y);
+function line(ctx, pts, w, color = C.ink) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = w;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.stroke();
+}
 
-  // Smokestacks with feathered crowns, hatched round shading and a brace.
-  for (const sx of [-240, -195]) {
-    const stack = new Path2D();
-    stack.rect(sx - 13, -400, 26, 190);
-    ctx.fillStyle = C.charcoal;
+// The two black stacks with their flared crowns, painted apart from the
+// body so they can pump on the beat.
+function paintStacks(ctx) {
+  ctx.translate(-STK.x, -STK.y);
+  ctx.lineJoin = "round";
+  // The spreader bar between them.
+  ctx.fillStyle = C.ink;
+  ctx.fillRect(STACKS[0], -346, STACKS[1] - STACKS[0], 6);
+  for (const sx of STACKS) {
+    const stack = shape.rect(sx - 14, -398, 28, 208);
+    ctx.fillStyle = C.ink;
     ctx.fill(stack);
-    ctx.save();
-    ctx.clip(stack);
-    ctx.fillStyle = C.ink;
-    ctx.fillRect(sx + 3, -400, 10, 190);
-    ctx.strokeStyle = C.slate;
-    ctx.lineWidth = 1.5;
+    // Crown: a flare with three round petals.
     ctx.beginPath();
-    ctx.moveTo(sx - 7, -396);
-    ctx.lineTo(sx - 7, -214);
-    ctx.stroke();
-    ctx.restore();
-    pen(ctx, [[sx - 13, -210], [sx - 13, -400], [sx + 13, -400], [sx + 13, -210]], r, { w: 3, amp: 0.6 });
-    ctx.fillStyle = C.paper;
-    ctx.fillRect(sx - 13, -340, 26, 6);
-    ctx.fillRect(sx - 13, -300, 26, 3);
-    // Crown.
-    ctx.beginPath();
-    for (let i = 0; i <= 8; i++) {
-      const px = sx - 24 + (48 * i) / 8;
-      ctx.lineTo(px, -404 - (i % 2 === 0 ? 22 : 6));
-    }
-    ctx.lineTo(sx + 17, -398);
-    ctx.lineTo(sx - 17, -398);
+    ctx.moveTo(sx - 14, -390);
+    ctx.lineTo(sx - 21, -410);
+    for (const k of [-1, 0, 1]) ctx.arc(sx + k * 14, -410, 7, Math.PI, 0);
+    ctx.lineTo(sx + 14, -390);
     ctx.closePath();
-    ctx.fillStyle = C.ink;
-    ctx.fill();
-    ctx.strokeStyle = C.slate;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-  }
-  brush(ctx, [[-240, -300], [-195, -300]], r, { w: 4, taper: 0.1 });
-  brush(ctx, [[-240, -360], [-215, -330], [-195, -360]], r, { w: 2, taper: 0.1 });
-
-  // Hull: planked, with a hatched belly and a white rub rail.
-  const hull = new Path2D();
-  hull.moveTo(-900, -62);
-  hull.lineTo(-40, -62);
-  hull.quadraticCurveTo(-4, -64, 10, -84);
-  hull.quadraticCurveTo(-4, -10, -50, 24);
-  hull.lineTo(-900, 24);
-  hull.closePath();
-  ctx.fillStyle = C.silver;
-  ctx.fill(hull);
-  ctx.save();
-  ctx.clip(hull);
-  for (let y = -56; y < 24; y += 11) woodGrain(ctx, -900, y, 920, 9, r, C.ash);
-  ctx.strokeStyle = C.slate;
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  for (let y = -51; y < 24; y += 11) {
-    ctx.moveTo(-900, y);
-    ctx.lineTo(0, y + 1);
-  }
-  ctx.stroke();
-  hatch(ctx, -900, -14, 930, 40, r, { gap: 3, lw: 1, color: C.slate, angle: -0.2 });
-  hatch(ctx, -900, 0, 930, 30, r, { gap: 3, lw: 1, color: C.charcoal, angle: 0.5 });
-  ctx.fillStyle = C.charcoal;
-  ctx.fillRect(-900, -36, 930, 10);
-  ctx.fillStyle = C.paper;
-  ctx.fillRect(-900, -58, 930, 4);
-  ctx.restore();
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 4.5;
-  ctx.stroke(hull);
-
-  // Main cabin: clapboard walls, arched windows, pilasters, shade under the eaves.
-  const cabin = new Path2D();
-  cabin.rect(-700, -150, 540, 90);
-  ctx.fillStyle = C.paper;
-  ctx.fill(cabin);
-  ctx.save();
-  ctx.clip(cabin);
-  ctx.strokeStyle = C.silver;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let y = -146; y < -60; y += 6) {
-    ctx.moveTo(-700, y);
-    ctx.lineTo(-160, y);
-  }
-  ctx.stroke();
-  hatch(ctx, -700, -150, 540, 18, r, { gap: 3, lw: 1, color: C.ash, angle: 0.1 });
-  ctx.restore();
-  for (let x = -680; x < -190; x += 42) {
-    ctx.beginPath();
-    ctx.moveTo(x, -82);
-    ctx.lineTo(x, -118);
-    ctx.arc(x + 11, -118, 11, Math.PI, 0);
-    ctx.lineTo(x + 22, -82);
-    ctx.closePath();
-    ctx.fillStyle = C.charcoal;
     ctx.fill();
     ctx.strokeStyle = C.ink;
     ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.strokeStyle = C.slate;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(x + 11, -128);
-    ctx.lineTo(x + 11, -82);
-    ctx.moveTo(x, -104);
-    ctx.lineTo(x + 22, -104);
-    ctx.stroke();
-    // Pilaster between windows.
-    ctx.fillStyle = C.silver;
-    ctx.fillRect(x + 28, -146, 6, 84);
-    ctx.strokeStyle = C.ash;
-    ctx.strokeRect(x + 28, -146, 6, 84);
+    // One sheen down the lit side, and two paper bands.
+    ctx.fillStyle = C.slate;
+    ctx.fill(shape.round(sx - 9.5, -376, 4.5, 176, 2.2));
+    ctx.fillStyle = C.paper;
+    ctx.fillRect(sx - 12, -389, 24, 8);
+    ctx.fillRect(sx - 12, -300, 24, 6);
   }
-  pen(ctx, [[-700, -60], [-700, -150], [-160, -150], [-160, -60]], r, { w: 3, amp: 0.6 });
-  // Overhanging deck with gingerbread scallops.
-  ctx.fillStyle = C.silver;
-  ctx.fillRect(-720, -162, 580, 14);
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(-720, -162, 580, 14);
-  ctx.fillStyle = C.paper;
-  ctx.lineWidth = 1.5;
-  for (let x = -716; x < -146; x += 16) {
-    ctx.beginPath();
-    ctx.arc(x + 8, -148, 7, 0, Math.PI);
-    ctx.fill();
-    ctx.stroke();
-  }
-  // Deck posts and railing at the bow.
-  for (let x = -150; x <= -40; x += 18) brush(ctx, [[x, -88], [x, -62]], r, { w: 2.4, taper: 0.1, amp: 0.3 });
-  brush(ctx, [[-152, -88], [-40, -88]], r, { w: 3, taper: 0.1, amp: 0.3 });
-  brush(ctx, [[-152, -76], [-40, -76]], r, { w: 1.8, taper: 0.1, amp: 0.3 });
-  // Bell on a post, and a pennant on the jackstaff.
-  ctx.fillStyle = C.charcoal;
-  ctx.fillRect(-92, -128, 6, 66);
-  ctx.beginPath();
-  ctx.moveTo(-101, -120);
-  ctx.quadraticCurveTo(-89, -148, -77, -120);
-  ctx.closePath();
-  ctx.fillStyle = C.ash;
-  ctx.fill();
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-  brush(ctx, [[0, -80], [-6, -170]], r, { w: 4, taper: 0.2 });
-  ctx.beginPath();
-  ctx.moveTo(-6, -170);
-  ctx.quadraticCurveTo(20, -166, 44, -160);
-  ctx.quadraticCurveTo(20, -154, -5, -148);
-  ctx.closePath();
-  ctx.fillStyle = C.paper;
-  ctx.fill();
-  ctx.stroke();
+}
 
-  // Upper (texas) deck.
-  const upper = new Path2D();
-  upper.rect(-610, -215, 330, 55);
-  ctx.fillStyle = C.paper;
-  ctx.fill(upper);
-  ctx.save();
-  ctx.clip(upper);
-  hatch(ctx, -610, -215, 330, 14, r, { gap: 3, lw: 1, color: C.ash, angle: 0.1 });
-  ctx.restore();
-  for (let x = -590; x < -300; x += 36) {
-    roundRect(ctx, x, -202, 20, 26, 5);
-    ctx.fillStyle = C.charcoal;
-    ctx.fill();
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-  }
-  pen(ctx, [[-610, -160], [-610, -215], [-280, -215], [-280, -160]], r, { w: 3, amp: 0.6 });
-  ctx.fillStyle = C.silver;
-  ctx.fillRect(-625, -226, 360, 13);
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(-625, -226, 360, 13);
-  // Upper railing.
-  for (let x = -270; x <= -170; x += 14) brush(ctx, [[x, -184], [x, -162]], r, { w: 2, taper: 0.1, amp: 0.3 });
-  brush(ctx, [[-272, -184], [-168, -184]], r, { w: 2.5, taper: 0.1, amp: 0.3 });
+// Everything that does not move: hull, cabins, decks, wheelhouse.
+function paintBody(ctx) {
+  ctx.translate(BODY_X, BODY_Y);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
 
-  // Wheelhouse with a big window (the Captain is drawn live).
-  const house = new Path2D();
-  roundRectPath(house, HX, -300, 110, 76, 6);
-  ctx.fillStyle = C.silver;
-  ctx.fill(house);
-  ctx.save();
-  ctx.clip(house);
-  hatch(ctx, HX + 70, -300, 40, 76, r, { gap: 3, lw: 1, color: C.ash, angle: 1.2 });
-  ctx.restore();
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 3.5;
-  ctx.stroke(house);
-  roundRect(ctx, HX + 10, -290, 90, 50, 5);
+  // Main cabin: a paper wall in the shadow of the deck above, with a row
+  // of dark arched doorways.
+  const cabin = shape.rect(CABIN.x0, CABIN.top, CABIN.x1 - CABIN.x0, DECK - CABIN.top + 6);
   ctx.fillStyle = C.paper;
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  // Domed roof, finial, and a steam whistle.
-  ctx.beginPath();
-  ctx.moveTo(HX - 10, -300);
-  ctx.quadraticCurveTo(HX + 55, -336, HX + 120, -300);
-  ctx.closePath();
+  ctx.fill(cabin);
+  ctx.fillStyle = C.silver;
+  ctx.fillRect(CABIN.x0, CABIN.top, CABIN.x1 - CABIN.x0, 22);
   ctx.fillStyle = C.ink;
-  ctx.fill();
-  ctx.strokeStyle = C.slate;
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  for (let x = HX; x < HX + 112; x += 10) {
-    ctx.moveTo(x, -302);
-    ctx.lineTo(HX + 55, -330);
+  for (let cx = CABIN.x1 - 40; cx > CABIN.x0 + 24; cx -= 66) {
+    ctx.beginPath();
+    ctx.moveTo(cx - 17, DECK + 2);
+    ctx.lineTo(cx - 17, -105);
+    ctx.arc(cx, -105, 17, Math.PI, 0);
+    ctx.lineTo(cx + 17, DECK + 2);
+    ctx.closePath();
+    ctx.fill();
   }
+  ink(ctx, cabin, LINE.big);
+
+  // Hull: paper above, a silver strake, and a black boot along the water.
+  const hull = new Path2D();
+  hull.moveTo(-906, DECK);
+  hull.lineTo(-58, DECK);
+  hull.quadraticCurveTo(-14, DECK - 2, 10, -96);
+  hull.quadraticCurveTo(20, -104, 22, -90);
+  hull.quadraticCurveTo(20, -30, -16, 8);
+  hull.quadraticCurveTo(-32, 24, -62, 26);
+  hull.lineTo(-906, 26);
+  hull.closePath();
+  ctx.fillStyle = C.paper;
+  ctx.fill(hull);
+  ctx.save();
+  ctx.clip(hull);
+  ctx.fillStyle = C.silver;
+  ctx.fillRect(-910, -34, 940, 20);
+  ctx.fillStyle = C.ink;
+  ctx.fillRect(-910, -18, 940, 50);
+  ctx.restore();
+  ink(ctx, hull, LINE.big);
+  // The anchor, hung at the bow.
+  line(ctx, [[-13, -51], [-13, -31]], 4);
+  line(ctx, [[-20, -47], [-6, -47]], 3.5);
+  ctx.beginPath();
+  ctx.moveTo(-24, -38);
+  ctx.quadraticCurveTo(-13, -22, -2, -38);
+  ctx.lineWidth = 4.5;
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(HX + 55, -322, 7, 0, TAU);
-  ctx.fillStyle = C.paper;
-  ctx.fill();
-  ctx.strokeStyle = C.ink;
+  ctx.arc(-13, -55.5, 4, 0, TAU);
   ctx.lineWidth = 3;
   ctx.stroke();
-  roundRect(ctx, HX + 88, -334, 10, 26, 3);
-  ctx.fillStyle = C.ash;
-  ctx.fill();
-  ctx.stroke();
+
+  // The boiler deck over the cabin, trimmed with gingerbread scallops.
+  ctx.fillStyle = C.paper;
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.detail;
+  for (let x = BOILER.x1 - 20; x > BOILER.x0 + 8; x -= 27) {
+    ctx.beginPath();
+    ctx.arc(x, BOILER.top + 13, 11, 0, Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  shapeCel(ctx, shape.round(BOILER.x0, BOILER.top, BOILER.x1 - BOILER.x0, 14, 5), { fill: C.silver, shade: C.ash, depth: 4 });
+
+  // The texas: paper again, a shadow under its roof, square windows.
+  const texas = shape.rect(TEXAS.x0, TEXAS.top, TEXAS.x1 - TEXAS.x0, BOILER.top - TEXAS.top + 2);
+  ctx.fillStyle = C.paper;
+  ctx.fill(texas);
+  ctx.fillStyle = C.silver;
+  ctx.fillRect(TEXAS.x0, TEXAS.top, TEXAS.x1 - TEXAS.x0, 12);
+  ctx.fillStyle = C.ink;
+  for (let x = TEXAS.x1 - 46; x > TEXAS.x0 + 14; x -= 58) ctx.fill(shape.round(x - 12, -200, 24, 26, 5));
+  ink(ctx, texas, LINE.big);
+  // A simple rail along the roof, aft of the stacks.
+  for (let x = -276; x > ROOF.x0 + 10; x -= 41) line(ctx, [[x, ROOF.top], [x, ROOF.top - 22]], LINE.small);
+  line(ctx, [[-272, ROOF.top - 22], [ROOF.x0 + 14, ROOF.top - 22]], LINE.prop);
+  shapeCel(ctx, shape.round(ROOF.x0, ROOF.top, ROOF.x1 - ROOF.x0, 13, 5), { fill: C.silver, shade: C.ash, depth: 4 });
+
+  // The wheelhouse: a steam whistle behind a dark dome with a paper finial,
+  // and the window the Captain glares out of (he is drawn live, over the
+  // glass).
+  shapeCel(ctx, shape.round(HX + 96, -352, 10, 28, 3), { fill: C.silver, shade: C.ash, depth: 3, line: LINE.small });
+  ctx.fillStyle = C.ink;
+  ctx.fill(shape.round(HX + 92, -358, 18, 8, 3));
+  const dome = new Path2D();
+  dome.moveTo(HX - 8, HOUSE.top + 2);
+  dome.quadraticCurveTo(HX + 60, HOUSE.top - 64, HX + HOUSE.w + 8, HOUSE.top + 2);
+  dome.closePath();
+  cel(ctx, dome, { fill: C.ink, light: C.slate, bounds: [HX - 8, HOUSE.top - 31, HOUSE.w + 16, 33], depth: 9, gap: 5 });
+  ink(ctx, dome, LINE.small);
+  shapeCel(ctx, shape.oval(HX + 60, HOUSE.top - 35, 7.5), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.small });
+  const house = shape.round(HX, HOUSE.top, HOUSE.w, ROOF.top - HOUSE.top + 2, 6);
+  shapeCel(ctx, house, { fill: C.paper, shade: C.silver, depth: 8, line: LINE.big });
+  shapeCel(ctx, shape.round(WIN.x, WIN.y, WIN.w, WIN.h, 6), { fill: C.silver });
+  shapeCel(ctx, shape.round(HX - 11, HOUSE.top - 5, HOUSE.w + 22, 11, 4.5), { fill: C.silver, shade: C.ash, depth: 3.5 });
+
+  // Jackstaff at the bow (the pennant is drawn live).
+  line(ctx, [[9, -94], [1, -206]], LINE.big);
+  shapeCel(ctx, shape.oval(1, -210, 5.5), { fill: C.paper, line: LINE.small });
 }
 
-function roundRectPath(p, x, y, w, h, rr) {
-  p.moveTo(x + rr, y);
-  p.arcTo(x + w, y, x + w, y + h, rr);
-  p.arcTo(x + w, y + h, x, y + h, rr);
-  p.arcTo(x, y + h, x, y, rr);
-  p.arcTo(x, y, x + w, y, rr);
-  p.closePath();
-}
-
-// The sunburst paddle box, drawn over the turning wheel.
+// The sunburst paddle box, drawn over the turning wheel. Painted in a
+// 260 x 140 box with the wheel's hub at (130, 130).
 function paintPaddleBox(ctx) {
-  const r = rng(505);
   ctx.translate(130, 130);
+  ctx.lineJoin = "round";
   const cy = -10;
+  const RB = R + 14;
   const box = new Path2D();
-  box.moveTo(-R - 14, cy);
-  box.arc(0, cy, R + 14, Math.PI, 0);
+  box.moveTo(-RB, cy);
+  box.arc(0, cy, RB, Math.PI, 0);
   box.closePath();
+  box.bounds = [-RB, cy - RB, RB * 2, RB];
   ctx.fillStyle = C.silver;
   ctx.fill(box);
-  ctx.save();
-  ctx.clip(box);
-  for (let i = 0; i < 10; i++) {
-    const a0 = Math.PI + (i * Math.PI) / 10;
-    const a1 = Math.PI + ((i + 1) * Math.PI) / 10;
-    if (i % 2 === 0) {
-      ctx.beginPath();
-      ctx.moveTo(0, cy);
-      ctx.arc(0, cy, R + 14, a0, a1);
-      ctx.closePath();
-      ctx.fillStyle = C.paper;
-      ctx.fill();
-    }
-  }
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  for (let i = 1; i < 10; i++) {
-    const a = Math.PI + (i * Math.PI) / 10;
-    ctx.moveTo(Math.cos(a) * 30, cy + Math.sin(a) * 30);
-    ctx.lineTo(Math.cos(a) * (R + 14), cy + Math.sin(a) * (R + 14));
-  }
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.rect(R * 0.2, cy - R - 20, R, R + 20);
-  ctx.clip();
-  hatch(ctx, 0, cy - R - 20, R + 20, R + 20, r, { gap: 3, lw: 1, color: C.ash, angle: 1.1 });
-  ctx.restore();
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 4.5;
-  ctx.stroke(box);
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(0, cy, R + 4, Math.PI, 0);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, cy, 28, Math.PI, 0);
-  ctx.closePath();
+  // Seven rays, every other one paper.
   ctx.fillStyle = C.paper;
-  ctx.fill();
-  ctx.lineWidth = 3.5;
-  ctx.stroke();
+  for (let i = 0; i < 7; i += 2) {
+    ctx.beginPath();
+    ctx.moveTo(0, cy);
+    ctx.arc(0, cy, RB - 13, Math.PI + (i * Math.PI) / 7, Math.PI + ((i + 1) * Math.PI) / 7);
+    ctx.closePath();
+    ctx.fill();
+  }
+  rimShade(ctx, box, alpha(C.ink, 0.2), 8, 10);
+  // The rim of the box.
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.detail;
   ctx.beginPath();
-  ctx.arc(0, cy, 10, Math.PI, 0);
-  ctx.closePath();
+  ctx.arc(0, cy, RB - 13, Math.PI, 0);
+  ctx.stroke();
+  ink(ctx, box, LINE.big);
+  // Hub.
+  const hub = new Path2D();
+  hub.moveTo(-30, cy);
+  hub.arc(0, cy, 30, Math.PI, 0);
+  hub.closePath();
+  shapeCel(ctx, hub, { fill: C.paper });
   ctx.fillStyle = C.ink;
+  ctx.beginPath();
+  ctx.arc(0, cy, 13, Math.PI, 0);
+  ctx.closePath();
   ctx.fill();
+  // The guard along its foot.
+  shapeCel(ctx, shape.round(-RB - 6, cy - 5, RB * 2 + 12, 12, 4.5), { fill: C.silver, shade: C.ash, depth: 4 });
 }

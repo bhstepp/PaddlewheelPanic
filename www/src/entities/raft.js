@@ -1,6 +1,6 @@
 // Rafts drift slowly up and down the river current.
 import { PALETTE as C } from "../art/palette.js";
-import { rng, cached, pen, hatch } from "../art/ink.js";
+import { LINE, cached, shape, cel, shapeCel, ink, rope } from "../art/ink.js";
 
 export class Raft {
   constructor(o) {
@@ -30,77 +30,55 @@ export class Raft {
   }
 
   draw(ctx) {
-    const spr = cached(`raft:${this.w}:${this.baseX}`, this.w + 12, this.h + 12, (c) => paintRaft(c, this.w, this.baseX));
+    // Two variants, picked by where the raft starts.
+    const odd = Math.abs(Math.round(this.baseX)) % 2;
+    const spr = cached(`raft:${this.w}:${odd}`, this.w + 12, this.h + 12, (c) => paintRaft(c, this.w, odd));
     ctx.drawImage(spr.canvas, this.x - 6, this.y - 6, spr.w, spr.h);
   }
 }
 
-function paintRaft(ctx, w, seed) {
-  const r = rng(seed);
+// A raft of fat logs, seen from the side and a little from above: the
+// paper tops of the logs you stand on, one big silver log across the front
+// with its cut end showing, and two rope lashings.
+function paintRaft(ctx, w, odd) {
   ctx.translate(6, 6);
-  // Back row of logs.
-  const back = new Path2D();
-  back.roundRect ? back.roundRect(4, 9, w - 8, 24, 12) : back.rect(4, 9, w - 8, 24);
-  ctx.fillStyle = C.ash;
-  ctx.fill(back);
-  ctx.save();
-  ctx.clip(back);
-  hatch(ctx, 0, 9, w, 24, r, { gap: 3, lw: 1, color: C.slate, angle: 0.1 });
-  ctx.restore();
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 2.5;
-  ctx.stroke(back);
-  // Front log with bark texture and cut ends.
+  // The deck: the tops of two logs behind the front one, of uneven length.
+  const far = shape.round(odd ? 2 : 10, 0, w - 12, 13, 6.5);
+  const mid = shape.round(odd ? 10 : 0, 7, w - 10, 13, 6.5);
+  shapeCel(ctx, far, { fill: C.paper });
+  shapeCel(ctx, mid, { fill: C.paper });
+
+  // The front log: round at the far end, its cut face at the near end.
+  const y0 = 13;
+  const lh = 25;
+  const cy = y0 + lh / 2;
+  const fx = w - 9; // centre of the cut face
   const log = new Path2D();
-  log.roundRect ? log.roundRect(0, 0, w, 22, 11) : log.rect(0, 0, w, 22);
-  ctx.fillStyle = C.silver;
-  ctx.fill(log);
-  ctx.save();
-  ctx.clip(log);
-  ctx.strokeStyle = C.slate;
-  ctx.lineWidth = 1.1;
+  log.moveTo(lh / 2, y0);
+  log.lineTo(fx, y0);
+  log.ellipse(fx, cy, 7.5, lh / 2, 0, -Math.PI / 2, Math.PI / 2);
+  log.lineTo(lh / 2, y0 + lh);
+  log.arc(lh / 2, cy, lh / 2, Math.PI / 2, -Math.PI / 2);
+  log.closePath();
+  cel(ctx, log, { fill: C.silver, shade: C.ash, depth: 8, bounds: [0, y0, w, lh] });
+  // One shine along the top of the log.
+  ctx.strokeStyle = C.paper;
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
   ctx.beginPath();
-  for (let i = 0; i < w / 6; i++) {
-    const x = r.range(12, w - 16);
-    const y = r.range(4, 18);
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + r.range(8, 22), y + r.range(-1.5, 1.5));
-  }
+  ctx.moveTo(lh * 0.5, y0 + 7);
+  ctx.lineTo(w * 0.2, y0 + 7);
+  ctx.moveTo(w * 0.36, y0 + 7);
+  ctx.lineTo(w * 0.64, y0 + 7);
   ctx.stroke();
-  hatch(ctx, 0, 12, w, 10, r, { gap: 2.6, lw: 0.9, color: C.slate, angle: 0.2 });
-  ctx.fillStyle = C.paper;
-  ctx.fillRect(10, 3, w - 20, 3);
-  ctx.restore();
-  pen(ctx, [[11, 0], [w - 11, 0]], r, { w: 3.5, amp: 0.5 });
-  pen(ctx, [[11, 22], [w - 11, 22]], r, { w: 3.5, amp: 0.5 });
-  for (const ex of [11, w - 11]) {
-    ctx.beginPath();
-    ctx.arc(ex, 11, 10, 0, Math.PI * 2);
-    ctx.fillStyle = C.paper;
-    ctx.fill();
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.strokeStyle = C.ash;
-    ctx.lineWidth = 1.1;
-    for (const rr of [3, 6]) {
-      ctx.beginPath();
-      ctx.arc(ex, 11, rr, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-  }
-  // Rope lashings.
-  for (const lx of [w * 0.28, w * 0.72]) {
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(lx - 5, -1);
-    ctx.lineTo(lx + 5, 31);
-    ctx.moveTo(lx + 5, -1);
-    ctx.lineTo(lx - 5, 31);
-    ctx.stroke();
-    ctx.strokeStyle = C.silver;
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
+  ink(ctx, log);
+  // The cut face with one growth ring.
+  const face = shape.oval(fx, cy, 7.5, lh / 2);
+  shapeCel(ctx, face, { fill: C.paper });
+  ink(ctx, shape.oval(fx, cy, 2.6, 5), LINE.thin);
+
+  // Rope lashings round the whole bundle.
+  for (const lx of [w * 0.27, w * 0.73]) {
+    rope(ctx, [[lx - 3, 2], [lx + 3.5, 19], [lx - 2, y0 + lh]], 6, { core: C.paper });
   }
 }

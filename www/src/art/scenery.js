@@ -11,15 +11,18 @@
 //           camera is a little darker than the one behind it. Behind the
 //           play band (y 280..600) everything stays between silver and ash.
 //           Paper and ink belong to the playfield: back here paper is only
-//           the sun, the clouds, the wave dashes and the lighthouse stripe,
-//           and nothing is darker than ash (the distant boat's stacks come
-//           closest) until the near water at the bottom of the frame.
+//           the sun, the clouds, the gulls, the wave dashes and the
+//           lighthouse stripe, and never one long unbroken line (on the
+//           playfield that marks a surface to land on). Nothing is darker
+//           than ash (the distant boat's stacks come closest) but the
+//           gulls' wing tips, until the near water at the bottom of the
+//           frame.
 //   Line    None. Shapes are told apart by tone alone.
 //   Detail  Few, big, round shapes with empty space between them. A house
 //           is a wall, a roof and two windows; a tree is a blob on a stick.
 import { PALETTE as C } from "./palette.js";
 import { CONFIG } from "../config.js";
-import { TAU, rng, makeLayer, layerRes, shape, cel, tone } from "./ink.js";
+import { TAU, LINE, rng, makeLayer, layerRes, shape, cel, shadowDir, tone } from "./ink.js";
 import { W, H, periodic, paintSky, sunDisc } from "./themes/common.js";
 
 const WATER = CONFIG.waterY;
@@ -61,9 +64,17 @@ const SAIL = tone(4.6);
 const NEAR_WATER = C.slate;
 const DEEP_WATER = tone(1.45);
 const NEAR_WAVES = [tone(3.2), tone(2.55), tone(2.2)]; // wave lines, top row to bottom
+const NEAR_RIM = tone(3.8); // the near water's edge: lighter than the river behind it, well short of paper
 const POST = C.ink;
 const POST_LIT = C.charcoal;
 const POST_TRIM = tone(2.7);
+// The gull in flight has two finishes. In the sky it is part of the backdrop:
+// flat tones and no line. Taking off from a bollard it is a playfield thing:
+// paper and silver under one ink outline.
+// (`gape` is half the height of the beak at its root: the ink outline hides
+// the root, so the playfield beak starts out stouter.)
+const SKY_GULL = { body: C.paper, belly: tone(3.65), wing: tone(3.3), farWing: C.ash, tip: tone(2.3), beak: C.ash, gape: 2.9, line: null };
+const INK_GULL = { body: C.paper, belly: C.silver, wing: C.silver, farWing: C.ash, tip: C.ink, beak: C.ink, gape: 4.4, line: C.ink };
 
 const BANDS = [
   // top, bottom, parallax; fill; swell: height of the rolling top edge (the
@@ -659,71 +670,157 @@ function drawGulls(ctx, camX, g) {
   }
 }
 
-// A seagull in flight, flying right: a bold little paper bird with dark
-// wing tips. flap is -1..1 (wings down..up). `far` draws the soft version
-// for the sky (a thin slate line); without it the gull is a playfield thing
-// with an ink outline.
+// A seagull in flight, flying right: a plump paper bird with grey wings and
+// dark wing tips. flap is -1..1 (wings down..up). `far` draws the backdrop
+// version for the sky (flat tones, no line); without it the gull is a
+// playfield thing, the same shapes under one ink outline.
 export function gull(ctx, x, y, s, flap, far = false) {
-  const dark = far ? C.slate : C.ink;
-  const lw = (far ? 2 : 3) / s;
+  const look = far ? SKY_GULL : INK_GULL;
+  const lw = LINE.small / s; // the same width on screen at any size
+  const body = birdPath();
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
-  ctx.strokeStyle = dark;
-  wing(ctx, 5, -1.5, 1, -18 * flap, lw, dark); // the far wing
-  // Tail, body and head as one silhouette, outlined from behind.
+  if (look.line) {
+    // One outline round the whole bird: every part is stroked at twice the
+    // width before any part is filled. The fills then cover the inner half
+    // of each stroke, and every line that would cross another part.
+    ctx.strokeStyle = look.line;
+    ctx.lineWidth = lw * 2;
+    traceWing(ctx, FAR_WING, flap);
+    ctx.stroke();
+    ctx.stroke(body);
+    traceWing(ctx, NEAR_WING, flap);
+    ctx.stroke();
+  }
+  wing(ctx, FAR_WING, flap, look.farWing, look, lw);
+  // The beak, behind the head so the head stays round. A stroke of its own
+  // colour rounds its corners.
+  ctx.fillStyle = look.beak;
+  ctx.strokeStyle = look.beak;
+  ctx.lineWidth = far ? 0.8 : 1.6;
   ctx.beginPath();
-  ctx.moveTo(-7, -1);
-  ctx.lineTo(-19, -3);
-  ctx.lineTo(-16, 5);
+  ctx.moveTo(13, -2.7 - look.gape);
+  ctx.lineTo(22.2, -2.6);
+  ctx.lineTo(13, -2.7 + look.gape);
   ctx.closePath();
-  ctx.moveTo(10, 2);
-  ctx.ellipse(-1, 2, 11, 6, -0.12, 0, TAU);
-  ctx.moveTo(15, -3);
-  ctx.arc(10, -3, 5, 0, TAU);
-  ctx.lineWidth = lw * 2;
+  ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = C.paper;
-  ctx.fill();
-  // Beak and eye.
-  ctx.fillStyle = dark;
-  ctx.beginPath();
-  ctx.moveTo(14, -5);
-  ctx.lineTo(22, -2.2);
-  ctx.lineTo(14, 0);
-  ctx.closePath();
-  ctx.fill();
+  // The body, with one shadow crescent along its lower right. (Shaded by
+  // hand: cel() keeps a margin from the lit edge that is too wide for a
+  // shape this small.)
+  ctx.fillStyle = look.belly;
+  ctx.fill(body);
+  ctx.save();
+  ctx.clip(body);
+  const [sx, sy] = shadowDir(ctx);
+  ctx.translate(-sx * 2.2, -sy * 2.2);
+  ctx.fillStyle = look.body;
+  ctx.fill(body);
+  ctx.restore();
   if (!far) {
+    ctx.fillStyle = look.tip;
     ctx.beginPath();
-    ctx.arc(11.4, -4.2, 1.4, 0, TAU);
+    ctx.arc(11.8, -4.4, 1.5, 0, TAU); // the eye
     ctx.fill();
   }
-  wing(ctx, 1, 0, -6, -23 * flap, lw, dark); // the near wing
+  wing(ctx, NEAR_WING, flap, look.wing, look, lw);
   ctx.restore();
 }
 
-// One wing: a curved blade from the shoulder at (x, y) to a tip (tx, ty)
-// from there, with a dark tip.
-function wing(ctx, x, y, tx, ty, lw, dark) {
-  const bow = ty * 0.5;
+// Body and head as one silhouette: a teardrop running back to a blunt tail,
+// and a ball on its front. Both are wound the same way, so the fill covers
+// the part where they overlap.
+let bird = null;
+function birdPath() {
+  if (bird) return bird;
+  bird = new Path2D();
+  bird.moveTo(-19.5, 1.1);
+  bird.bezierCurveTo(-12, -1.6, -6, -4.6, 0, -4.6);
+  bird.bezierCurveTo(6.5, -4.6, 11, -1.5, 11, 2.2);
+  bird.bezierCurveTo(11, 6, 6, 8.6, -0.5, 8.6);
+  bird.bezierCurveTo(-7, 8.6, -13, 6.6, -19.2, 3.7);
+  bird.closePath();
+  bird.moveTo(15.4, -3);
+  bird.arc(10, -3, 5.4, 0, TAU);
+  return bird;
+}
+
+// The two wings: the shoulder (x, y) when the wing is raised, how far it
+// tucks down into the body in mid-stroke, the wing's length, and how many
+// degrees it swings ahead of the other wing at the top and bottom of the
+// stroke. The far wing hides behind the near one in mid-stroke and opens
+// away from it as the pair rises, into a V.
+const NEAR_WING = { x: 0.5, y: 0.5, tuck: 1.2, len: 25, open: 0 };
+const FAR_WING = { x: 3.5, y: -0.5, tuck: 1.7, len: 21, open: 22 };
+const WING_LEAN = 30; // how far back from upright a raised wing leans, degrees
+const WING_TIP = 0.74; // the dark tip starts this far along the wing
+
+// Move the context into a wing's own frame: the shoulder at the origin, +x
+// along the wing, +y toward its leading edge. Returns the wing's length as
+// drawn. A wing swings between up and down through "straight back", where
+// it is shortest: seen from the side, a wing in mid-stroke points at the
+// viewer. The caller saves and restores.
+function wingFrame(ctx, w, flap) {
+  const up = Math.min(1, Math.abs(flap));
+  const back = ((WING_LEAN + (90 - WING_LEAN) * (1 - up) - w.open * up * up) * Math.PI) / 180; // from upright toward the tail
+  ctx.translate(w.x, w.y + w.tuck * (1 - up));
+  if (flap < 0) ctx.scale(1, -1); // the down stroke is the up stroke mirrored
+  ctx.rotate(-Math.PI / 2 - back);
+  return w.len * (0.56 + 0.44 * up);
+}
+
+// Trace a wing in its own frame: a leaf with a round root on the shoulder
+// (no straight base to show as a line across the body), widest a third of
+// the way out, its tip swept back as the wing opens.
+function leaf(ctx, len, flap) {
+  const up = Math.min(1, Math.abs(flap));
+  const k = 0.78 + 0.22 * up; // slimmer in mid-stroke
+  const root = 3.8 * k;
+  const wide = 5.4 * k;
+  const slim = 2.4 * k;
+  const sweep = 0.22 * len * up;
   ctx.beginPath();
-  ctx.moveTo(x + 5, y);
-  ctx.quadraticCurveTo(x + 7 + tx * 0.4, y + bow * 1.3, x + tx, y + ty);
-  ctx.quadraticCurveTo(x - 7 + tx * 0.5, y + bow * 0.7, x - 6, y + 1.5);
+  ctx.moveTo(0, root);
+  ctx.bezierCurveTo(len * 0.3, wide - sweep * 0.1, len * 0.78, slim - sweep * 0.62, len, -sweep);
+  ctx.bezierCurveTo(len * 0.78, -slim - sweep * 0.62, len * 0.3, -wide - sweep * 0.1, 0, -root);
+  ctx.arc(0, 0, root, -Math.PI / 2, Math.PI / 2, true);
   ctx.closePath();
-  ctx.lineWidth = lw * 2;
-  ctx.stroke();
-  ctx.fillStyle = C.paper;
+}
+
+// Leave a wing's outline on the current path, for the caller to stroke.
+function traceWing(ctx, w, flap) {
+  ctx.save();
+  leaf(ctx, wingFrame(ctx, w, flap), flap);
+  ctx.restore();
+}
+
+// Fill one wing: the leaf in its own tone, the tip dark.
+function wing(ctx, w, flap, fill, look, lw) {
+  ctx.save();
+  const len = wingFrame(ctx, w, flap);
+  leaf(ctx, len, flap);
+  ctx.fillStyle = fill;
   ctx.fill();
-  // The tip: the outer third of the blade.
   ctx.save();
   ctx.clip();
-  ctx.fillStyle = dark;
-  ctx.beginPath();
-  ctx.arc(x + tx, y + ty, Math.abs(ty) * 0.36, 0, TAU);
-  ctx.fill();
+  ctx.fillStyle = look.tip;
+  ctx.fillRect(len * WING_TIP, -16, len, 32);
+  ctx.restore();
+  if (look.line) {
+    // The tip and the outline round it are the same ink. Run the line along
+    // the tip's edge once more, or the wing's own tone shows between the
+    // two as a hairline.
+    ctx.beginPath();
+    ctx.rect(len * WING_TIP, -16, len, 32);
+    ctx.clip();
+    leaf(ctx, len, flap);
+    ctx.strokeStyle = look.tip;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -772,9 +869,11 @@ export function drawForeground(ctx, camX, g) {
       dash(ctx, cell * sp - off + hsh * sp * 0.6, y0 + (hsh - 0.5) * 10, len, 3.6 + row * 0.5, NEAR_WAVES[row]);
     }
   }
-  // The surface: one crisp paper line.
-  ctx.strokeStyle = C.paper;
-  ctx.lineWidth = 3;
+  // The rim of the near water: one quiet line, lighter than the river
+  // behind it. Not paper: an unbroken paper line reads as a ledge to land on,
+  // and this one runs under every gap and every raft.
+  ctx.strokeStyle = NEAR_RIM;
+  ctx.lineWidth = 2.5;
   ctx.lineCap = "round";
   ctx.beginPath();
   swellLine(ctx, WATER + 8, camX, 2.5, 0.03, t * 3, 1.5, 0.011, -t * 1.7);

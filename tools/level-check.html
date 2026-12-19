@@ -2,8 +2,9 @@
 <body style="margin:24px;background:#f8f6f0;color:#171614;font:15px/1.5 Georgia,serif">
 <h1 style="font-size:22px">Level check</h1>
 <p style="max-width:60em">The planning bot plays every level and a week of daily matinees; each must be won.
-For every input a run needs it also measures how much earlier or later that input could have come.
-The narrowest of those windows says how fair a level is, and inputs per minute how busy.</p>
+For every input a run needs it also measures how much earlier or later that input could have come and still done its job.
+The narrowest of those windows says how fair a level is, and inputs per minute how busy.
+A window is a lower bound: outside it an input may still do no harm.</p>
 <pre id="out" style="font:12px/1.5 ui-monospace,Menlo,Consolas,monospace">Running…</pre>
 <script type="module">
 // ?levels=2-1,2-2   check only these levels        ?daily=0   skip the matinees

@@ -1094,6 +1094,13 @@ class Planner {
   // seen late. Nothing is added for what lies beyond; `limit` says which of
   // the two it was ("input" or "now").
   //
+  // The window is the time in which the input does its job. A time at which
+  // it no longer gets the hero past the failure it is for is outside it, even
+  // where no harm comes of the input and making it again would still save
+  // the run (a press in the air, say, too long before landing to count). So
+  // the window says how exactly an input has to be timed, and is a lower
+  // bound on the times a run could still recover from.
+  //
   // Times at which the input needs no follow-up at all are counted first; if
   // they make a comfortable window, that is the answer. Otherwise times that
   // need a follow-up input count too. That follow-up must not hinge on one
@@ -1592,8 +1599,11 @@ export const lab = { effort: () => work, Sim, Prefix, Planner, Witness, tick, ro
  *   kinds          those inputs by what they turned out to be (tap, hold, hook...)
  *   minWindow      the narrowest timing window among the inputs the run
  *                  needed, in ms: how much earlier plus how much later the
- *                  input could have come, as measured (each side scanned up
- *                  to windowCap), and minWindowAt, its x
+ *                  input could have come and still done its job, as measured
+ *                  (each side scanned up to windowCap), and minWindowAt, its
+ *                  x. A window is a lower bound (see measure): from `comfort`
+ *                  up, only times at which the input needs no follow-up are
+ *                  counted
  *   tight          how many of them had a window under `tight`; of those,
  *                  `cramped` had no room because the input before was close,
  *                  and `seenLate` because the bot saw the failure late

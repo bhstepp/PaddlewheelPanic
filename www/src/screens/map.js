@@ -7,7 +7,7 @@
 // river; each zone's three stops hug its medallion on the river side, and
 // the river meanders between the two rows of stops.
 import { PALETTE as C, SERIF } from "../art/palette.js";
-import { TAU, makeLayer, layerRes, LINE, shape, cel, shapeCel, ink, inkBehind, tone, alpha } from "../art/ink.js";
+import { TAU, makeLayer, LINE, shape, cel, shapeCel, ink, inkBehind, tone, alpha } from "../art/ink.js";
 import { spacedText } from "../art/draw.js";
 import { CONFIG } from "../config.js";
 import { ZONES } from "../zones/index.js";
@@ -23,14 +23,20 @@ const TITLE_Y = 59;
 const FOOT_Y = 627;
 const FOOT_H = 46;
 
+// The upper row sits a little higher than the lower one (UP_LIFT), so the
+// you-are-here cap on a middle stop clears the medallion above it all
+// through its hop; the stops themselves keep to one line (see nodePos).
+const UP_LIFT = 10;
 export const ZONE_POS = [
-  [190, 176],
+  [190, 176 - UP_LIFT],
   [415, 532],
-  [640, 176],
+  [640, 176 - UP_LIFT],
   [865, 532],
-  [1090, 176],
+  [1090, 176 - UP_LIFT],
 ];
 const MED_R = 60; // medallion
+// The medallion's outer edge (the outside of its 4 px ink ring) at scale 1.
+export const MEDALLION_EDGE = MED_R + LINE.prop / 2;
 const PIC_R = 51; // the picture inside its frame (pictures are drawn for 47)
 const STOP_R = 24; // a level stop (48 px across)
 const STOP_ARC = [
@@ -38,8 +44,10 @@ const STOP_ARC = [
   [0, 114],
   [86, 104],
 ];
-// A stop's tap target, relative to its centre: the token and its star row.
-const STOP_HIT = { x: -35, y: -32, w: 70, h: 82 };
+// A stop's tap target, relative to its centre: the token and its star row,
+// 82 px each way (44 CSS px at 844 x 390). Neighbouring stops are 86 px
+// apart, so targets never overlap.
+const STOP_HIT = { x: -41, y: -32, w: 82, h: 82 };
 const LIP = 4; // the ink edge an open stop stands on
 // Where a found reel's badge sits on its stop: on the rim at the lower
 // right, clear of the label and of the star row.
@@ -49,7 +57,7 @@ export function nodePos(zi, li) {
   const [zx, zy] = ZONE_POS[zi];
   const up = zy > 400; // lower-row zones put their stops above the medallion
   const [dx, dy] = STOP_ARC[li];
-  return [zx + dx, up ? zy - dy - 4 : zy + dy];
+  return [zx + dx, up ? zy - dy - 4 : zy + dy + UP_LIFT];
 }
 
 // A level is open when it exists and the one before it has been finished.
@@ -79,8 +87,11 @@ function riverHalf(x) {
   return 21.5 + 3.4 * Math.cos((x - 190) * BEND * 2) + 1.2 * Math.sin(x * 0.013 + 2);
 }
 
-function paintMap() {
-  const lay = makeLayer(W, H, layerRes());
+// The page is painted once, at res device pixels per map pixel (the scale
+// it is shown at, see drawMap), so it is as sharp as what is drawn over it.
+function paintMap(res) {
+  const lay = makeLayer(W, H, res);
+  lay.res = res;
   const { ctx } = lay;
   // Parchment: paper in the middle, silver toward the edges. No texture.
   const g = ctx.createRadialGradient(W / 2, 370, 150, W / 2, 370, 760);
@@ -759,9 +770,10 @@ function capShapes() {
 // fold line and crown shadow (the hero's), the paper keyline round its
 // crown and visor (so they stand off the page, the river and a black
 // token), the point of his head space that sits on the token's top edge
-// (the foot of the dome, a little ahead of the middle of his head) and how
-// far below that edge it sits.
-const CAP = { s: 0.88, line: 3.5, fold: 2.4, shade: 7.5, key: 2.5, at: [-3.5, -25.3], seat: 1 };
+// (the foot of the dome, a little ahead of the middle of his head), how
+// far below that edge it sits, and how high the cap hops (px) and how far
+// it rocks back (radians) at the top of each hop.
+const CAP = { s: 0.88, line: 3.5, fold: 2.4, shade: 7.5, key: 2.5, at: [-3.5, -25.3], seat: 1, hop: 3, rock: 0.1 };
 // The box the cap is drawn in, relative to its stop (part of the stop's
 // tap target).
 const CAP_BOX = { x: -26, y: -70, w: 60, h: 42 };
@@ -782,16 +794,20 @@ function pulse(ctx, x, y, t) {
 
 // The hero's cap on its stop, worn as he wears it: the stop's token is his
 // round head, the dome sits on its top and the crown leans back over its
-// shoulder. It hops and squashes a little each time it lands.
+// shoulder. The cap (crown and visor) hops, rocks back and squashes a
+// little each time it lands; the dome is the top of his head, so it stays
+// put on the token.
 function capMarker(ctx, x, y, t, sunk) {
   ctx.save();
+  const base = ctx.getTransform();
   const p = (t * 1.1) % 1;
   const air = Math.sin(p * Math.PI);
   const land = Math.max(0, 1 - Math.min(p, 1 - p) / 0.12);
   const { crown, fold, visor, dome } = capShapes();
   const s = CAP.s;
-  ctx.translate(x, y + (sunk ? LIP : 0) - STOP_R + CAP.seat - air * 6);
-  ctx.rotate(-0.06 * air);
+  const seat = y + (sunk ? LIP : 0) - STOP_R + CAP.seat;
+  ctx.translate(x, seat - air * CAP.hop);
+  ctx.rotate(-CAP.rock * air);
   ctx.scale(s * (1 + 0.06 * land), s * (1 - 0.1 * land));
   ctx.translate(-CAP.at[0], -CAP.at[1]);
   const w = CAP.line / s;
@@ -807,9 +823,16 @@ function capMarker(ctx, x, y, t, sunk) {
     inkBehind(ctx, visor, (CAP.line / 2 + CAP.key) / s, C.paper);
   });
   // The dome has no line and no keyline: like his head, it melts into the
-  // black of the token under it.
+  // black of the token under it. It is drawn in head space as the cap sits
+  // at rest (no hop, rock or squash), over the cap's keyline.
+  ctx.save();
+  ctx.setTransform(base);
+  ctx.translate(x, seat);
+  ctx.scale(s, s);
+  ctx.translate(-CAP.at[0], -CAP.at[1]);
   ctx.fillStyle = C.ink;
   ctx.fill(dome);
+  ctx.restore();
   onCap(() => {
     cel(ctx, crown, { fill: C.paper, shade: C.silver, depth: CAP.shade });
     ink(ctx, crown, w);
@@ -861,8 +884,13 @@ function totals(ctx) {
 }
 
 export function drawMap(ctx, t, muted, focus) {
-  if (!bg) bg = paintMap();
-  ctx.drawImage(bg.canvas, 0, 0, W, H);
+  // The cached page matches the screen's scale (1.5 on a 1920 px wide
+  // window, about 1.6 on a phone held sideways), between 1 and 3, and is
+  // repainted when that changes. Drawn at its own size, it lands on the
+  // screen's pixels one for one.
+  const res = Math.min(3, Math.max(1, ctx.getTransform().a));
+  if (!bg || bg.res !== res) bg = paintMap(res);
+  ctx.drawImage(bg.canvas, 0, 0, bg.canvas.width / res, bg.canvas.height / res);
   steamer(ctx, t);
   totals(ctx);
   drawTrail(ctx);

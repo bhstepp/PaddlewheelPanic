@@ -83,12 +83,14 @@ export function boothLayout() {
 
 // ---------------------------------------------------------------- drawing helpers
 
-// A group heading: spaced capitals and a rule running to the group's edge.
+// A group heading: spaced capitals and a rule running to the group's edge,
+// or to a note at its right end (a hint the player needs, so it is as
+// readable as the heading, a step smaller).
 function heading(ctx, text, x, y, right, note = "") {
   const w = spacedText(ctx, text, x, y, 18, 3, { color: C.silver, align: "left" });
   let end = right;
   if (note) {
-    const nw = spacedText(ctx, note, right, y, 14, 3, { color: C.ash, align: "right", weight: "normal" });
+    const nw = spacedText(ctx, note, right, y, 16, 2, { color: C.silver, align: "right" });
     end = right - nw - 16;
   }
   ctx.save();
@@ -218,11 +220,11 @@ export function registerBooth(extras) {
       if (open) spacedText(ctx, "?", cx, y + 120, 34, 0, { color: C.ash, italic: true });
       else padlock(ctx, cx, y + 116, C.ash);
       spacedText(ctx, open ? `REEL ${id} IS STILL MISSING` : `STOP ${id} IS STILL LOCKED`, cx, y + 214, 18, 3, { color: C.paper });
-      ctx.font = `italic 18px ${SERIF}`;
-      ctx.fillStyle = C.ash;
+      ctx.font = `italic 20px ${SERIF}`;
+      ctx.fillStyle = C.silver;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      wrap(ctx, open ? `Look high and low in \u201c${def.name}\u201d` : "Keep traveling along the river", cx, y + 254, w - 120, 26);
+      wrap(ctx, open ? `Look high and low in \u201c${def.name}\u201d` : "Keep traveling along the river", cx, y + 254, w - 120, 28);
       ctx.restore();
       return;
     }
@@ -321,7 +323,7 @@ export function registerBooth(extras) {
       ZONES.forEach((z, zi) => {
         // A label keeps to its column (a long one closes up its spacing).
         const [size, spacing] = fitLabel(ctx, SHORT[zi], TILE_W + GAP - 4, 14, 3);
-        spacedText(ctx, SHORT[zi], cell(zi, 0).x + TILE_W / 2, SHELF_Y - 20, size, spacing, { color: C.ash });
+        spacedText(ctx, SHORT[zi], cell(zi, 0).x + TILE_W / 2, SHELF_Y - 20, size, spacing, { color: C.silver });
         z.levels.forEach((id, li) => tile(ctx, id, zi, li, t));
       });
       lobbyCard(ctx, selected, t);

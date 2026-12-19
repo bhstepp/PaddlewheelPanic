@@ -6,10 +6,11 @@
 //   secondary   the page colour inside a 3 px outline
 //   primary     filled with the outline colour, with a keyline inside
 //   pressed     the face sinks onto its lip (also the look of a chosen toggle)
-//   disabled    flat (no lip), faded outline and label
+//   disabled    flat (no lip), faded outline; its label stays readable
 // The whole drawing stays inside the rectangle it is given; the tap target
-// is that rectangle, padded above and below by TAP_PAD on the map and in
-// the booth (see inside()).
+// is that rectangle, padded above and below (TAP_PAD on the map and in the
+// booth, the rectangle's own `pad` on the cards; see inside()), so that every
+// target is at least 44 CSS px tall on a phone held sideways.
 import { PALETTE as C, SERIF } from "../art/palette.js";
 import { TAU, roundRect, spacedText } from "../art/draw.js";
 import { CONFIG } from "../config.js";
@@ -75,13 +76,16 @@ export function boldFrame(ctx, r = PAGE, { color = C.ink, fill = null } = {}) {
 // ---------------------------------------------------------------- buttons
 
 // padY widens the target above and below (pills are wide but short, so
-// they get extra room where the layout leaves it; see TAP_PAD).
-export function inside(x, y, r, padY = 0) {
+// they get extra room where the layout leaves it; see TAP_PAD). Without
+// padY, a rectangle's own `pad` is used: the cards' buttons carry theirs, so
+// every caller that tests them gets the taller target.
+export function inside(x, y, r, padY = r.pad ?? 0) {
   return x >= r.x && x <= r.x + r.w && y >= r.y - padY && y <= r.y + r.h + padY;
 }
 
-// Extra tap room above and below the pill buttons of the map and the booth.
-export const TAP_PAD = 8;
+// Extra tap room above and below the pill buttons of the map and the booth:
+// a 46 px pill becomes an 82 px target (44 CSS px at 844 x 390).
+export const TAP_PAD = 18;
 
 const OUTLINE = 3;
 
@@ -117,7 +121,10 @@ export function button(ctx, r, label, { style = "light", primary = false, disabl
   const line = onPaper ? C.ink : C.paper; // outline, primary fill
   const ground = onPaper ? C.paper : C.ink; // secondary fill, primary label
   const side = onPaper ? C.ink : C.slate; // the lip under the face
-  const faded = onPaper ? C.ash : C.slate;
+  const faded = onPaper ? C.ash : C.slate; // a disabled pill's outline
+  // A disabled pill's label is dimmer than an enabled one but still easy to
+  // read (it can say what unlocks it): slate on paper, ash on black.
+  const fadedLabel = onPaper ? C.slate : C.ash;
   const lip = Math.max(3, Math.min(5, Math.round(r.h * 0.09)));
   const down = pressed || disabled;
   const fh = r.h - lip;
@@ -145,7 +152,7 @@ export function button(ctx, r, label, { style = "light", primary = false, disabl
     ctx.strokeStyle = ground;
     ctx.stroke();
   }
-  const color = disabled ? faded : primary ? ground : line;
+  const color = disabled ? fadedLabel : primary ? ground : line;
   const [s, sp] = fitLabel(ctx, label, r.w - fh * 0.9, size, spacing, italic);
   spacedText(ctx, label, r.x + r.w / 2, fy + fh / 2 + s * 0.05, s, sp, { color, italic });
   ctx.restore();

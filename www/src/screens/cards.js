@@ -3,8 +3,9 @@
 // Both are black cards in the menus' bold frame (boldFrame in common.js, in
 // paper), with the diamond rule under the title as their only flourish. The
 // intro shows the zone's map medallion at the left of its bill, as the
-// booth's NOW SHOWING card does. Each card's lines are laid out as a stack
-// of rows, so the block balances whatever lines a card has.
+// booth's NOW SHOWING card does, with the buttons under the bill. Each card's
+// lines, its title included, are laid out as one stack of rows, so the
+// block balances whatever lines a card has.
 //
 // Text keeps to a floor that still reads on a phone held sideways (844 x 390
 // shows the 1280 x 720 card at about 0.54): body text 18 px or more, spaced
@@ -17,7 +18,7 @@ import { CONFIG } from "../config.js";
 import { SONGS } from "../music/songs.js";
 import { ZONES } from "../zones/index.js";
 import { button, boldFrame, PAGE } from "./common.js";
-import { zoneVignette } from "./map.js";
+import { zoneVignette, MEDALLION_EDGE } from "./map.js";
 
 const W = CONFIG.width;
 
@@ -85,17 +86,23 @@ function drawStack(rows, x, top) {
 // ---------------------------------------------------------------- intro
 
 // The bill (the card's lines, stacked) sits centred between INTRO.top and
-// INTRO.bottom (the buttons' top is 560). The zone's medallion (150 px
-// across, drawn at INTRO.med) keeps INTRO.gap px to the left of the bill's
+// INTRO.bottom (the buttons' top is 560). The zone's medallion (drawn at
+// INTRO.med, 155 px across) keeps INTRO.gap px to the left of the bill's
 // widest line, at the bill's middle height, and bill and medallion together
-// are centred on the page.
+// are centred on the page. So the bill's middle line is always BILL_X, and
+// the MAP and PLAY pair is centred under it.
 const INTRO = { top: 60, bottom: 532, med: 1.25, gap: 44 };
-const MED_R = 60 * INTRO.med + 3; // the medallion's radius on the card, its ink ring and paper rim included
+// The medallion's radius on the card: its ink ring's outer edge, then a
+// 3 px paper rim that stands it off the black card.
+const MED_R = MEDALLION_EDGE * INTRO.med + 3;
+const BILL_X = W / 2 + (MED_R * 2 + INTRO.gap) / 2;
 
+// pad: extra tap room above and below (inside() in common.js reads it), so
+// each button is an 88 px tall target (48 CSS px at 844 x 390).
 export function introButtons() {
   return [
-    { id: "play", x: W / 2 + 20, y: 560, w: 240, h: 60, label: "PLAY", primary: true },
-    { id: "map", x: W / 2 - 260, y: 560, w: 240, h: 60, label: "MAP" },
+    { id: "play", x: BILL_X + 20, y: 560, w: 240, h: 60, label: "PLAY", primary: true, pad: 14 },
+    { id: "map", x: BILL_X - 260, y: 560, w: 240, h: 60, label: "MAP", pad: 14 },
   ];
 }
 
@@ -121,19 +128,19 @@ export function drawIntro(ctx, def, zone, rec, t, opts = {}) {
   lines[0].gap = 34;
   rows.push(...lines);
 
+  // Every card has a zone (the daily card plays in one too), so the
+  // medallion's room is always kept.
   const zi = ZONES.indexOf(zone);
   const bw = Math.max(...rows.map((r) => r.w));
-  const side = zi >= 0 ? MED_R * 2 + INTRO.gap : 0;
-  const x = W / 2 + side / 2; // the bill's middle
   const h = stackHeight(rows);
   const top = (INTRO.top + INTRO.bottom - h) / 2;
-  if (zi >= 0) medallionOnCard(ctx, zi, x - bw / 2 - INTRO.gap - MED_R, top + h / 2);
-  drawStack(rows, x, top);
+  if (zi >= 0) medallionOnCard(ctx, zi, BILL_X - bw / 2 - INTRO.gap - MED_R, top + h / 2);
+  drawStack(rows, BILL_X, top);
   for (const b of introButtons()) button(ctx, b, b.label, { primary: b.primary });
 }
 
-// The zone's map medallion on the black card, ringed in paper so its ink
-// edge stands off the black.
+// The zone's map medallion on the black card, ringed in paper (MED_R) so its
+// ink edge stands off the black.
 function medallionOnCard(ctx, zi, x, y) {
   ctx.save();
   ctx.fillStyle = C.paper;
@@ -146,48 +153,53 @@ function medallionOnCard(ctx, zi, x, y) {
 
 // ---------------------------------------------------------------- result
 
+// pad: extra tap room above and below (inside() in common.js reads it), so
+// each button is an 86 px tall target (47 CSS px at 844 x 390).
 export function resultButtons(r, hasNext) {
   const bs = [];
   if (r.won && hasNext) {
-    bs.push({ id: "next", x: W / 2 + 140, y: 590, w: 240, h: 56, label: "NEXT", primary: true });
-    bs.push({ id: "retry", x: W / 2 - 120, y: 590, w: 240, h: 56, label: "RETRY" });
-    bs.push({ id: "map", x: W / 2 - 380, y: 590, w: 240, h: 56, label: "MAP" });
+    bs.push({ id: "next", x: W / 2 + 140, y: 590, w: 240, h: 56, label: "NEXT", primary: true, pad: 15 });
+    bs.push({ id: "retry", x: W / 2 - 120, y: 590, w: 240, h: 56, label: "RETRY", pad: 15 });
+    bs.push({ id: "map", x: W / 2 - 380, y: 590, w: 240, h: 56, label: "MAP", pad: 15 });
   } else {
-    bs.push({ id: "retry", x: W / 2 + 20, y: 590, w: 240, h: 56, label: "RETRY", primary: true });
-    bs.push({ id: "map", x: W / 2 - 260, y: 590, w: 240, h: 56, label: "MAP" });
+    bs.push({ id: "retry", x: W / 2 + 20, y: 590, w: 240, h: 56, label: "RETRY", primary: true, pad: 15 });
+    bs.push({ id: "map", x: W / 2 - 260, y: 590, w: 240, h: 56, label: "MAP", pad: 15 });
   }
   return bs;
 }
 
-// The title and its rule stay put; the block under them sits balanced
-// between the rule and the buttons (RESULT.top to RESULT.bottom), whatever
-// lines it has.
-const RESULT = { title: 112, rule: 164, top: 182, bottom: 572 };
+// As on the intro card, everything above the buttons is one stack (the
+// title, its rule, then the block, RESULT.block px under the rule), centred
+// between the frame's top (RESULT.top) and the buttons (RESULT.bottom),
+// whatever lines the card has.
+const RESULT = { top: 48, bottom: 572, block: 44 };
+// The star labels keep at least STAR_GAP px between them in the face the
+// device really draws (Georgia on phones is wider than the fallback), and
+// stand at least STAR_STEP px apart.
+const STAR_STEP = 200;
+const STAR_GAP = 40;
 
 export function drawResultCard(ctx, r, best, isNewBest, t, hasNext) {
   boldFrame(ctx, PAGE, { color: C.paper, fill: C.ink });
 
   const title = r.won ? (r.daily ? "That's a wrap!" : "You made the landing!") : "The Captain caught you!";
-  titleRow(ctx, title, 56, 0).draw(W / 2, RESULT.title);
-  divider(ctx, W / 2, RESULT.rule, 220);
+  const rows = [titleRow(ctx, title, 56, 0), ruleRow(ctx, 220, 16)];
 
-  const rows = [];
   if (r.won) {
     const earned = [true, r.ratio >= 0.8, r.clean];
     const labels = ["Reached the landing", "80% of the notes", "No spills, no bumps"];
     // The three stars, each over its label; a star pops in when earned.
+    const look = labels.map((_, i) => ({ italic: true, weight: earned[i] ? "bold" : "normal", color: earned[i] ? C.paper : C.silver }));
+    const widths = labels.map((l, i) => spacedWidth(ctx, l, 19, 0.5, look[i]));
+    const step = Math.max(STAR_STEP, Math.max(...widths) + STAR_GAP);
     rows.push(
-      row(116, 0, 600, (x, y) => {
+      row(116, 0, step * 2 + (widths[0] + widths[2]) / 2, (x, y) => {
         for (let i = 0; i < 3; i++) {
           const pop = Math.min(1, Math.max(0, (t - 0.3 - i * 0.35) * 4));
           const filled = earned[i] && pop > 0;
           const s = filled ? 0.6 + pop * 0.4 + Math.sin(Math.min(1, pop) * Math.PI) * 0.25 : 1;
-          star(ctx, x + (i - 1) * 200, y - 22, 36 * s, filled, 4);
-          spacedText(ctx, labels[i], x + (i - 1) * 200, y + 44, 19, 0.5, {
-            italic: true,
-            weight: earned[i] ? "bold" : "normal",
-            color: earned[i] ? C.paper : C.silver,
-          });
+          star(ctx, x + (i - 1) * step, y - 22, 36 * s, filled, 4);
+          spacedText(ctx, labels[i], x + (i - 1) * step, y + 44, 19, 0.5, look[i]);
         }
       }),
     );
@@ -215,6 +227,7 @@ export function drawResultCard(ctx, r, best, isNewBest, t, hasNext) {
     );
   }
 
+  rows[2].gap = RESULT.block;
   const h = stackHeight(rows);
   drawStack(rows, W / 2, (RESULT.top + RESULT.bottom - h) / 2);
 

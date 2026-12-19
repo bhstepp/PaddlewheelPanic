@@ -22,9 +22,10 @@ export function speedProfile(def, zone) {
 }
 
 // Turn a level definition into plain objects, the landing x, the speed
-// breakpoints ({ x, v }: the run speed from x on) and the rhythmic rows
-// ([x0, x1]: stretches meant to be hopped one beat after another).
-// opts: { bpm, speed: [start, end] }.
+// breakpoints ({ x, v }: the run speed from x on), the rhythmic rows
+// ([x0, x1]: stretches meant to be hopped one beat after another) and, for
+// a chunk list, what each chunk built and the builder's warnings (see
+// buildFromChunks). opts: { bpm, meter, speed: [start, end] }.
 export function expandLevel(def, theme, opts = {}) {
   const speed = opts.speed ?? def.speed ?? CONFIG.zoneSpeed.river;
   if (def.chunks) {
@@ -37,7 +38,7 @@ export function expandLevel(def, theme, opts = {}) {
   for (let i = 0; i < n; i++) {
     breaks.push({ x: (landingX * i) / (n - 1), v: speed[0] + (speed[1] - speed[0]) * smoothstep(i / (n - 1)) });
   }
-  return { objects: def.objects, landingX, breaks, rows: def.rows ?? [] };
+  return { objects: def.objects, landingX, breaks, rows: def.rows ?? [], chunks: [], warnings: [] };
 }
 
 // A loaded level: lists of entities plus the run-speed profile.
@@ -66,7 +67,7 @@ export class Level {
 }
 
 export function loadLevel(def, theme, opts = {}) {
-  const { objects, landingX, breaks, rows } = expandLevel(def, theme, opts);
+  const { objects, landingX, breaks, rows, chunks, warnings } = expandLevel(def, theme, opts);
   const level = Object.assign(new Level(), {
     id: def.id,
     name: def.name,
@@ -82,6 +83,10 @@ export function loadLevel(def, theme, opts = {}) {
     }),
     // Rhythmic rows, for tools/level-check.html (frozen too).
     rows: Object.freeze(rows.map((r) => Object.freeze([r[0], r[1]]))),
+    // What each chunk built and the builder's pit warnings, for the level
+    // check (frozen too; the game ignores them).
+    chunks: deepFreeze(chunks ?? []),
+    warnings: deepFreeze(warnings ?? []),
     platforms: [],
     critters: [],
     notes: [],
@@ -96,6 +101,7 @@ export function loadLevel(def, theme, opts = {}) {
     goals: [], // goal markers for the level check's greedy pass (never drawn, the game ignores them)
   });
   const crates = []; // [crate, its level data]
+  const safes = []; // stretches marked as respawn ledges: [x0, x1]
   const hung = []; // bars placed with no y: they hang barClearance over the floor under them
   const chords = new Map(); // prize chord key -> index
   const chordSize = [];
@@ -103,6 +109,7 @@ export function loadLevel(def, theme, opts = {}) {
     const n = new Note({ ...o, x, y });
     n.alt = !!o.alt; // the safe branch of a fork: counts as collected, not in par
     n.prize = !!o.prize; // a prize-chord note
+    if (o.offPick) n.offPick = true; // on a branch the level check's greedy pass does not take
     if (n.prize) {
       const key = o.chord ?? `x${x}`;
       if (!chords.has(key)) {
@@ -128,6 +135,8 @@ export function loadLevel(def, theme, opts = {}) {
       level.platforms.push(new Sand(o));
     } else if (o.type === "goal") {
       level.goals.push(Object.freeze({ ...o }));
+    } else if (o.type === "safe") {
+      safes.push([o.x, o.x + o.w]);
     } else if (o.type === "critter") {
       level.critters.push(new Critter(o));
     } else if (o.type === "ghost") {
@@ -149,10 +158,10 @@ export function loadLevel(def, theme, opts = {}) {
       const n = o.count ?? 3;
       for (let i = 0; i < n; i++) {
         const u = n === 1 ? 0.5 : i / (n - 1);
-        note({ alt: o.alt }, o.x + u * o.w, o.y - (o.h ?? 0) * 4 * u * (1 - u));
+        note({ alt: o.alt, offPick: o.offPick }, o.x + u * o.w, o.y - (o.h ?? 0) * 4 * u * (1 - u));
       }
     } else if (o.type === "hint") {
-      level.hints.push({ x: o.x, text: o.text, desktop: o.desktop ?? o.text, shown: false });
+      level.hints.push({ x: o.x, text: o.text, desktop: o.desktop ?? o.text, teach: o.teach ?? null, shown: false });
     }
   }
   // Notes that count toward the note star: all but the alt ones.
@@ -163,6 +172,13 @@ export function loadLevel(def, theme, opts = {}) {
   const docks = level.platforms.filter((p) => p.type === "dock");
   for (const b of hung) b.y = floorTop(docks, b.x, b.x + b.w, -Infinity, LEDGE) - CONFIG.barClearance;
   for (const s of level.switches) s.raised = floorTop(docks, s.x, s.x, s.y, Infinity) - s.y >= CONFIG.leverRaised;
+  // Respawn ledges marked by the builder (b.safe): the docks, crates and
+  // shelves whose top lies along one are safe.
+  for (const [x0, x1] of safes) {
+    for (const p of level.platforms) {
+      if ((p.type === "dock" || p.type === "crate" || p.type === "shelf") && p.x < x1 && p.x + p.w > x0) p.safe = true;
+    }
+  }
   for (const [p, o] of crates) {
     p.legs = true; // a raised block: the box is solid, its legs leave a crawl space under it
     p.footY = o.footY ?? floorTop(docks, p.x, p.x + p.w, o.y, o.y);
@@ -182,6 +198,14 @@ export function loadLevel(def, theme, opts = {}) {
 }
 
 const LEDGE = 520; // the usual floor top
+
+function deepFreeze(o) {
+  if (o && typeof o === "object" && !Object.isFrozen(o)) {
+    Object.freeze(o);
+    for (const k of Object.keys(o)) deepFreeze(o[k]);
+  }
+  return o;
+}
 
 // The highest top among `list` that overlaps [x0, x1] and lies at or below
 // y = from (`none` if there is none).

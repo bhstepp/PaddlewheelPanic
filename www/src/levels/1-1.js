@@ -10,18 +10,18 @@ export default {
   chunks: [
     // 1. Warm-up: short gaps and a crate staircase.
     ["start"],
-    ["hint", 0, { text: "TAP TO JUMP", desktop: "CLICK OR SPACE TO JUMP", x: 120 }],
+    ["hint", 0, { text: "TAP TO JUMP", desktop: "CLICK OR SPACE TO JUMP", teach: "tap", x: 120 }],
     ["warmup", 0.1],
     ["crateSteps", 0.2],
 
     // 2. Barrels: bobbing barrels over the water, held jumps between some.
-    ["hint", 0, { text: "HOLD TO JUMP HIGHER", desktop: "HOLD SPACE TO JUMP HIGHER" }],
+    ["hint", 0, { text: "HOLD TO JUMP HIGHER", desktop: "HOLD SPACE TO JUMP HIGHER", teach: "hold" }],
     ["barrelRun", 0.1, { leap: true, count: 3 }],
     ["barrelRun", 0.3, { count: 4 }],
     ["barrelRun", 0.4, { leap: true, count: 4 }],
 
     // 3. Critters: one alone on a dock, then mixed with crates.
-    ["hint", 0, { text: "SWIPE UP TO WHISTLE", desktop: "PRESS W OR UP TO WHISTLE" }],
+    ["hint", 0, { text: "SWIPE UP TO WHISTLE", desktop: "PRESS W OR UP TO WHISTLE", teach: "whistle" }],
     ["critterDock", 0.2],
     ["critterCrate", 0.3],
     ["reelBounce"],

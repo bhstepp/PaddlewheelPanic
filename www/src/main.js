@@ -86,7 +86,6 @@ function toLogical(cx, cy) {
 const game = new Game({
   sfx: (n) => audio.sfx(n),
   haptic: (k) => platform.haptic(k),
-  musicTime: () => audio.musicTime(),
   win: (r) => finish(r),
   lose: (r) => finish(r),
 });
@@ -133,7 +132,9 @@ function startRun() {
   audio.unlock();
   audio.setMuted(store.getSettings().muted);
   audio.resume();
-  game.load(current.def, { zone: current.zone, mode: current.opts.mode ?? "level", ghost: current.opts.ghost });
+  // The game's music clock starts where the song is heard to be when it
+  // starts (just before its first downbeat); the song is then kept on it.
+  game.load(current.def, { zone: current.zone, mode: current.opts.mode ?? "level", ghost: current.opts.ghost, musicOffset: -audio.leadIn() });
   input.reset();
   audio.startMusic(current.zone.song);
   go("play");
@@ -293,12 +294,12 @@ function frame(now) {
 
   if (screen === "play") {
     audio.update(dt);
-    game.setMusicTime(audio.musicTime());
     acc += dt;
     while (acc >= CONFIG.step) {
       game.step(CONFIG.step, input.held);
       acc -= CONFIG.step;
     }
+    audio.follow(game.musicT);
   } else {
     audio.update(dt);
     extras.update(screen, dt);

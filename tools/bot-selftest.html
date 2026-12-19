@@ -81,10 +81,6 @@ function differ(a, b) {
 const MARK = 64;
 const tape = { of: null, calls: [], sigs: [], marks: [] };
 class Taped extends Game {
-  setMusicTime(t) {
-    if (this === tape.of) tape.calls.push(["setMusicTime", t]);
-    super.setMusicTime(t);
-  }
   press() {
     if (this === tape.of) tape.calls.push(["press"]);
     super.press();
@@ -109,7 +105,7 @@ if (typeof Game.prototype.down === "function") {
 }
 
 function newGame(Class, id, count) {
-  const hooks = { sfx: () => count.calls++, haptic: () => count.calls++, musicTime: () => 0, win: (r) => (count.result = r), lose: (r) => (count.result = r) };
+  const hooks = { sfx: () => count.calls++, haptic: () => count.calls++, win: (r) => (count.result = r), lose: (r) => (count.result = r) };
   const g = new Class(hooks);
   g.load(levelDef(id), {});
   return g;

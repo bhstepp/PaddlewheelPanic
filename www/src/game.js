@@ -16,14 +16,20 @@ const W = CONFIG.width;
 // Ghost recordings store a pose's index here: only ever append.
 export const POSES = ["run", "jump", "fall", "swing", "hurt", "dance", "caught", "stand", "slide", "dive"];
 
+// Platforms that keep time with the song (on the music clock): they move on
+// through a hit-stop.
+const CLOCKED = new Set(["lift", "raft", "barrel", "balloon", "beat"]);
+
 export class Game {
   constructor(hooks) {
-    this.hooks = hooks; // { sfx(name), haptic(kind), win(result), lose(result), musicTime() }
+    this.hooks = hooks; // { sfx(name), haptic(kind), win(result), lose(result) }
     this.fx = new FX();
   }
 
   // def: a level definition. opts.zone overrides the zone (daily matinee);
-  // opts.ghost is a recorded run to race against.
+  // opts.ghost is a recorded run to race against; opts.musicOffset (s) is
+  // where the music clock starts (the song's downbeat is at 0; the level
+  // check plays every level at several offsets).
   load(def, opts = {}) {
     this.def = def;
     this.mode = opts.mode ?? "level";
@@ -31,6 +37,8 @@ export class Game {
     this.theme = getTheme(this.zone.theme);
     this.songId = this.zone.song;
     this.bpm = SONGS[this.songId].bpm;
+    this.beatsPerBar = SONGS[this.songId].meter ?? 4;
+    this.musicOffset = opts.musicOffset ?? 0;
     this.speedRange = speedProfile(def, this.zone);
     this.boat = createChaser(this.theme.chaser);
     this.ghostRun = opts.ghost ?? null;
@@ -38,7 +46,7 @@ export class Game {
   }
 
   reset() {
-    this.level = loadLevel(this.def, this.theme, { bpm: this.bpm, speed: this.speedRange });
+    this.level = loadLevel(this.def, this.theme, { bpm: this.bpm, meter: this.beatsPerBar, speed: this.speedRange });
     const first = this.level.platforms.find((p) => p.type === "dock");
     this.hero = createHero(first.x + 80, first.y);
     this.hero.ground = first;
@@ -69,6 +77,8 @@ export class Game {
     this.stomps = 0; // critters squashed by landing on them
     this.slides = 0; // swipes down that started a slide
     this.dives = 0; // ...or a dive (a hook drop is neither)
+    this.bounces = 0; // springs, balloons and critters bounced off (stomps included)
+    this.pins = 0; // pinned against a wall until it counted as a fall
     this.encoresOffered = this.level.encores; // prize chords
     this.encoresTaken = 0;
     this.chordGot = new Array(this.level.encores).fill(0); // notes taken of each chord
@@ -80,11 +90,9 @@ export class Game {
     this.runTime = 0;
     this.state = "play"; // play | won | caught | done
     this.endT = 0;
-    this.hint = null;
-    this.beat = 0;
-    this.beatPhase = 0;
-    this.beatCount = 0;
-    this.musicT = 0;
+    this.hint = null; // the card showing: { hint: { text, desktop, teach }, t, end }
+    this.freezeT = 0; // s of hit-stop left (the music clock runs on through it)
+    this.setMusicTime(this.musicOffset ?? 0);
     this.boat.reset();
     this.fx.reset();
     // Ghost recording (20 samples a second).
@@ -96,7 +104,11 @@ export class Game {
     return Math.floor(Math.min(this.hero.x, this.level.landing.x) / this.level.pxPerFt);
   }
 
-  // Beat helpers driven by the music clock.
+  // The music clock: the game's own, in seconds from the song's first
+  // downbeat. It moves on one physics step at a time (also through a
+  // hit-stop), so a run plays the same every time; the song is kept on it
+  // (main.js, audio.follow). Everything that keeps time with the song reads
+  // beatCount.
   setMusicTime(t) {
     const beatLen = 60 / this.bpm;
     const b = t / beatLen;
@@ -113,8 +125,38 @@ export class Game {
     return Math.abs(b - Math.round(b)) * beatLen <= CONFIG.beatWindow;
   }
 
-  showHint(text, desktop = text) {
-    this.hint = { hint: { text, desktop }, t: 0 };
+  // A tutorial card. It stays CONFIG.hintTime, or, if it teaches an input
+  // (teach: tap, hold, whistle, slide, dive or hook), until that input has
+  // been made once (CONFIG.hintMax at most).
+  showHint(text, desktop = text, teach = null) {
+    this.hint = { hint: { text, desktop, teach }, t: 0, end: teach ? CONFIG.hintMax : CONFIG.hintTime };
+  }
+
+  // The player has just made input `kind`: a card that teaches it goes.
+  taught(kind) {
+    const c = this.hint;
+    if (c && c.hint.teach === kind) c.end = Math.min(c.end, c.t + CONFIG.hintFade);
+  }
+
+  // A hit-stop: the world holds still for `sec`, except the music clock and
+  // what keeps time with it (G3 feel uses it; nothing calls it yet).
+  freeze(sec) {
+    this.freezeT = Math.max(this.freezeT, sec);
+  }
+
+  // One step of a hit-stop: the music clock runs on, and so do the pieces on
+  // it (lifts, rafts, barrels, balloons, beat floors, ghosts), carrying the
+  // hero along if he stands on one.
+  keepTime(dt) {
+    const h = this.hero;
+    // In the same order as step(): the pieces move to the clock, then it advances.
+    for (const p of this.level.platforms) if (CLOCKED.has(p.type)) p.update(0, this);
+    for (const c of this.level.critters) if (c.type === "ghost") c.update(0, this);
+    if (h.ground && CLOCKED.has(h.ground.type)) {
+      h.x += h.ground.dx;
+      h.y = h.ground.y;
+    }
+    this.setMusicTime(this.musicT + dt);
   }
 
   press() {
@@ -135,10 +177,12 @@ export class Game {
       this.slides++;
       this.fx.dust(h.x - 10, h.y);
       this.hooks.sfx("slide");
+      this.taught("slide");
     } else if (!h.diving) {
       startDive(h);
       this.dives++;
       this.hooks.sfx("dive");
+      this.taught("dive");
     }
   }
 
@@ -157,9 +201,11 @@ export class Game {
     if (this.state !== "play" || h.state !== "run") return;
     if (h.power?.kind === "drum" && h.power.uses > 0) {
       this.drumBoom();
+      this.taught("whistle");
       return;
     }
     if (h.whistleCD > 0) return;
+    this.taught("whistle");
     h.whistleCD = CONFIG.whistleCooldown;
     h.whistleT = 0.45;
     this.hooks.sfx("whistle");
@@ -248,6 +294,7 @@ export class Game {
     startJump(h, {}, v, CONFIG.holdGraceSpring);
     h.holding = allowHold;
     h.holdForce = allowHold && caught;
+    this.bounces++;
     this.hooks.sfx("bounce");
     this.hooks.haptic("light");
     this.fx.dust(x, y + 6, 0.6);
@@ -278,6 +325,7 @@ export class Game {
       word = "SLAM!";
     }
     startJump(h, {}, v, CONFIG.holdGraceStomp);
+    this.bounces++;
     this.hooks.sfx(slam ? "slam" : boing ? "bounce" : "stomp");
     this.hooks.haptic(slam ? "medium" : "light");
     this.fx.dust(c.x, c.cy - c.r * 0.5);
@@ -322,6 +370,11 @@ export class Game {
   }
 
   step(dt, held) {
+    if (this.freezeT > 0) {
+      this.freezeT = Math.max(0, this.freezeT - dt);
+      this.keepTime(dt);
+      return;
+    }
     this.time += dt;
     const h = this.hero;
     const L = this.level;
@@ -357,10 +410,12 @@ export class Game {
           jump: () => {
             this.hooks.sfx("jump");
             this.hooks.haptic("light");
+            this.taught("tap");
           },
           grab: () => {
             this.hooks.sfx("grab");
             this.hooks.haptic("light");
+            this.taught("hook");
           },
           release: (hero, s) => {
             this.hooks.sfx("jump");
@@ -386,6 +441,7 @@ export class Game {
             this.slides = Math.max(0, this.slides - 1);
             this.dives++;
             this.hooks.sfx("dive");
+            this.taught("dive");
           },
         },
         L.hooks,
@@ -419,16 +475,17 @@ export class Game {
     // whistle now would pull it.
     for (const s of L.switches) s.update(dt, this);
 
-    // Hints.
+    // Tutorial cards. A held jump or bounce is the "hold" a card teaches.
     for (const hint of L.hints) {
       if (!hint.shown && h.x >= hint.x) {
         hint.shown = true;
-        this.hint = { hint, t: 0 };
+        this.showHint(hint.text, hint.desktop, hint.teach);
       }
     }
     if (this.hint) {
+      if (h.holdOn && h.holding && h.holdT >= CONFIG.hintHold) this.taught("hold");
       this.hint.t += dt;
-      if (this.hint.t > 3.2) this.hint = null;
+      if (this.hint.t > this.hint.end) this.hint = null;
     }
 
     // Win and lose.
@@ -477,6 +534,8 @@ export class Game {
     if (h.state !== "splash") this.camX += (target - this.camX) * Math.min(1, dt * 8);
 
     this.boat.update(dt, this.meter, this.time, this.beat);
+    // The music clock: one step on (it ran through this step at musicT).
+    this.setMusicTime(this.musicT + dt);
   }
 
   // An on-beat landing is a style event; an off-beat one does not end the combo.
@@ -580,6 +639,7 @@ export class Game {
       this.heroPop("SAVED BY THE TUBA!");
     } else {
       this.falls++;
+      this.pins++;
       this.endCombo("fall");
       this.addMeter(CONFIG.meterFall);
       this.respawn();
@@ -631,7 +691,8 @@ export class Game {
       this.hooks.haptic("success");
       this.fx.sparkle(p.x, p.y);
       this.fx.pop(p.x, p.y - 60, POWER_NAMES[p.kind]);
-      this.showHint(POWER_TIPS[p.kind]);
+      const tip = POWER_TIPS[p.kind];
+      if (tip) this.showHint(tip.text, tip.desktop);
     }
     // The hidden film reel.
     for (const k of this.level.reels) {
@@ -823,7 +884,9 @@ export class Game {
       stomps: this.stomps,
       slides: this.slides,
       dives: this.dives,
+      bounces: this.bounces,
       falls: this.falls,
+      pins: this.pins,
       hits: this.hits,
       bonks: this.bonks,
       oops: this.oops,

@@ -9,7 +9,9 @@
 // slide=1 (swipe down on the ground slideAt steps before the capture, 20 by
 // default), dive=1 (jump, then swipe down diveAt steps before it, 12 by
 // default; with jump=1 it dives out of that jump instead), on=shelf (start
-// him on the platform of that type at x instead of on a dock: shelf, sand...).
+// him on the platform of that type at x instead of on a dock: shelf, sand...),
+// phase=k (start the music clock k quarter bars in: movers and beat floors
+// as a run arriving there then would find them; default 0).
 import { Game } from "../www/src/game.js";
 import { CONFIG } from "../www/src/config.js";
 import { drawHUD, drawHint } from "../www/src/ui.js";
@@ -18,10 +20,12 @@ import { levelDef } from "../www/src/levels/index.js";
 import { ZONES } from "../www/src/zones/index.js";
 const q = new URLSearchParams(location.search);
 const ctx = document.getElementById("c").getContext("2d");
-const g = new Game({ sfx(){}, haptic(){}, musicTime(){ return 0; }, win(){}, lose(){} });
+const g = new Game({ sfx(){}, haptic(){}, win(){}, lose(){} });
 const def = q.get("chunks") ? { id: "preview", name: "Preview", seed: +(q.get("seed") || 1), chunks: JSON.parse(q.get("chunks")) } : levelDef(q.get("level") || "1-1");
 const zone = ZONES.find((z) => z.id === (q.get("zone") || "river"));
-g.load(def, q.get("chunks") || q.get("zone") ? { zone } : {});
+const opts = q.get("chunks") || q.get("zone") ? { zone } : {};
+g.load(def, opts);
+if (q.get("phase")) g.load(def, { ...opts, musicOffset: (+q.get("phase") * g.beatsPerBar * 60) / g.bpm / 4 });
 const x = +(q.get("x") || 300);
 const on = q.get("on") || "dock";
 const p = g.level.platforms.filter((p) => p.type === on && p.x <= x).sort((a, b) => a.x - b.x).pop();
@@ -31,7 +35,6 @@ if (q.get("power")) g.hero.power = { kind: q.get("power"), t: 9, uses: 3 };
 const steps = Math.round(+(q.get("t") || 0.6) * 120);
 const diveAt = +q.get("diveAt") || 12;
 for (let i = 0; i < steps; i++) {
-  g.setMusicTime(i / 120);
   if (q.get("jump") && i === Math.max(0, steps - (+q.get("jumpAt") || 30))) g.press();
   if (q.get("dive") && !q.get("jump") && i === Math.max(0, steps - diveAt - 30)) g.press();
   if (q.get("slide") && i === Math.max(0, steps - (+q.get("slideAt") || 20))) g.down();

@@ -97,9 +97,20 @@ export const CONFIG = {
   springVelocity: 1400,  // ~266 px high before any hold
   balloonVelocity: 1150, // ~180 px high before any hold
   crumbleDelay: 0.42,   // s after landing: a crumbling ledge drops about as he hops off it
-  barrelBobFreq: 2.4,   // rad/s of a barrel's bob
   barrelMaxSpeed: 470,  // px/s: a barrel row is played no faster (past it, barrels are too narrow to hop fairly)
   balloonGrace: 10,     // px either side of a balloon's body that still catch his feet (his big shoes)
+
+  // Movers keep time with the song (the music clock, game.beatCount): one
+  // cycle every this many beats, from each mover's phaseBeats. Raft drift
+  // and lift travel are set per piece; bobs are these.
+  moverBeats: { lift: 8, raft: 8, barrel: 4, balloon: 2, ghost: 2 },
+  balloonBob: 8,        // px up and down
+  ghostBob: 10,         // px up and down (ghosts stay put sideways unless a piece sets a range)
+  // Beat floors (beat platforms) are gone for beatGap beats once a bar, and
+  // tremble for the beatTremble beats before that (the builder centres the
+  // gap on the middle of a tap hop taken on the bar's last beat).
+  beatGap: 0.5,
+  beatTremble: 0.5,
 
   // Shelves, bars, shallows, levers and practice pieces.
   shelfSafe: 160,       // a shelf at least this wide is a safe ledge (he can respawn on it)
@@ -156,9 +167,20 @@ export const CONFIG = {
   boatBowMax: 402,
   boatBowFloor: -90,
 
-  // Music and beat bonus.
+  // Music and beat bonus. The music clock is the game's own: it runs with the
+  // physics steps (never stopped by a hit-stop) from the start offset a run
+  // is given, and the song is kept on it (audio.follow).
   bpm: 120,
   beatWindow: 0.09,
+  musicSlack: 0.04,     // s: the song is moved onto the game's music clock once it drifts further than this
+
+  // Tutorial cards. A card stays hintTime s; one that teaches an input
+  // (teach: tap, hold, whistle, slide, dive or hook) stays until that input
+  // is made, hintMax s at most, then fades out over hintFade s.
+  hintTime: 3.2,
+  hintMax: 5,
+  hintFade: 0.25,
+  hintHold: 0.12,       // a jump or bounce held this long is the "hold" a card teaches
 
   // Film effects, toggle for performance testing.
   film: {

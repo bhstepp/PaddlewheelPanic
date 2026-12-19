@@ -8,8 +8,8 @@ import { isUnlocked } from "./map.js";
 
 // Chunks each zone can draw from. River pieces (barrels, rafts) only float
 // on the river; later zones add their own mechanics to the shared pool.
-const SHARED = ["warmup", "crateSteps", "critterDock", "critterCrate", "crateStack"];
-const POOLS = [
+export const SHARED = ["warmup", "crateSteps", "critterDock", "critterCrate", "crateStack"];
+export const POOLS = [
   [...SHARED, "barrelRun", "barrelRun", "raftHop", "raftHop", "tubaPickup"],
   [...SHARED, "hookSwing", "hookChain", "crumbleRun", "liftHop", "drumWall"],
   [...SHARED, "hookSwing", "hookChain", "crumbleRun", "liftHop", "ghostHall", "ghostHall", "tromboneGap", "tubaPickup"],

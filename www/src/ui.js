@@ -257,7 +257,9 @@ export function drawHUD(ctx, game, safe) {
 export function drawHint(ctx, hintState, coarse, safe = { top: 0, left: 0, right: 0 }, game = null) {
   if (!hintState) return;
   const t = hintState.t;
-  let a = Math.min(1, t * 5, (3.2 - t) * 4);
+  // It fades in over its first 0.2 s and out over the last CONFIG.hintFade
+  // before it ends (end: when it goes, game.showHint).
+  let a = Math.min(1, t * 5, ((hintState.end ?? CONFIG.hintTime) - t) / CONFIG.hintFade);
   if (a <= 0) return;
   const text = coarse ? hintState.hint.text : hintState.hint.desktop;
   ctx.save();

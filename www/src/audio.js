@@ -4,6 +4,8 @@ import { CONFIG } from "./config.js";
 import { SONGS, CHORDS } from "./music/songs.js";
 
 const midiHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+// A song starts this long after startMusic() (time to schedule its first notes).
+const START_LEAD = 0.08;
 
 // Note names to MIDI numbers, e.g. "C#5".
 const NAMES = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
@@ -143,6 +145,13 @@ class Audio {
     return 60 / this.bpm / 2;
   }
 
+  // Seconds from startMusic() until its first downbeat is heard: the
+  // scheduling lead plus the output latency (0 while audio is not running).
+  leadIn() {
+    if (!this.ctx || this.ctx.state !== "running") return 0;
+    return START_LEAD + (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0);
+  }
+
   // Start a zone song from the top. Returns its bpm (beats are quarter notes).
   startMusic(songId = "river") {
     this.song = getSong(songId);
@@ -150,7 +159,7 @@ class Audio {
     this.fallbackClock = 0;
     this.musicOn = true;
     if (!this.ctx) return this.bpm;
-    this.musicStart = this.ctx.currentTime + 0.08;
+    this.musicStart = this.ctx.currentTime + START_LEAD;
     this.nextTime = this.musicStart;
     this.nextStep = 0;
     return this.bpm;
@@ -167,6 +176,18 @@ class Audio {
       return this.ctx.currentTime - this.musicStart - lat;
     }
     return this.fallbackClock;
+  }
+
+  // The game keeps its own music clock (t, in s from the first downbeat):
+  // once the song as heard has drifted more than CONFIG.musicSlack from it
+  // (a long frame, a stall), the song is moved back onto it.
+  follow(t) {
+    if (!this.ctx || !this.musicOn || this.ctx.state !== "running") return;
+    const drift = this.musicTime() - t;
+    if (Math.abs(drift) <= CONFIG.musicSlack) return;
+    this.musicStart += drift;
+    this.nextStep = Math.max(0, Math.ceil((this.ctx.currentTime - this.musicStart) / this.stepDur));
+    this.nextTime = this.musicStart + this.nextStep * this.stepDur;
   }
 
   // Called every frame with the frame delta.

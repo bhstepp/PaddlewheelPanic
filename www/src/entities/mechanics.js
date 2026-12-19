@@ -191,10 +191,12 @@ function paintCrumble(ctx, w, h) {
 
 // ---------------------------------------------------------------- beat platform
 
-// A platform that is only there on certain beats: solid while
-// (beat + offset) % period < on, with fractional beats allowed (period 4,
-// on 3.5 blinks out for the last half beat of every bar). It trembles for
-// the half beat before it goes.
+// A floor on the beat clock: solid while (beatCount + offset) % period < on,
+// in beats of the music clock (fractions allowed). The builder gives every
+// one in a chunk the same clock (b.beatClock): period the bar (4 beats, 3
+// in a waltz), on = period - CONFIG.beatGap, and an offset that centres the
+// gap on the middle of a tap hop taken on the bar's last beat. It trembles
+// (tremble 0..1) through the CONFIG.beatTremble beats before it goes.
 export class BeatPlatform {
   constructor(o) {
     this.type = "beat";
@@ -202,8 +204,8 @@ export class BeatPlatform {
     this.y = o.y ?? 520;
     this.w = o.w ?? 170;
     this.h = 22;
-    this.period = o.period ?? 2;
-    this.on = o.on ?? 1;
+    this.period = o.period ?? 4;
+    this.on = o.on ?? this.period - CONFIG.beatGap;
     this.offset = o.offset ?? 0;
     this.solid = "top";
     this.safe = false;
@@ -217,8 +219,9 @@ export class BeatPlatform {
   update(dt, g) {
     const ph = ((((g.beatCount ?? 0) + this.offset) % this.period) + this.period) % this.period;
     const lit = ph < this.on;
-    this.warn = lit && ph > this.on - 0.5 ? (ph - this.on + 0.5) * 2 : 0;
-    this.tremble = this.warn; // 0..1 through the half beat before it blinks out
+    const T = CONFIG.beatTremble;
+    this.warn = lit && ph > this.on - T ? (ph - this.on + T) / T : 0;
+    this.tremble = this.warn; // 0..1 through the beatTremble beats before it blinks out
     this.solid = lit ? "top" : null;
     this.vis += ((lit ? 1 : 0) - this.vis) * Math.min(1, dt * 18);
   }
@@ -293,9 +296,10 @@ export class Lift {
     this.y = this.baseY;
     this.w = o.w ?? 150;
     this.h = 22;
-    this.range = o.range ?? 90;
-    this.speed = o.speed ?? 1.4;
-    this.phase = o.phase ?? 0;
+    this.range = o.range ?? 90; // px up and down
+    // One trip down and up every periodBeats beats of the song, from phaseBeats.
+    this.periodBeats = o.periodBeats ?? CONFIG.moverBeats.lift;
+    this.phaseBeats = o.phaseBeats ?? 0;
     this.solid = "top";
     this.safe = false;
     this.dx = 0;
@@ -303,7 +307,7 @@ export class Lift {
   }
 
   update(dt, g) {
-    const ny = this.baseY + Math.sin(g.time * this.speed + this.phase) * this.range;
+    const ny = this.baseY + Math.sin((TAU * (g.beatCount + this.phaseBeats)) / this.periodBeats) * this.range;
     this.dy = ny - this.y;
     this.y = ny;
   }
@@ -350,6 +354,9 @@ export class Balloon {
     this.dy = 0;
     this.popT = 0;
     this.seed = o.x;
+    // It bobs CONFIG.balloonBob px on the music clock, once every periodBeats beats.
+    this.periodBeats = o.periodBeats ?? CONFIG.moverBeats.balloon;
+    this.phaseBeats = o.phaseBeats ?? 0;
   }
 
   reset() {
@@ -366,7 +373,7 @@ export class Balloon {
 
   update(dt, g) {
     const prev = this.y;
-    this.y = this.baseY + Math.sin(g.time * 2 + this.seed) * 8;
+    this.y = this.baseY + Math.sin((TAU * (g.beatCount + this.phaseBeats)) / this.periodBeats) * CONFIG.balloonBob;
     this.dy = this.y - prev;
     if (this.popT > 0) {
       this.popT -= dt;
@@ -447,11 +454,12 @@ export class Hook {
 // ---------------------------------------------------------------- instrument power-up
 
 export const POWER_NAMES = { trombone: "SLIDE TROMBONE", drum: "BASS DRUM", tuba: "TUBA", washboard: "WASHBOARD" };
+// The card a power-up shows when it is taken: { text (touch), desktop }.
 export const POWER_TIPS = {
-  trombone: "HOLD TO GLIDE",
-  drum: "SWIPE UP TO BOOM",
-  tuba: "A BUBBLE SAVES ONE SPILL",
-  washboard: "DASH! NOTHING CAN STOP YOU",
+  trombone: { text: "HOLD TO GLIDE", desktop: "HOLD SPACE TO GLIDE" },
+  drum: { text: "SWIPE UP TO BOOM", desktop: "PRESS W TO BOOM" },
+  tuba: { text: "A BUBBLE SAVES ONE SPILL", desktop: "A BUBBLE SAVES ONE SPILL" },
+  washboard: { text: "DASH! NOTHING CAN STOP YOU", desktop: "DASH! NOTHING CAN STOP YOU" },
 };
 
 export class Power {
@@ -687,7 +695,11 @@ export class Ghost {
     this.r = 24;
     this.stun = 0;
     this.squish = 0;
-    this.range = o.range ?? 40;
+    // It bobs CONFIG.ghostBob px on the music clock, once every periodBeats
+    // beats, and drifts sideways only if a piece gives it a range (px).
+    this.periodBeats = o.periodBeats ?? CONFIG.moverBeats.ghost;
+    this.phaseBeats = o.phaseBeats ?? 0;
+    this.range = o.range ?? 0;
     this.soft = !!o.soft;
     this.puff = 0; // s left of the puff after a practice touch (0 when not)
     this.touching = false;
@@ -712,8 +724,9 @@ export class Ghost {
   update(dt, g) {
     this.stun = Math.max(0, this.stun - dt);
     this.puff = Math.max(0, this.puff - dt);
-    this.x = this.x0 + Math.sin(g.time * 1.3 + this.x0) * this.range;
-    this.cy = this.y0 + Math.sin(g.time * 2.6 + this.x0 * 0.1) * 18;
+    const k = (TAU * (g.beatCount + this.phaseBeats)) / this.periodBeats;
+    this.x = this.range ? this.x0 + Math.sin(k / 2) * this.range : this.x0;
+    this.cy = this.y0 + Math.sin(k) * CONFIG.ghostBob;
   }
 
   draw(ctx, g) {

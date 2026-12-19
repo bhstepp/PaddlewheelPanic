@@ -1,0 +1,153 @@
+<!doctype html><meta charset="utf-8"><title>Chunk bench</title>
+<body style="margin:24px;background:#f8f6f0;color:#171614;font:15px/1.5 Georgia,serif">
+<h1 style="font-size:22px">Chunk bench</h1>
+<p style="max-width:60em">The planning bot plays every chunk on its own, between the start and the landing, at difficulty 0, 0.5 and 1,
+at the first and the last speed of each zone it can appear in, with that zone's song and skins.
+The safe pass must win with no slip, keep every window at 130 ms and keep rule 2; a chunk with goal markers is also played by the greedy pass,
+which must take its goals and keep its windows at 130 ms (zones 1-2) or 110 ms (zones 3-5).
+Time is the chunk's own length in seconds at that speed.</p>
+<pre id="out" style="font:12px/1.5 ui-monospace,Menlo,Consolas,monospace">Running…</pre>
+<script type="module">
+// Options:
+// ?chunk=stompRow,slideBars   only these chunks          ?zone=river   only this zone (or zones: river,park)
+// ?d=0.5                      only this difficulty (or several: 0,1)
+// ?phases=4                   play every row with the music clock started this many times a bar apart (default 1)
+// ?gate=130                   the safe pass's least window, in ms (default 130)
+// ?greedy=0                   skip the greedy pass
+// ?workers=0                  play on this page instead of in background workers (or give a number of workers)
+// Every chunk is played in the zones whose daily pool has it, or in all five if it is a shared piece or in
+// no pool. window.done = { failed, rows } when it is finished.
+// Example: ?chunk=stompRow,slideBars,jumpSlide&phases=4
+import { CONFIG } from "../www/src/config.js";
+import { CHUNKS } from "../www/src/levels/chunks.js";
+import { Game } from "../www/src/game.js";
+import { ZONES } from "../www/src/zones/index.js";
+import { POOLS, SHARED } from "../www/src/screens/daily.js";
+import { play, plural, greedyGate, safeTrouble, greedyTrouble } from "./check-lib.js";
+
+const q = new URLSearchParams(location.search);
+const out = document.getElementById("out");
+const t0 = performance.now();
+const list = (k) => (q.get(k) ? q.get(k).split(",").filter(Boolean) : null);
+const only = list("chunk");
+const zonesWanted = list("zone");
+const ds = list("d")?.map(Number) ?? [0, 0.5, 1];
+const P = Math.max(1, Math.min(16, Number(q.get("phases") ?? 1) | 0 || 1));
+const gate = Number(q.get("gate") ?? 130) || 130;
+const restMs = 450;
+const greedy = q.get("greedy") !== "0";
+const FRAME = new Set(["start", "landing", "hint"]);
+// Pieces the plan gives to some zones only (its daily pools).
+const PLAN_ZONES = { shelfHop: ["mountains", "haunted", "studio", "park"] };
+
+function zonesFor(name) {
+  if (PLAN_ZONES[name]) return PLAN_ZONES[name];
+  const pooled = ZONES.filter((z, zi) => POOLS[zi] && POOLS[zi].includes(name)).map((z) => z.id);
+  return SHARED.includes(name) || !pooled.length ? ZONES.map((z) => z.id) : pooled;
+}
+
+// ---- the rows: chunk x d x zone x speed
+
+const rows = [];
+for (const name of Object.keys(CHUNKS)) {
+  if (FRAME.has(name) || (only && !only.includes(name))) continue;
+  for (const d of ds) {
+    for (const zid of zonesFor(name)) {
+      if (zonesWanted && !zonesWanted.includes(zid)) continue;
+      const zone = ZONES.find((z) => z.id === zid);
+      const zi = ZONES.indexOf(zone);
+      for (const v of new Set(CONFIG.zoneSpeed[zid] ?? [400])) {
+        const def = { id: "bench", name: `${name} ${d}`, seed: 7, speed: [v, v], chunks: [["start"], [name, d], ["landing"]] };
+        // Built once here: its length, and whether it has goals.
+        const g = new Game({ sfx() {}, haptic() {}, win() {}, lose() {} });
+        g.load(def, { zone });
+        const c = g.level.chunks.find((k) => k.name === name);
+        const row = { name, d, zone: zid, zi, v, def, len: c ? (c.x1 - c.x0) / c.v : 0, goals: (g.level.goals ?? []).filter((k) => k.wanted).length, safe: Array(P).fill(null), greedy: [] };
+        if (greedy && row.goals) row.greedy = Array(P).fill(null);
+        rows.push(row);
+      }
+    }
+  }
+}
+const jobs = [];
+for (const row of rows) {
+  for (let k = 0; k < P; k++) jobs.push({ spec: row.def, opts: { zone: row.zone, phase: k / P }, done: (r) => (row.safe[k] = r) });
+  for (let k = 0; k < row.greedy.length; k++) jobs.push({ spec: row.def, opts: { zone: row.zone, phase: k / P, mode: "greedy" }, done: (r) => (row.greedy[k] = r) });
+}
+
+// ---- the report
+
+const pad = (v, n) => String(v ?? "").padEnd(n);
+const lpad = (v, n) => String(v ?? "").padStart(n);
+
+function why(row, runsOf, rule) {
+  const all = runsOf.filter(Boolean);
+  if (all.length < runsOf.length) return null;
+  const err = all.find((r) => r.error);
+  if (err) return err.error === "timeout" ? `ran out of time at x=${err.x}` : `error: ${String(err.error).split("\n")[0]}`;
+  const bad = all.find((r) => r.unfaithful);
+  if (bad) return `look-ahead not to be trusted: ${bad.unfaithful}`;
+  const w = [];
+  all.forEach((r, k) => {
+    const p = P > 1 ? ` (phase ${k}/${P})` : "";
+    for (const s of rule(r)) w.push(s + p);
+  });
+  return [...new Set(w)].join(", ");
+}
+const safeWhy = (row) => why(row, row.safe, (r) => (!r.won ? [`lost after ${r.ft} ft`] : [...safeTrouble(r, gate, restMs), ...(r.oops ? [plural(r.oops, "practice touch", "practice touches")] : []), ...(r.unsure ? [`${r.unsure} on trust`] : [])]));
+const greedyWhy = (row) => (row.greedy.length ? why(row, row.greedy, (r) => greedyTrouble(r, row.zi)) : "");
+const least = (runs) => runs.filter((r) => r && !r.error && r.minWindow !== null).reduce((a, r) => (a === null || r.minWindow < a ? r.minWindow : a), null);
+
+function line(row) {
+  const s = safeWhy(row);
+  const g = greedyWhy(row);
+  const head = `${pad(row.name, 14)} ${lpad(row.d, 4)} ${pad(row.zone, 10)} ${lpad(row.v, 4)} ${lpad(row.len.toFixed(2), 6)}`;
+  if (s === null || g === null) return `      ${head}  …`;
+  const ok = !s && !g;
+  const r0 = row.safe[0];
+  const cells = [
+    ok ? "ok   " : "FAIL ",
+    head,
+    lpad(least(row.safe) ?? "-", 6),
+    lpad(r0.error ? "-" : r0.inputs, 6),
+    lpad(r0.error ? "-" : r0.notes.split("+")[0], 8),
+    lpad(row.greedy.length ? (g ? "fail" : "ok") : "-", 6),
+    lpad(row.greedy.length ? (least(row.greedy) ?? "-") : "-", 6),
+    lpad(row.greedy.length && row.greedy[0] && !row.greedy[0].error ? `${row.greedy[0].collected}/${row.greedy[0].par}` : "-", 8),
+  ];
+  const notes = [];
+  if (s) notes.push(`safe: ${s}`);
+  if (g) notes.push(`greedy: ${g}`);
+  return `${cells.join(" ")}  ${notes.join(" · ")}`.trimEnd();
+}
+
+function report(finished) {
+  const lines = [`      ${pad("chunk", 14)} ${lpad("d", 4)} ${pad("zone", 10)} ${lpad("v", 4)} ${lpad("time", 6)} ${lpad("window", 6)} ${lpad("inputs", 6)} ${lpad("notes", 8)} ${lpad("greedy", 6)} ${lpad("window", 6)} ${lpad("notes", 8)}`, ...rows.map(line)];
+  if (!finished) return { lines, failed: 0 };
+  const failed = rows.filter((row) => safeWhy(row) || greedyWhy(row)).length;
+  const greedyRows = rows.filter((row) => row.greedy.length);
+  lines.push("", `${rows.length} rows (${new Set(rows.map((r) => r.name)).size} chunks), ${greedyRows.length} with a greedy pass${P > 1 ? `, each at ${P} phases` : ""}: ${rows.length - failed} pass`);
+  const w = least(rows.flatMap((r) => r.safe));
+  const gw = least(rows.flatMap((r) => r.greedy));
+  lines.push(`narrowest window: ${w ?? "-"} ms on the safe pass, ${gw ?? "-"} ms on the greedy pass`);
+  lines.push(`took ${((performance.now() - t0) / 1000).toFixed(1)} s, ${plural(used, "worker")}`);
+  lines.push("", failed ? `${failed} FAILED` : "ALL PASSED");
+  return { lines, failed };
+}
+
+function show(finished = false) {
+  const { lines, failed } = report(finished);
+  out.textContent = lines.join("\n");
+  return failed;
+}
+
+let used = 0;
+show();
+const cores = navigator.hardwareConcurrency || 2;
+used = await play(jobs, q.has("workers") ? Math.max(0, Number(q.get("workers")) | 0) : Math.min(8, cores), show);
+const failed = show(true);
+window.done = {
+  failed,
+  rows: rows.map((row) => ({ chunk: row.name, d: row.d, zone: row.zone, v: row.v, time: +row.len.toFixed(2), safe: safeWhy(row) || "ok", window: least(row.safe), greedy: row.greedy.length ? greedyWhy(row) || "ok" : null, greedyWindow: least(row.greedy), notes: row.greedy[0] && !row.greedy[0].error ? `${row.greedy[0].collected}/${row.greedy[0].par}` : null })),
+};
+</script>

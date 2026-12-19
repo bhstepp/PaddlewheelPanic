@@ -6,14 +6,20 @@
 //   primary     filled with the outline colour, with a keyline inside
 //   pressed     the face sinks onto its lip (also the look of a chosen toggle)
 //   disabled    flat (no lip), faded outline and label
-// The whole drawing stays inside the rectangle it is given, which is also
-// its tap target (see inside()).
+// The whole drawing stays inside the rectangle it is given; the tap target
+// is that rectangle, padded above and below by TAP_PAD on the map and in
+// the booth (see inside()).
 import { PALETTE as C, SERIF } from "../art/palette.js";
 import { TAU, roundRect, spacedText } from "../art/draw.js";
 
-export function inside(x, y, r) {
-  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+// padY widens the target above and below (pills are wide but short, so
+// they get extra room where the layout leaves it; see TAP_PAD).
+export function inside(x, y, r, padY = 0) {
+  return x >= r.x && x <= r.x + r.w && y >= r.y - padY && y <= r.y + r.h + padY;
 }
+
+// Extra tap room above and below the pill buttons of the map and the booth.
+export const TAP_PAD = 8;
 
 const OUTLINE = 3;
 

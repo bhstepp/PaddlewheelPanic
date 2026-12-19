@@ -14,8 +14,8 @@ import { levelDef } from "../levels/index.js";
 import { SONGS } from "../music/songs.js";
 import { FILTERS } from "../art/film.js";
 import { noteGlyph } from "../art/draw.js";
-import { button, inside, reelIcon } from "./common.js";
-import { isUnlocked, zoneVignette } from "./map.js";
+import { button, inside, reelIcon, TAP_PAD } from "./common.js";
+import { isUnlocked, zoneVignette, pageBorder } from "./map.js";
 
 const W = CONFIG.width;
 const H = CONFIG.height;
@@ -44,7 +44,7 @@ const SHORT = ["RIVER", "PEAKS", "MANOR", "STUDIO", "PIER"];
 // ---------------------------------------------------------------- layout
 
 const M = 56; // page margin
-const HEAD_Y = 64; // header centre line
+const HEAD_Y = 67; // header centre line
 const TOP = 112; // top of the reels group
 const TILE_W = 100;
 const TILE_H = 86;
@@ -83,17 +83,10 @@ export function boothLayout() {
 
 // ---------------------------------------------------------------- drawing helpers
 
-// The poster's frame: the map's double rule, in paper.
+// The poster's frame: the map's double rule with round corner bosses, in
+// paper.
 function frame(ctx) {
-  ctx.save();
-  ctx.strokeStyle = C.paper;
-  ctx.lineWidth = 6;
-  ctx.strokeRect(17, 17, W - 34, H - 34);
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(27.5, 27.5, W - 55, H - 55);
-  ctx.fillStyle = C.paper;
-  for (const [x, y] of [[14, 14], [W - 30, 14], [14, H - 30], [W - 30, H - 30]]) ctx.fillRect(x, y, 16, 16);
-  ctx.restore();
+  pageBorder(ctx, C.paper);
 }
 
 // A group heading: spaced capitals and a rule running to the group's edge.
@@ -162,6 +155,23 @@ function wrap(ctx, text, cx, y, maxW, lh) {
   }
   if (line) ctx.fillText(line, cx, yy);
   return yy + lh;
+}
+
+// Notes popping out of the top edge of the playing song's pill, rising a
+// little and shrinking away before they reach the JUKEBOX heading's rule.
+function risingNotes(ctx, b, t) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(b.x - 20, JUKE_Y - HEAD_GAP + 6, b.w + 40, HEAD_GAP + 20);
+  ctx.clip();
+  for (let k = 0; k < 2; k++) {
+    const p = (t * 0.75 + k * 0.5) % 1;
+    const size = 22 * Math.min(1, p / 0.12, (1 - p) / 0.4);
+    if (size < 4) continue;
+    const x = b.x + b.w - 68 + k * 30 + Math.sin(p * 5 + k * 2) * 2.5;
+    noteGlyph(ctx, x, b.y + 4 - p * 12, size, C.paper, C.ink);
+  }
+  ctx.restore();
 }
 
 export function registerBooth(extras) {
@@ -272,24 +282,24 @@ export function registerBooth(extras) {
     ctx.fillStyle = isSel ? C.paper : found ? C.charcoal : C.ink;
     ctx.fill();
     ctx.lineWidth = isSel ? 4 : 2;
-    ctx.strokeStyle = isSel ? C.paper : found ? C.slate : C.charcoal;
+    ctx.strokeStyle = isSel ? C.paper : C.slate;
     ctx.stroke();
     if (found) {
       reelIcon(ctx, cx, cy, 25, { fill: isSel ? C.ink : C.paper, rim: null, spin: isSel ? t * 1.6 : 0 });
     } else if (open) {
       ctx.setLineDash([6, 5]);
-      ctx.strokeStyle = isSel ? C.ash : C.slate;
+      ctx.strokeStyle = isSel ? C.slate : C.ash;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(cx, cy, 24, 0, TAU);
       ctx.stroke();
       ctx.setLineDash([]);
-      spacedText(ctx, "?", cx, cy + 1, 18, 0, { color: isSel ? C.slate : C.slate, italic: true });
+      spacedText(ctx, "?", cx, cy + 1, 18, 0, { color: isSel ? C.slate : C.ash, italic: true });
     } else {
-      padlock(ctx, cx, cy, isSel ? C.ash : C.charcoal);
+      padlock(ctx, cx, cy, isSel ? C.ash : C.slate);
     }
     const lc = isSel ? C.ink : found ? C.paper : open ? C.ash : C.slate;
-    spacedText(ctx, id, cx, c.y + c.h - 15, 14, 1, { color: lc });
+    spacedText(ctx, id, cx, c.y + c.h - 15, 14, 3, { color: lc });
     ctx.restore();
   }
 
@@ -335,13 +345,7 @@ export function registerBooth(extras) {
           spacing: 0,
           italic: true,
         });
-        if (on) {
-          // Notes rising out of the playing song.
-          for (let k = 0; k < 2; k++) {
-            const p = (t * 0.7 + k * 0.5) % 1;
-            noteGlyph(ctx, b.x + b.w - 34 + k * 18 + Math.sin(p * 6 + k) * 3, b.y - 2 - p * 18, 15, C.paper, C.ink);
-          }
-        }
+        if (on) risingNotes(ctx, b, t);
       });
 
       // Film looks.
@@ -354,7 +358,7 @@ export function registerBooth(extras) {
           primary: cur === f.id,
           pressed: cur === f.id || pressed(`film${i}`),
           disabled: !open,
-          size: 14,
+          size: 18,
           spacing: 3,
         });
       });
@@ -369,7 +373,7 @@ export function registerBooth(extras) {
         return true;
       }
       const press = (key) => (flash = { key, until: now + 0.16 });
-      if (inside(x, y, BACK)) {
+      if (inside(x, y, BACK, TAP_PAD)) {
         stopJukebox();
         app.openMap();
         return true;
@@ -378,7 +382,7 @@ export function registerBooth(extras) {
         for (let li = 0; li < 3; li++) {
           if (inside(x, y, cell(zi, li))) selected = ZONES[zi].levels[li];
         }
-        if (inside(x, y, songButton(zi)) && zoneOpen(zi)) {
+        if (inside(x, y, songButton(zi), TAP_PAD) && zoneOpen(zi)) {
           press(`song${zi}`);
           const song = ZONES[zi].song;
           if (playing === song) stopJukebox();
@@ -393,7 +397,7 @@ export function registerBooth(extras) {
         }
       }
       FILTERS.forEach((f, i) => {
-        if (inside(x, y, filterButton(i)) && store.totalReels() >= f.reels) {
+        if (inside(x, y, filterButton(i), TAP_PAD) && store.totalReels() >= f.reels) {
           press(`film${i}`);
           store.setSetting("filter", f.id);
         }

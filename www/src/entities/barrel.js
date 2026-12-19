@@ -58,22 +58,6 @@ function paintBarrel(ctx, w, h, seed) {
   const bulge = 9;
   // The right-hand profile, top to bottom, as a cubic; the left mirrors it.
   const P = [[hw - 5, 4], [hw + bulge, h * 0.33], [hw + bulge, h * 0.67], [hw - 5, h - 3]];
-  const side = (t) => {
-    const u = 1 - t;
-    const k = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
-    return [0, 1].map((i) => k[0] * P[0][i] + k[1] * P[1][i] + k[2] * P[2][i] + k[3] * P[3][i]);
-  };
-  // Half width of the body at height y.
-  const halfAt = (y) => {
-    let lo = 0;
-    let hi = 1;
-    for (let i = 0; i < 18; i++) {
-      const mid = (lo + hi) / 2;
-      if (side(mid)[1] < y) lo = mid;
-      else hi = mid;
-    }
-    return side(lo)[0];
-  };
 
   const body = new Path2D();
   body.moveTo(-P[0][0], P[0][1]);
@@ -107,26 +91,21 @@ function paintBarrel(ctx, w, h, seed) {
   ctx.moveTo(-hw * 0.74, hoops[0] + band + 9);
   ctx.quadraticCurveTo(-hw * 0.84, h * 0.46, -hw * 0.76, hoops[1] - 7);
   ctx.stroke();
-  ctx.restore();
-  ink(ctx, body);
-
-  // Iron hoops: they stand a little proud of the staves and sag in the
-  // middle, the way a ring does seen from just above.
+  // Iron hoops: flush with the staves, so the keg keeps one smooth outline.
+  // They sag in the middle, the way a ring does seen from just above.
   ctx.fillStyle = C.ink;
-  ctx.strokeStyle = C.ink;
-  ctx.lineJoin = "round";
-  ctx.lineWidth = 2;
   for (const hy of hoops) {
-    const xe = halfAt(hy + band / 2) + 2.5;
+    const xe = hw + bulge + 6;
     ctx.beginPath();
-    ctx.moveTo(-xe, hy);
-    ctx.quadraticCurveTo(0, hy + 8, xe, hy);
-    ctx.lineTo(xe, hy + band);
-    ctx.quadraticCurveTo(0, hy + band + 8, -xe, hy + band);
+    ctx.moveTo(-xe, hy - 1);
+    ctx.quadraticCurveTo(0, hy + 9, xe, hy - 1);
+    ctx.lineTo(xe, hy + band - 1);
+    ctx.quadraticCurveTo(0, hy + band + 9, -xe, hy + band - 1);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
   }
+  ctx.restore();
+  ink(ctx, body);
 
   // Lid and bung.
   shapeCel(ctx, shape.oval(0, 4, hw - 3, 8), { fill: C.paper, shade: C.silver, depth: 3.5 });

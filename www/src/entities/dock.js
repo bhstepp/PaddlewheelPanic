@@ -38,12 +38,13 @@ export class Dock {
     const sh = water + 60 - y + 6;
     const spr = cached(`dock:${x}:${y}:${w}`, w + 12, sh, (c) => paintDock(c, w, water - y, x));
     ctx.drawImage(spr.canvas, x - 6, y - 6, spr.w, spr.h);
-    // Mooring bollards at each end bounce on the beat.
+    // Mooring bollards at each end bounce on the beat. They stand on the
+    // deck line: their foot shares the deck's top outline.
     const bol = cached("dock:bollard", 40, 48, paintBollard);
     for (const px of [x + 16, x + w - 16]) {
       const s = 1 + g.beat * 0.1;
       ctx.save();
-      ctx.translate(px, y + 4);
+      ctx.translate(px, y);
       ctx.scale(1 / Math.sqrt(s), s);
       ctx.drawImage(bol.canvas, -20, -44, 40, 48);
       ctx.restore();
@@ -130,6 +131,7 @@ const dot = (ctx, x, y, r) => {
 const SLAB = 24; // deck slab thickness
 const TREAD = 9; // the paper strip on top: the surface you walk on
 const SHADOW = 13; // the flat dark band right under the slab
+const BRACE = C.charcoal; // the slanting timbers under it: part of that shadow
 
 // Paint a dock once. Local coordinates: deck top at y = 6, x offset 6.
 function paintDock(ctx, w, waterDepth, seed) {
@@ -145,20 +147,22 @@ function paintDock(ctx, w, waterDepth, seed) {
   const posts = [];
   for (let i = 0; i < n; i++) posts.push(ox + inset + ((w - inset * 2) * i) / (n - 1));
 
-  // One slanting brace per bay, leaning alternate ways.
-  const hi = under + SHADOW + 6;
-  const lo = water - 10;
+  // One slanting brace per bay, leaning alternate ways: flat dark timbers
+  // with no line of their own. They belong to the deck's shadow, which they
+  // run out of at the top, and end behind a piling at the bottom.
+  const hi = under + SHADOW - 4;
+  const lo = water - 12;
   if (lo - hi > 16) {
+    ctx.strokeStyle = BRACE;
+    ctx.lineWidth = 9;
+    ctx.lineCap = "butt";
+    ctx.beginPath();
     for (let i = 0; i < n - 1; i++) {
       const [y0, y1] = i % 2 ? [lo, hi] : [hi, lo];
-      const x0 = posts[i];
-      const x1 = posts[i + 1];
-      ctx.save();
-      ctx.translate(x0, y0);
-      ctx.rotate(Math.atan2(y1 - y0, x1 - x0));
-      shapeCel(ctx, shape.rect(0, -4.5, Math.hypot(x1 - x0, y1 - y0), 9), { fill: C.ash, line: LINE.small });
-      ctx.restore();
+      ctx.moveTo(posts[i], y0);
+      ctx.lineTo(posts[i + 1], y1);
     }
+    ctx.stroke();
   }
 
   // Fat pilings with one shadow band, and a paper foam ring where each
@@ -173,9 +177,13 @@ function paintDock(ctx, w, waterDepth, seed) {
     ctx.stroke();
   }
 
-  // The deck's shadow: one flat dark band across everything under the slab.
+  // The deck's shadow: one flat dark band across everything under the slab,
+  // from the outer edge of the first piling's outline to that of the last.
+  const edge = 12 + LINE.prop / 2;
+  const sx0 = Math.max(ox + 5, posts[0] - edge);
+  const sx1 = Math.min(ox + w - 5, posts[n - 1] + edge);
   ctx.fillStyle = C.charcoal;
-  ctx.fillRect(ox + 7, under - 2, w - 14, SHADOW + 2);
+  ctx.fillRect(sx0, under - 2, sx1 - sx0, SHADOW + 2);
 
   // The deck slab.
   const slab = shape.round(ox, top, w, SLAB, 6);
@@ -200,11 +208,12 @@ function paintDock(ctx, w, waterDepth, seed) {
   ink(ctx, slab);
 }
 
-// A stubby mooring post with a mushroom cap and one fat turn of rope.
-// Painted in a 40 x 48 box, standing on y = 44.
+// A stubby mooring post with a mushroom cap and one fat turn of rope dropped
+// round its foot. Painted in a 40 x 48 box, standing on y = 44: the rope's
+// lower outline lies on the deck's own.
 function paintBollard(ctx) {
-  shapeCel(ctx, shape.rect(11, 19, 18, 25), { fill: C.silver, shade: C.ash, depth: 6 });
-  const turn = shape.round(6.5, 28, 27, 11, 5.5);
+  shapeCel(ctx, shape.rect(11, 23, 18, 21), { fill: C.silver, shade: C.ash, depth: 6 });
+  const turn = shape.round(6.5, 32.5, 27, 11.5, 5.75);
   cel(ctx, turn, { fill: C.paper, shade: C.silver, depth: 3.5 });
   ctx.save();
   ctx.clip(turn);
@@ -212,13 +221,13 @@ function paintBollard(ctx) {
   ctx.lineWidth = LINE.thin;
   ctx.beginPath();
   for (const tx of [15, 25]) {
-    ctx.moveTo(tx - 3, 40);
-    ctx.lineTo(tx + 3, 27);
+    ctx.moveTo(tx - 3, 45);
+    ctx.lineTo(tx + 3, 31.5);
   }
   ctx.stroke();
   ctx.restore();
   ink(ctx, turn, LINE.small);
-  shapeCel(ctx, shape.round(6, 11, 28, 10, 5), { fill: C.paper, shade: C.silver, depth: 3.5 });
+  shapeCel(ctx, shape.round(6, 15, 28, 10, 5), { fill: C.paper, shade: C.silver, depth: 3.5 });
 }
 
 // ---------------------------------------------------------------- the landing

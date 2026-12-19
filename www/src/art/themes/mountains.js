@@ -656,12 +656,18 @@ function paintBoulder(ctx, w, h, cracked, v) {
   ctx.save();
   ctx.clip(body);
   // The paper top: the rock's own top edge, 12 px deep, following the
-  // chipped corner down.
+  // chipped corner down. It stops where the flanks turn steep, so it never
+  // runs down them as a thin sliver.
   const top = new Path2D();
   top.addPath(body);
   top.addPath(body, new DOMMatrix().translate(0, 12));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(-30, -10, w + 60, 12 + ROCK[v].cut * 0.8 * 0.5 + 10);
+  ctx.clip();
   ctx.fillStyle = C.paper;
   ctx.fill(top, "evenodd");
+  ctx.restore();
   if (cracked) {
     // The split: a zigzag, widest in the middle. [x, y, half width]
     const pts = [[0.5, 0, 2], [0.42, 0.22, 5], [0.58, 0.42, 8], [0.42, 0.62, 8], [0.56, 0.82, 5], [0.47, 1, 2]].map(([u, k, hw]) => [w * u, h * k, hw]);

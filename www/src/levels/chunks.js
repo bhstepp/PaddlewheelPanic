@@ -47,6 +47,8 @@ const EXIT = 0.8;
 const STOMP_LEAD = 0.15;
 // A tutorial card shows this long before the chunk that it teaches.
 const HINT_LEAD = 2.0;
+// The notes of a prize chord stand this far apart, one above the other.
+const PRIZE_STEP = 34;
 // Chunks that are only fair up to a run speed: they are played no faster.
 const MAX_SPEED = { barrelRun: CONFIG.barrelMaxSpeed };
 
@@ -200,6 +202,10 @@ export class Builder {
     this.v = 400; // this chunk's run speed, px/s (set for each chunk)
     this.rows = []; // rhythmic rows: [x0, x1]
     this.lastLand = null; // where he last comes down in the chunk just built (on its last ledge)
+    this.chords = 0; // prize chords placed so far
+    this.chunk = 0; // the number of the chunk being built
+    this.pick = undefined; // its `pick` option: the branch the level check's greedy pass takes
+    this.firstPick = new Map(); // goal group -> the first branch named in it
   }
 
   // ---- time-based measures, at this chunk's speed
@@ -409,6 +415,59 @@ export class Builder {
 
   notesRow(x, y, w, count) {
     this.add({ type: "notes", x, y, w, h: 0, count });
+  }
+
+  // Runs fn() and marks every note it placed as alt: the safe branch of a
+  // fork, collected like any other but not part of par. Returns what fn
+  // returns.
+  alt(fn) {
+    const k = this.objects.length;
+    const out = fn();
+    for (let i = k; i < this.objects.length; i++) {
+      const o = this.objects[i];
+      if (o.type === "note" || o.type === "notes") o.alt = true;
+    }
+    return out;
+  }
+
+  // A prize chord: three notes PRIZE_STEP apart, one above the other,
+  // centred on (x, y). Taking all three is an ENCORE.
+  prize(x, y) {
+    const chord = this.chords++;
+    for (const k of [-1, 0, 1]) this.add({ type: "note", x: Math.round(x), y: Math.round(y + k * PRIZE_STEP), prize: true, chord });
+  }
+
+  // A one-way shelf: x its left edge, y its top surface (safe, a respawn
+  // point, when it is CONFIG.shelfSafe wide).
+  shelf(x, y, w) {
+    return this.add({ type: "shelf", x: Math.round(x), y: Math.round(y), w: Math.round(w), h: 18 });
+  }
+
+  // A low bar to slide under: x its left edge, w 50-140 px, y its bottom
+  // edge (left out: CONFIG.barClearance over the floor under it).
+  bar(x, w, y) {
+    const o = { type: "bar", x: Math.round(x), w: Math.round(w) };
+    if (y !== undefined) o.y = Math.round(y);
+    return this.add(o);
+  }
+
+  /**
+   * A goal marker for the level check's greedy pass (never drawn; the game
+   * ignores it): { x, y, kind, group, pick }, kind one of reel, shelf, notes,
+   * chord, lever. Goals in one `group` are exclusive branches, `pick` naming
+   * the branch each belongs to; the chunk option `pick` says which branch
+   * the greedy pass takes (by default the first one named). `wanted` says
+   * whether the greedy pass goes for this one.
+   */
+  goal({ x, y, kind, group, pick }) {
+    let wanted = true;
+    let g = undefined;
+    if (group !== undefined) {
+      g = `${this.chunk}:${group}`;
+      if (!this.firstPick.has(g)) this.firstPick.set(g, pick);
+      wanted = (this.pick ?? this.firstPick.get(g)) === pick;
+    }
+    return this.add({ type: "goal", x: Math.round(x), y: Math.round(y), kind, group: g, pick, wanted });
   }
 
   notesArc(x, y, w, h, count) {
@@ -999,13 +1058,84 @@ export const CHUNKS = {
     b.add({ type: "reel", x: Math.round(x1 + top[0]), y: Math.round(top[1] - CONFIG.heroHeight / 2) });
     hookExit(b, x1, s, b.sec(0.25));
   },
+
+  // ---- Bench pieces for the new parts (tests and screenshots; not placed
+  // in any level yet).
+
+  // Low bars to slide under, the first a REST after the landing; with
+  // d > 0.5 the second is a long one, a short tunnel.
+  barRow(b, d) {
+    const g = b.jumpGap(d * 0.5);
+    const land = b.arcOver(g);
+    b.gap(g);
+    const hw = CONFIG.heroHalfWidth;
+    const x0 = b.x;
+    const w1 = 90;
+    const w2 = d > 0.5 ? 140 : 90;
+    // The slide starts about half a slide before the bar.
+    const bx1 = Math.max(x0 + b.sec(1.0), land + b.sec(REST + CONFIG.slideTime / 2) + hw);
+    const bx2 = bx1 + w1 + b.sec(CONFIG.slideTime + REST);
+    b.ledge(b.runOut(bx2 + w2 + hw, bx2 + w2 - x0 + b.sec(1.0)), { dress: false });
+    for (const [x, w] of [[bx1, w1], [bx2, w2]]) {
+      b.bar(x, w);
+      b.notesRow(x - 10, LEDGE_Y - 24, w + 20, 3);
+    }
+  },
+
+  // An upper route: a wide shelf a full jump up (safe, so he can respawn on
+  // it), with notes along it and a prize chord over its far end; the low
+  // road runs on under it with fewer notes (alt: the safe branch).
+  shelfHop(b, d) {
+    const g = b.jumpGap(d * 0.5);
+    const land = b.arcOver(g);
+    b.gap(g);
+    const up = 140;
+    const x0 = b.x;
+    let X = x0 + b.sec(1.0);
+    X += Math.max(0, land + b.sec(REST) - b.takeoffOnto(X, up, "full"));
+    const w = Math.max(CONFIG.shelfSafe, b.sec(1.1));
+    const hw = CONFIG.heroHalfWidth;
+    const touch = X + w + hw + b.sec(fallTime(up)); // off its end, down to the floor
+    b.ledge(b.runOut(touch), { dress: false });
+    b.shelf(X, LEDGE_Y - up, w);
+    b.notesJump(b.takeoffOnto(X, up, "full"), "full", { drop: -up, count: 3, from: 0.3, to: 0.8 });
+    b.notesRow(X + b.sec(0.15), LEDGE_Y - up - 50, w - b.sec(0.4), 4);
+    b.prize(X + w - b.sec(0.15), LEDGE_Y - up - 60);
+    b.goal({ x: X + w / 2, y: LEDGE_Y - up, kind: "shelf", group: "road", pick: "high" });
+    b.alt(() => b.notesRow(X + b.sec(0.2), LEDGE_Y - 50, w - b.sec(0.4), 3));
+    b.goal({ x: X + w / 2, y: LEDGE_Y, kind: "notes", group: "road", pick: "low" });
+  },
 };
+
+// Chunk options every chunk takes (see buildFromChunks).
+// practice: its critters, ghosts and bars are practice pieces (soft: a
+// touch only puffs them).
+function soften(objects, from) {
+  for (let i = from; i < objects.length; i++) {
+    const o = objects[i];
+    if (o.type === "critter" || o.type === "ghost" || o.type === "bar") o.soft = true;
+  }
+}
+
+// shallow: every stretch of water between its ledges (from x0, where the
+// ledge before it ends) gets shallows: a sand bar under the water line, so
+// a miss wades instead of falling in.
+function shallowWater(b, from, x0) {
+  const docks = b.objects.slice(from).filter((o) => o.type === "dock").sort((p, q) => p.x - q.x);
+  let x = x0;
+  for (const d of docks) {
+    if (d.x > x + 1) b.add({ type: "shallows", x: Math.round(x), w: Math.round(d.x - x), y: CONFIG.waterY });
+    x = Math.max(x, d.x + d.w);
+  }
+}
 
 // Chunks that take no room on the course (they do not get a speed of their own).
 const NO_ROOM = new Set(["hint"]);
 
 /**
- * Expand a chunk list into plain level objects.
+ * Expand a chunk list into plain level objects. Every chunk takes the
+ * options practice (its hazards are practice pieces), shallow (shallows
+ * under its water) and pick (the branch the greedy pass takes, see goal).
  * opts.bpm is the zone song's tempo; opts.speed = [start, end] the level's
  * run speed. Chunk i of n gets the speed start + (end - start) x
  * smoothstep(i / (n - 1)) (the landing counts as the last chunk), or less
@@ -1031,7 +1161,13 @@ export function buildFromChunks(list, rng, theme, opts = {}) {
     const fn = CHUNKS[name];
     if (!fn) throw new Error(`Unknown chunk "${name}"`);
     if (!NO_ROOM.has(name)) enter(name);
+    const from = b.objects.length;
+    const x0 = b.x;
+    b.chunk = i;
+    b.pick = o.pick;
     fn(b, d, o);
+    if (o.practice) soften(b.objects, from);
+    if (o.shallow) shallowWater(b, from, x0);
   }
   if (!b.landing) {
     enter("landing");

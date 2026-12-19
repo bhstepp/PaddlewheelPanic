@@ -1,10 +1,12 @@
 // River critters: small black round creatures with white eyes.
 // Touching one hurts; a whistle flips them over for a couple of seconds,
 // and a flipped critter makes a springy bounce pad. Landing on an awake one
-// squashes it flat for a while (harmless), then it pops back up.
+// squashes it flat for a while (harmless), then it pops back up. A
+// practice critter (soft: true) only puffs when touched ("OOPS!").
 import { PALETTE as C } from "../art/palette.js";
 import { TAU, star } from "../art/draw.js";
 import { CONFIG } from "../config.js";
+import { drawPuff } from "./mechanics.js";
 
 const POP_TIME = 0.3;
 
@@ -24,6 +26,20 @@ export class Critter {
     this.hop = 0;
     this.squashed = 0; // s left lying flat after a stomp (0 when not)
     this.popT = 0; // s left of the little pop when it gets back up (drawing only)
+    this.soft = !!o.soft; // a practice critter
+    this.puff = 0; // s left of the puff after a practice touch (0 when not)
+    this.touching = false;
+  }
+
+  // Back on its feet and awake (the hero respawned behind it).
+  reset() {
+    this.stun = 0;
+    this.squish = 0;
+    this.squashed = 0;
+    this.popT = 0;
+    this.hop = 0;
+    this.puff = 0;
+    this.touching = false;
   }
 
   get cy() {
@@ -34,6 +50,7 @@ export class Critter {
     if (this.stun > 0) this.stun = Math.max(0, this.stun - dt);
     this.squish = Math.max(0, this.squish - dt * 4);
     this.popT = Math.max(0, this.popT - dt);
+    this.puff = Math.max(0, this.puff - dt);
     if (this.squashed > 0) {
       this.squashed = Math.max(0, this.squashed - dt);
       if (this.squashed === 0) this.popT = POP_TIME;
@@ -64,12 +81,17 @@ export class Critter {
       this.drawFlat(ctx, g);
       return;
     }
+    if (this.puff > 0) {
+      drawPuff(ctx, this.x, this.cy, 44, this.puff);
+      return;
+    }
     // Drawn at a radius of 19 and scaled up to the real size.
     const r = 19;
     const x = this.x;
     const cy = this.cy;
     const stunned = this.stun > 0;
     ctx.save();
+    if (this.soft) ctx.globalAlpha = 0.5; // a practice critter is drawn pale
     ctx.translate(x, cy);
     // Squished by a bounce, or stretched as it pops back up.
     const s = 1 - this.squish * 0.35 + Math.sin((this.popT / POP_TIME) * Math.PI) * 0.22;
@@ -172,6 +194,7 @@ export class Critter {
     // Wakes up with a shiver in its last half second.
     const shiver = this.squashed < 0.5 ? Math.sin(g.time * 40) * 1.5 : 0;
     ctx.save();
+    if (this.soft) ctx.globalAlpha = 0.5;
     ctx.translate(x + shiver, y);
     ctx.fillStyle = C.ink;
     for (const fx of [-w - 4, w + 4]) {

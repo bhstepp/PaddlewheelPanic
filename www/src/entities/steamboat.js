@@ -11,7 +11,7 @@ import { PALETTE as C } from "../art/palette.js";
 import { TAU, puff } from "../art/draw.js";
 import { LINE, cached, shape, cel, shapeCel, ink, rimShade, alpha } from "../art/ink.js";
 import { CONFIG } from "../config.js";
-import { captain, drawSmoke } from "./chaser.js";
+import { bowFor, captain, drawSmoke } from "./chaser.js";
 
 // Boat-local coordinates: x = 0 at the bow, y = 0 at the waterline.
 const BODY_X = 920;
@@ -63,8 +63,7 @@ export class Steamboat {
   }
 
   update(dt, meter, time, beat) {
-    const target =
-      CONFIG.boatBowMin + (CONFIG.boatBowMax - CONFIG.boatBowMin) * Math.min(1, meter / 100) + this.extra - this.knockT * 260;
+    const target = bowFor(meter) + this.extra - this.knockT * 260;
     this.knockT = Math.max(0, this.knockT - dt * 0.7);
     this.bow += (target - this.bow) * Math.min(1, dt * 3);
     this.wheel += dt * 3.2;

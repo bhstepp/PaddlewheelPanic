@@ -77,7 +77,7 @@ export function drawResultCard(ctx, r, best, isNewBest, t, hasNext) {
   divider(ctx, W / 2, 170, 220);
 
   if (r.won) {
-    const earned = [true, r.ratio >= 0.8, r.clean];
+    const earned = [true, r.noteStar ?? r.ratio >= 0.8, r.clean];
     const labels = ["Reached the landing", "80% of the notes", "No spills, no bumps"];
     for (let i = 0; i < 3; i++) {
       const pop = Math.min(1, Math.max(0, (t - 0.3 - i * 0.35) * 4));
@@ -94,7 +94,9 @@ export function drawResultCard(ctx, r, best, isNewBest, t, hasNext) {
     spacedText(ctx, line, W / 2, 286, 22, 1, { italic: true, weight: "normal", color: C.silver });
   }
 
-  spacedText(ctx, `NOTES  ${r.collected} OF ${r.totalNotes}`, W / 2, 350, 24, 4);
+  // Par: the notes that count toward the star (alt notes count as collected).
+  const par = r.par ?? r.totalNotes;
+  spacedText(ctx, `NOTES  ${Math.min(r.collected, par)} OF ${par}`, W / 2, 350, 24, 4);
   const extras = [];
   if (r.bonus > 0) extras.push(`+${r.bonus} STYLE`);
   if (r.bestCombo > 1) extras.push(`BEST COMBO ×${r.bestCombo}`);

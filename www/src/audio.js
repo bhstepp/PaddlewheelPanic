@@ -415,6 +415,11 @@ class Audio {
         seq.forEach((s, i) => this.tone(bus, "triangle", midiHz(n(s)), t + i * 0.07, 0.14, 0.2, 6000));
         break;
       }
+      case "encore": { // a whole prize chord taken: a quick rising triad (placeholder)
+        const seq = ["G5", "C6", "E6", "G6"];
+        seq.forEach((s, i) => this.tone(bus, "triangle", midiHz(n(s)), t + i * 0.05, 0.12, 0.18, 6000));
+        break;
+      }
       case "bubble":
         for (let i = 0; i < 4; i++) this.tone(bus, "sine", 400 + i * 120, t + i * 0.07, 0.12, 0.25, 4000, 900 + i * 150);
         break;

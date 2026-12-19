@@ -196,7 +196,7 @@ function stepSwing(h, dt, held, platforms, events) {
     h.holding = false;
     h.squash = 1.2;
     h.airT = 0;
-    events.release?.(h);
+    events.release?.(h, s);
     return;
   }
   // Landing on something while swinging down ends the swing.
@@ -223,8 +223,9 @@ function stepSwing(h, dt, held, platforms, events) {
  * bars: low hanging bars ({ x, w, y }: y is the bottom edge), which keep a
  * slide going while they are overhead.
  * baseSpeed: the level's run speed where he is (px/s, see level.speedAt).
- * events: { jump(h), land(h, p), grab(h, hook), release(h), bump(h, p),
- * slide(h), dive(h) } callbacks.
+ * events: { jump(h), land(h, p), grab(h, hook), release(h, swing),
+ * bump(h, p), slide(h), dive(h) } callbacks (release gets the swing that
+ * ended: its t is the time he hung on).
  */
 export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE, bars = NONE) {
   const c = CONFIG;

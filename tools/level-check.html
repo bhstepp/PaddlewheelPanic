@@ -2,6 +2,8 @@
 <body style="margin:24px;background:#f8f6f0;color:#171614;font:15px/1.5 Georgia,serif">
 <h1 style="font-size:22px">Level check</h1>
 <p style="max-width:60em">The planning bot plays every level and a week of daily matinees; each must be won.
+Notes are collected / par + style bonus. Kinds: how many of the six kinds of input the run used (tap, hold, whistle, slide, dive, hook).
+Meter: the Captain meter at the end of the run, and at its peak.
 For every input a run needs it also measures how much earlier or later that input could have come and still done its job.
 The narrowest of those windows says how fair a level is, and inputs per minute how busy.
 A window is a lower bound: outside it an input may still do no harm.</p>
@@ -169,6 +171,12 @@ function line(row) {
     lpad(r.rest === null || r.rest === undefined ? "-" : `${Math.round(r.rest)} ms @ ${r.restAt}`, 16),
     lpad(r.falls, 5),
     lpad(r.hits, 4),
+    lpad(r.stomps ?? "-", 6),
+    lpad(r.slides ?? "-", 6),
+    lpad(r.dives ?? "-", 5),
+    lpad(r.kindCount ?? "-", 5),
+    lpad(r.meter ?? "-", 5),
+    lpad(r.peak ?? "-", 4),
   );
   const notes = [];
   if (noise) {
@@ -176,7 +184,7 @@ function line(row) {
     const slips = n.reduce((sum, x) => sum + (x.falls ?? 0) + (x.hits ?? 0), 0);
     notes.push(`noisy ${n.filter((x) => x.won).length}/${n.length} won${slips ? ` (${plural(slips, "fall or hit", "falls and hits")})` : ""}`);
   }
-  for (const k of ["bonks", "stomps"]) if (typeof r[k] === "number") notes.push(`${k} ${r[k]}`);
+  for (const k of ["bonks", "oops"]) if (r[k]) notes.push(`${k} ${r[k]}`);
   if (r.unfixed) notes.push(`${r.unfixed} with no clean way through`);
   if (r.unsure) notes.push(`${r.unsure} made on trust`);
   if (r.cramped) notes.push(`${r.cramped} tight for being close after the input before`);
@@ -190,7 +198,7 @@ function line(row) {
 }
 
 function report(finished) {
-  const head = `     ${pad("course", nameWidth)} ${lpad("stars", 5)} ${lpad("notes", 11)} ${lpad("time", 6)} ${lpad("inputs", 6)} ${lpad("/min", 6)} ${lpad("min window", 16)} ${lpad("tight", 5)} ${lpad("least rest", 16)} ${lpad("falls", 5)} ${lpad("hits", 4)}`;
+  const head = `     ${pad("course", nameWidth)} ${lpad("stars", 5)} ${lpad("notes", 11)} ${lpad("time", 6)} ${lpad("inputs", 6)} ${lpad("/min", 6)} ${lpad("min window", 16)} ${lpad("tight", 5)} ${lpad("least rest", 16)} ${lpad("falls", 5)} ${lpad("hits", 4)} ${lpad("stomps", 6)} ${lpad("slides", 6)} ${lpad("dives", 5)} ${lpad("kinds", 5)} ${lpad("meter", 5)} ${lpad("peak", 4)}`;
   const lines = [head, ...rows.map(line)];
   if (!finished) return { lines, failed: 0 };
 

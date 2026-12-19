@@ -33,7 +33,9 @@ export const CONFIG = {
   heroArtHeight: 200,   // drawn height, cap included, at heroScale 1 (the hint card keeps clear of it)
   strideRate: 1 / 11.5, // run-cycle radians per pixel (the hero art gears its steps to distance)
   pxPerFt: 18,          // distance shown in feet
-  respawnLead: 0.6,     // after a fall, respawn this many seconds of running before the last safe spot
+  respawnLead: 0.8,     // after a fall, respawn this many seconds of running before the last safe spot
+  respawnReset: 2,      // ...and every critter and ghost up to this many screens ahead stands up again
+  pinFallTime: 0.8,     // s pushed against a full solid in a row: counted as a fall (and a respawn)
   winBrake: 700,        // px/s2: how hard he slows down past the landing flag
 
   // Jumping: a tap hops ~0.48 s / 104 px high, a full hold ~0.72 s / 212 px.
@@ -79,6 +81,7 @@ export const CONFIG = {
   holdGraceStomp: 0.1,   // stomps, SLAMs and BOINGs
 
   // Swinging from hooks (hold to grab, release to fling).
+  hookGlint: 900,       // a hook glints from this far ahead of the hero
   hookGrip: 69,         // the raised hand's height above the feet, at heroScale 1
   hookReach: 200,
   hookMinLength: 100,
@@ -98,6 +101,16 @@ export const CONFIG = {
   barrelMaxSpeed: 470,  // px/s: a barrel row is played no faster (past it, barrels are too narrow to hop fairly)
   balloonGrace: 10,     // px either side of a balloon's body that still catch his feet (his big shoes)
 
+  // Shelves, bars, shallows, levers and practice pieces.
+  shelfSafe: 160,       // a shelf at least this wide is a safe ledge (he can respawn on it)
+  barClearance: 54,     // a bar's bottom edge sits this far above the floor unless placed (the slide box is 44)
+  shallowsDepth: 30,    // the sand bar under shallows lies this far under the water line
+  puffTime: 0.6,        // s a practice piece (soft: true) shows its puff after a touch
+  leverRangeAhead: 550, // a lever answers a whistle from this far before it (and whistleRangeBehind past it)
+  leverRaised: 40,      // a lever this far or more above the floor under it is a raised lever:
+  leverReach: 40,       // ...it answers only a grounded hero whose feet are within this of its base
+  ghostHeights: { low: 40, high: 96, ceiling: 180 }, // a ghost's height class: the nearest of these (px of its middle over the floor)
+
   // Instrument power-ups.
   powerTime: { trombone: 5, drum: 12, tuba: 20, washboard: 2.4 }, // the glide and the dash run out on their own chunk's far ledge
   drumUses: 3,
@@ -106,25 +119,42 @@ export const CONFIG = {
   glideGravity: 0.11,   // x gravity: about the old glide's 384 px/s2
   glideMaxFall: 130,
 
-  // Style combo: chained on-beat landings, stomps, SLAMs and BOINGs.
+  // Style combo. Style events: an on-beat landing, STOMP, SLAM, BOING, a
+  // spring or balloon bounce, a hook fling after flingStyle s on the hook, a
+  // barrel popped by a whistle, a DODGE. Each one: combo + 1 (up to
+  // comboMax), bonus + combo. It ends on a hit, a bonk, a fall, a practice
+  // touch, comboBlocked s against a wall, or comboTimeout s with no event.
   comboMax: 8,
+  comboTimeout: 5,
+  comboBlocked: 0.15,
+  flingStyle: 0.25,
 
-  // Boss chase levels: the Captain gains steadily; switches knock him back.
-  // meterRise: %/s, so a clean run with no lever pulled ends near 80-90.
-  boss: { meterStart: 30, meterRise: 1.15, switchKnock: 25 },
-
-  // Captain meter (percent).
+  // Captain meter (percent). He catches the hero at 100; below 0 the lead
+  // banks, down to meterFloor. It creeps up by the level's creep (%/s: the
+  // zone's, or def.creep); notes, style events and levers push it back.
   meterStart: 20,
-  meterDrainPerSec: 1.2,
-  meterHit: 25,
-  meterFall: 35,
+  meterFloor: -20,
+  creep: { river: 0.25, mountains: 0.35, haunted: 0.4, studio: 0.45, park: 0.5 },
+  meterNote: 0.5,       // per note
+  meterPrize: 1,        // per prize-chord note
+  meterStyle: 1,        // per style event
+  meterHit: 18,         // a hit or a bonk
+  meterFall: 24,        // a fall (or a pin)
+  meterWall: 12,        // per s pushed against a wall
+  meterDash: 2,         // per s of washboard dash (taken off)
+  // Chase levels (x-3) instead: a lever pulls `lever` off (def.lever
+  // overrides), and the relief of notes, prize notes and style events is
+  // smaller. creep: def.creep overrides.
+  boss: { meterStart: 30, creep: 2, lever: 35, note: 0.2, prize: 0.6, style: 0.5 },
   invulnerableTime: 1.3,
   splashTime: 0.9,
 
   // Steamboat placement (screen x of the bow). At 100 the bow reaches the
-  // hero, who stands at width x cameraLead (358 px).
+  // hero, who stands at width x cameraLead (358 px); at 0 it is at
+  // boatBowMin; at the meter floor it has dropped back off screen.
   boatBowMin: 150,
   boatBowMax: 402,
+  boatBowFloor: -90,
 
   // Music and beat bonus.
   bpm: 120,

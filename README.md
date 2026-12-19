@@ -26,10 +26,14 @@ Fifteen levels in five zones. Each zone has its own hand-drawn scenery, an origi
 | Pause | Pause button, top right | Escape or P |
 
 - **Critters.** Land on one to squash it flat and bounce off (hold for a bigger bounce); dive onto one for a SLAM. Touching one from the side hurts.
-- **The Captain meter** (top right) rises when a critter hits you (25%) or you fall (35%), and drains slowly while you run cleanly. At 100% the Captain catches you. In chase levels it keeps rising; whistle at levers to send cargo crashing into him.
-- **Rhythm.** Land on the beat for bonus notes. Chain on-beat landings for a combo of up to ×8. Paint steps tremble, then blink out for the last quarter beat of each bar, so be in the air then.
+- **Bars and shelves.** Low bars hang across the way: slide under them, or bump your head (BONK!) and get knocked down. Shelves are one-way: jump up through one from below and land on top.
+- **Shallows.** Some water is only knee-deep: fall in and you wade on, then hop out onto a float or jump up onto the next dock.
+- **Practice pieces.** Pale critters, ghosts and bars only puff when you touch them (OOPS!). They cost nothing, though they end a combo.
+- **The Captain meter** (top right) creeps up a little all the time (not in the first level) and jumps when you are hit or bump a bar (18%), fall (24%) or push against a wall. Every note, prize chord and style move pushes him back, down to -20, a lead that drops him off the screen. At 100% the Captain catches you. In chase levels he creeps up fast; whistle at levers to send cargo crashing into him.
+- **Style.** Landing on the beat, stomps, slams, bounces off springs and balloons, a hook fling after a good swing, popped barrels and dodged ghosts build a combo of up to ×8 for bonus points. A hit, bump, fall, wall, practice touch or five seconds without one ends it. Paint steps tremble, then blink out for the last quarter beat of each bar, so be in the air then.
+- **Prize chords.** Three stacked notes push the Captain back twice as far; take all three for an ENCORE.
 - **Instruments.** Pick one up for a power: the trombone lets you hold to glide, the bass drum booms walls apart (swipe up), the tuba bubble saves you from one fall, and the washboard is a dash that nothing can stop.
-- **Stars.** Reach the landing, collect 80% of the notes, and finish without a spill or a bump.
+- **Stars.** Reach the landing, collect 80% of the level's par notes (notes on the safe low road count too; style bonus does not), and finish without a spill, a hit or a bump.
 
 ## Between runs
 
@@ -91,7 +95,7 @@ tools/                  dev-only preview pages, the level checker and the
 
 ### Making levels
 
-A level is a list of chunks, each with a difficulty from 0 to 1 and sometimes options (`levels/1-1.js`), or hand-placed objects. The chunks live in `levels/chunks.js` and are authored in time, not pixels: each chunk runs at one speed from the level's speed profile (`speed: [start, end]` in px/s, else its zone's default in `config.js`), and its gaps and spacings come from that speed, the zone song's tempo and jumps, bounces, glides and swings simulated with the game's own physics. After every landing the hero gets a moment of clear running before the next input is due, except inside rhythmic rows (hops a beat apart), which a chunk marks with `b.row()`. A chunk's last ledge runs on past its last landing, and a tutorial card (`hint`) shows about two seconds before the chunk it teaches. Serve the repo root and open `tools/level-check.html` to have the planning bot play every level and a week of daily matinees. Each one should be won; with `?gate=` it also checks the timing windows and that rest after every landing.
+A level is a list of chunks, each with a difficulty from 0 to 1 and sometimes options (`levels/1-1.js`), or hand-placed objects. The chunks live in `levels/chunks.js` and are authored in time, not pixels: each chunk runs at one speed from the level's speed profile (`speed: [start, end]` in px/s, else its zone's default in `config.js`), and its gaps and spacings come from that speed, the zone song's tempo and jumps, bounces, glides and swings simulated with the game's own physics. After every landing the hero gets a moment of clear running before the next input is due, except inside rhythmic rows (hops a beat apart), which a chunk marks with `b.row()`. A chunk's last ledge runs on past its last landing, and a tutorial card (`hint`) shows about two seconds before the chunk it teaches. Chunks place shelves and bars with `b.shelf` and `b.bar`, mark notes on the safe branch with `b.alt` (they count toward the note star but not par), lay prize chords with `b.prize` and name the branches of a fork with `b.goal`; the options `shallow`, `practice` and `pick` put shallows under a chunk's water, make its critters, ghosts and bars practice pieces, and choose the branch the bot's greedy pass takes. A level may set its own Captain `creep` (%/s) and, in a chase, what a `lever` is worth. Serve the repo root and open `tools/level-check.html` to have the planning bot play every level and a week of daily matinees. Each one should be won; with `?gate=` it also checks the timing windows and that rest after every landing.
 
 ## Art and audio
 

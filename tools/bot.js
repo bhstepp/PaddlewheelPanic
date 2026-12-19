@@ -175,16 +175,21 @@ function leverInRange(s) {
   if (!list || !list.length || h.state !== "run" || h.whistleCD > 0) return false;
   const lo = h.x - (CONFIG.whistleRangeBehind ?? 0) - 60;
   const hi = h.x + (CONFIG.whistleRangeAhead ?? 0) + 180;
-  for (const sw of list) if (!sw.used && sw.x > lo && sw.x < hi) return true;
+  for (const sw of list) {
+    if (sw.used || !(sw.x > lo && sw.x < hi)) continue;
+    // A raised lever only answers a hero standing by its base.
+    if (!sw.raised || (h.ground && Math.abs(h.y - sw.y) <= (CONFIG.leverReach ?? Infinity))) return true;
+  }
   return false;
 }
 
 // ---------------------------------------------------------------- bad outcomes
 
 // Counters on the game that mean something went wrong whenever they go up.
-// Ones the game does not have (yet) are skipped.
-const BAD_COUNTERS = ["falls", "hits", "bonks"];
-const BAD_NAMES = ["fall", "hit", "bonk"];
+// Ones the game does not have (yet) are skipped. (A practice touch, oops,
+// costs nothing but the combo, but it is still a miss to be avoided.)
+const BAD_COUNTERS = ["falls", "hits", "bonks", "oops"];
+const BAD_NAMES = ["fall", "hit", "bonk", "oops"];
 const BLOCKED = 1 << 8; // pushed against a wall for too long
 const SAVED = 1 << 9;   // put back on the last safe ledge without a fall being counted
 const CAUGHT = 1 << 10; // the Captain meter filled up
@@ -1488,6 +1493,7 @@ const FACTS = [
   ["falls", (g) => g.falls],
   ["hits", (g) => g.hits],
   ["bonks", (g) => g.bonks],
+  ["oops", (g) => g.oops],
   ["stomps", (g) => g.stomps],
   ["state", (g) => g.state],
 ];
@@ -1743,11 +1749,12 @@ export async function runBot(spec, opts = {}) {
   const out = {
     won: res.won,
     stars: res.stars,
-    notes: `${res.collected}/${res.totalNotes}+${res.bonus}`,
+    notes: `${res.collected}/${res.par ?? res.totalNotes}+${res.bonus}`,
     reel: res.reel,
     ft: res.distanceFt,
     time: res.timeSec,
     meter: Math.round(g.meter),
+    peak: typeof g.meterPeak === "number" ? Math.round(g.meterPeak) : undefined,
     log,
     minWindow,
     minWindowAt,
@@ -1770,7 +1777,11 @@ export async function runBot(spec, opts = {}) {
     work: work - w0,
     ms: Math.round(performance.now() - t0),
   };
-  for (const k of ["bonks", "stomps"]) if (typeof g[k] === "number") out[k] = g[k];
+  for (const k of ["bonks", "oops", "stomps", "slides", "dives", "styleEvents", "encoresTaken", "encoresOffered"]) if (typeof g[k] === "number") out[k] = g[k];
+  // The different kinds of input the run used: tap, hold (a held jump or
+  // glide), whistle, slide, dive (or a drop from a hook), hook (hold on a hook).
+  const KIND = { tap: "tap", hold: "hold", glide: "hold", whistle: "whistle", slide: "slide", dive: "dive", drop: "dive", hook: "hook" };
+  out.kindCount = new Set(Object.keys(kinds).map((k) => KIND[k]).filter(Boolean)).size;
   if (opts.detail) out.detail = inputs;
   if (opts.trace) out.trace = bot.trace;
   return out;

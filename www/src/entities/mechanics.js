@@ -3,6 +3,7 @@
 // optional onLand). Themes can restyle any of them through theme.skins.
 import { PALETTE as C } from "../art/palette.js";
 import { TAU, rng, cached, wash, plank, rope, roughStroke } from "../art/ink.js";
+import { puff } from "../art/draw.js";
 import { CONFIG } from "../config.js";
 
 function stroke(ctx, color, w) {
@@ -14,6 +15,29 @@ function stroke(ctx, color, w) {
 
 function skin(g, name) {
   return g.theme?.skins?.[name];
+}
+
+// A practice piece (soft: true) that was just touched puffs: a small cloud
+// over its middle (x, y), about r across, that swells and fades as `left`
+// (s of the puff remaining) runs out. The default for pieces with no skin.
+export function drawPuff(ctx, x, y, r, left) {
+  if (!(left > 0)) return;
+  const u = Math.max(0, Math.min(1, left / CONFIG.puffTime)); // 1 at the touch, 0 when it is gone
+  const k = r * (0.75 + (1 - u) * 0.6);
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, u * 1.8);
+  puff(
+    ctx,
+    [
+      [x - k * 0.62, y + k * 0.12, k * 0.48],
+      [x - k * 0.12, y - k * 0.3, k * 0.6],
+      [x + k * 0.58, y + k * 0.05, k * 0.5],
+      [x + k * 0.1, y + k * 0.38, k * 0.46],
+    ],
+    C.paper,
+    2.4,
+  );
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- springboard
@@ -186,12 +210,15 @@ export class BeatPlatform {
     this.dx = 0;
     this.dy = 0;
     this.vis = 1;
+    this.warn = 0;
+    this.tremble = 0;
   }
 
   update(dt, g) {
     const ph = ((((g.beatCount ?? 0) + this.offset) % this.period) + this.period) % this.period;
     const lit = ph < this.on;
     this.warn = lit && ph > this.on - 0.5 ? (ph - this.on + 0.5) * 2 : 0;
+    this.tremble = this.warn; // 0..1 through the half beat before it blinks out
     this.solid = lit ? "top" : null;
     this.vis += ((lit ? 1 : 0) - this.vis) * Math.min(1, dt * 18);
   }
@@ -385,10 +412,13 @@ export class Hook {
     this.y = o.y ?? 300;
     this.grabbed = 0;
     this.sway = 0;
+    this.glint = false; // the grab cue: on while the hero is up to hookGlint px before it (not swinging)
   }
 
-  update(dt) {
+  update(dt, g) {
     this.grabbed = Math.max(0, this.grabbed - dt * 2);
+    const h = g?.hero;
+    this.glint = !!h && !h.swing && h.x < this.x && this.x - h.x < CONFIG.hookGlint;
   }
 
   draw(ctx, g) {
@@ -402,7 +432,7 @@ export class Hook {
     ring.arc(x + sw, y, 7, 0, TAU, true);
     wash(ctx, ring, C.ash, C.ink, { dir: "right", strength: 0.6, x: x - 13, y: y - 13, w: 26, h: 26 });
     roughStroke(ctx, ring, 2.4);
-    if (!g.hero.swing && g.hero.x < x && x - g.hero.x < 420) {
+    if (this.glint) {
       // A gentle glint so players notice it.
       ctx.globalAlpha = 0.5 + 0.5 * Math.sin(g.time * 6);
       stroke(ctx, C.paper, 2);
@@ -590,6 +620,10 @@ export function filmReel(ctx, x, y, r, spin = 0) {
 
 // ---------------------------------------------------------------- boss-chase switch
 
+// A lever (base at y). A raised lever (base leverRaised px or more above the
+// floor under it, see level.js) answers a whistle only from a grounded hero
+// whose feet are within leverReach of its base. `lit`: a whistle now would
+// pull it (its WHISTLE! label shows from that).
 export class Switch {
   constructor(o) {
     this.type = "switch";
@@ -597,10 +631,13 @@ export class Switch {
     this.y = o.y ?? 520;
     this.flipped = 0;
     this.used = false;
+    this.raised = false;
+    this.lit = false;
   }
 
-  update(dt) {
+  update(dt, g) {
     if (this.used) this.flipped = Math.min(1, this.flipped + dt * 6);
+    this.lit = !this.used && !!g?.leverLit?.(this);
   }
 
   draw(ctx, g) {
@@ -624,7 +661,7 @@ export class Switch {
     ctx.fill();
     stroke(ctx, C.ink, 2.5);
     ctx.stroke();
-    if (!this.used && g.hero.x < x && x - g.hero.x < 500) {
+    if (this.lit) {
       ctx.globalAlpha = 0.6 + 0.4 * Math.sin(g.time * 8);
       ctx.font = 'bold 15px Georgia, "Times New Roman", serif';
       ctx.textAlign = "center";
@@ -637,6 +674,9 @@ export class Switch {
 
 // ---------------------------------------------------------------- ghost
 
+// floorY: the top of the floor under it (for its shadow) and heightClass
+// "low", "high" or "ceiling" (its height over that floor) are set by
+// level.js. soft: a practice ghost (a touch only puffs it).
 export class Ghost {
   constructor(o) {
     this.type = "ghost";
@@ -648,14 +688,30 @@ export class Ghost {
     this.stun = 0;
     this.squish = 0;
     this.range = o.range ?? 40;
+    this.soft = !!o.soft;
+    this.puff = 0; // s left of the puff after a practice touch (0 when not)
+    this.touching = false;
+    this.dodge = 0; // 1: it crossed his upright box while he slid or flew; -1: no DODGE from it (any more)
+    this.floorY = CONFIG.waterY;
+    this.heightClass = "high";
   }
 
   whistled() {
     this.stun = 2.5;
   }
 
+  // Back to how it started (the hero respawned behind it).
+  reset() {
+    this.stun = 0;
+    this.squish = 0;
+    this.puff = 0;
+    this.touching = false;
+    this.dodge = 0;
+  }
+
   update(dt, g) {
     this.stun = Math.max(0, this.stun - dt);
+    this.puff = Math.max(0, this.puff - dt);
     this.x = this.x0 + Math.sin(g.time * 1.3 + this.x0) * this.range;
     this.cy = this.y0 + Math.sin(g.time * 2.6 + this.x0 * 0.1) * 18;
   }
@@ -664,8 +720,12 @@ export class Ghost {
     const sk = skin(g, "ghost");
     if (sk) return sk(ctx, this, g);
     const { x, cy } = this;
+    if (this.puff > 0) {
+      drawPuff(ctx, x, cy, 46, this.puff);
+      return;
+    }
     ctx.save();
-    ctx.globalAlpha = this.stun > 0 ? 0.25 : 0.95;
+    ctx.globalAlpha = this.stun > 0 ? 0.25 : this.soft ? 0.5 : 0.95; // a practice ghost is pale
     ctx.translate(x, cy);
     const t = g.time;
     const p = new Path2D();
@@ -698,4 +758,187 @@ export class Ghost {
     }
     ctx.restore();
   }
+}
+
+// ---------------------------------------------------------------- shelf
+
+// A one-way plank in the air: land on it from above, pass through it from
+// below and from the sides. Safe (a respawn point) when it is shelfSafe wide.
+// x: left edge, y: top surface, h: 18.
+export class Shelf {
+  constructor(o) {
+    this.type = "shelf";
+    this.x = o.x;
+    this.y = o.y;
+    this.w = o.w ?? 200;
+    this.h = o.h ?? 18;
+    this.solid = "top";
+    this.safe = this.w >= CONFIG.shelfSafe;
+    this.dx = 0;
+    this.dy = 0;
+  }
+
+  update() {}
+
+  draw(ctx, g) {
+    const sk = skin(g, "shelf");
+    if (sk) return sk(ctx, this, g);
+    // A plank on two brackets.
+    const { x, y, w, h } = this;
+    const spr = cached(`shelf:${w}:${h}`, w + 8, h + 44, (c) => paintShelf(c, w, h));
+    ctx.drawImage(spr.canvas, x - 4, y - 4, spr.w, spr.h);
+  }
+}
+
+function paintShelf(ctx, w, h) {
+  const r = rng(w * 5 + h);
+  ctx.translate(4, 4);
+  const inset = Math.min(30, w * 0.18);
+  for (const [bx, dir] of [[inset, 1], [w - inset, -1]]) {
+    const p = new Path2D();
+    p.moveTo(bx - dir * 3, h - 2);
+    p.lineTo(bx + dir * 26, h - 2);
+    p.lineTo(bx + dir * 3, h + 34);
+    p.lineTo(bx - dir * 3, h + 34);
+    p.closePath();
+    ctx.fillStyle = C.charcoal;
+    ctx.fill(p);
+    roughStroke(ctx, p, 2.2);
+  }
+  plank(ctx, 0, 0, w, h, r, { fill: C.silver, line: 2.2 });
+}
+
+// ---------------------------------------------------------------- bar
+
+// A low hanging bar: everything from above the screen down to its bottom
+// edge y is in the way, so it can only be slid under. Touching it standing
+// or in the air is a bonk (game.js). x: left edge, w: 50-140 px. soft: a
+// practice bar (a touch only puffs it).
+export class Bar {
+  constructor(o) {
+    this.type = "bar";
+    this.x = o.x;
+    this.w = o.w ?? 90;
+    this.y = o.y ?? 520 - CONFIG.barClearance; // level.js puts it barClearance over the floor under it
+    this.soft = !!o.soft;
+    this.puff = 0; // s left of the puff after a practice touch (0 when not)
+    this.touching = false;
+  }
+
+  update(dt) {
+    this.puff = Math.max(0, this.puff - dt);
+  }
+
+  reset() {
+    this.puff = 0;
+    this.touching = false;
+  }
+
+  draw(ctx, g) {
+    const sk = skin(g, "bar");
+    if (sk) return sk(ctx, this, g);
+    // A heavy beam on two chains, its bottom edge striped ink and paper so
+    // it reads as "duck!".
+    const { x, y, w } = this;
+    const top = y - 44;
+    stroke(ctx, C.ink, 2.2);
+    for (const cx of [x + 14, x + w - 14]) {
+      ctx.beginPath();
+      for (let yy = top; yy > -20; yy -= 10) {
+        ctx.moveTo(cx + 3, yy - 5);
+        ctx.ellipse(cx, yy - 5, 3, 5, 0, 0, TAU);
+      }
+      ctx.stroke();
+    }
+    const beam = new Path2D();
+    beam.rect(x, top, w, 44);
+    wash(ctx, beam, this.soft ? C.silver : C.slate, C.charcoal, { dir: "down", strength: 0.5, x, y: top, w, h: 44 });
+    ctx.save();
+    ctx.clip(beam);
+    ctx.fillStyle = C.paper;
+    ctx.fillRect(x, y - 14, w, 14);
+    ctx.fillStyle = C.ink;
+    for (let sx = x - 14; sx < x + w; sx += 20) {
+      ctx.beginPath();
+      ctx.moveTo(sx, y);
+      ctx.lineTo(sx + 10, y);
+      ctx.lineTo(sx + 24, y - 14);
+      ctx.lineTo(sx + 14, y - 14);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    roughStroke(ctx, beam, 3);
+    stroke(ctx, C.ink, 2);
+    ctx.beginPath();
+    ctx.moveTo(x, y - 14);
+    ctx.lineTo(x + w, y - 14);
+    ctx.stroke();
+    drawPuff(ctx, x + w / 2, y - 22, Math.max(40, w * 0.5), this.puff);
+  }
+}
+
+// ---------------------------------------------------------------- shallows
+
+// Shallow water: y is the water line; a sand bar lies shallowsDepth under it
+// (a Sand platform, made with it by level.js), so a miss wades instead of
+// falling in. Floats over it stay top-solid: he wades past under them.
+export class Shallows {
+  constructor(o) {
+    this.type = "shallows";
+    this.x = o.x;
+    this.w = o.w;
+    this.y = o.y ?? CONFIG.waterY;
+  }
+
+  draw(ctx, g) {
+    const sk = skin(g, "shallows");
+    if (sk) return sk(ctx, this, g);
+    // Wet sand under clear water: a low mound of sand, the water line ruled
+    // across it.
+    const { x, w, y } = this;
+    const sand = y + CONFIG.shallowsDepth;
+    const p = new Path2D();
+    p.moveTo(x - 10, CONFIG.height + 10);
+    p.lineTo(x - 10, sand + 14);
+    p.quadraticCurveTo(x + 10, sand, x + 40, sand);
+    p.lineTo(x + w - 40, sand);
+    p.quadraticCurveTo(x + w - 10, sand, x + w + 10, sand + 14);
+    p.lineTo(x + w + 10, CONFIG.height + 10);
+    p.closePath();
+    wash(ctx, p, C.silver, C.ash, { dir: "down", strength: 0.6, x, y: sand, w, h: CONFIG.height - sand });
+    roughStroke(ctx, p, 2.4);
+    stroke(ctx, C.paper, 2);
+    ctx.setLineDash([14, 10]);
+    ctx.beginPath();
+    ctx.moveTo(x, y + 2);
+    ctx.lineTo(x + w, y + 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+// The sand bar under shallows: an unseen top-solid floor (its Shallows
+// draws it). Landing on it wades: a splash puff, no fall.
+export class Sand {
+  constructor(o) {
+    this.type = "sand";
+    this.x = o.x;
+    this.w = o.w;
+    this.y = (o.y ?? CONFIG.waterY) + CONFIG.shallowsDepth;
+    this.h = 20;
+    this.solid = "top";
+    this.safe = false;
+    this.dx = 0;
+    this.dy = 0;
+  }
+
+  update() {}
+
+  onLand(h, g) {
+    g.fx.splash(h.x, 0.5);
+    g.hooks.sfx("splash");
+  }
+
+  draw() {}
 }

@@ -6,6 +6,7 @@ export default {
   name: "The Levee",
   seed: 101,
   speed: [360, 430],
+  creep: 0, // the first lesson: the Captain does not creep up at all
   chunks: [
     // 1. Warm-up: short gaps and a crate staircase.
     ["start"],

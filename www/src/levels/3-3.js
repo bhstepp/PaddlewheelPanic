@@ -4,6 +4,7 @@ export default {
   name: "Phantom Express",
   seed: 303,
   boss: true,
+  creep: 2.1, // %/s: the lowest creep that still catches a perfect run with no lever
   chunks: [
     ["start"],
     ["hint", 0, { text: "SWIPE UP AT LEVERS TO SLOW THE CAPTAIN", desktop: "PRESS W AT LEVERS TO SLOW THE CAPTAIN" }],

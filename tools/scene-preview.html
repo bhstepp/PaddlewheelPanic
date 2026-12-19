@@ -8,7 +8,8 @@
 // (keep the jump held, e.g. to grab a hook), power=drum (give a power-up),
 // slide=1 (swipe down on the ground slideAt steps before the capture, 20 by
 // default), dive=1 (jump, then swipe down diveAt steps before it, 12 by
-// default; with jump=1 it dives out of that jump instead).
+// default; with jump=1 it dives out of that jump instead), on=shelf (start
+// him on the platform of that type at x instead of on a dock: shelf, sand...).
 import { Game } from "../www/src/game.js";
 import { CONFIG } from "../www/src/config.js";
 import { drawHUD, drawHint } from "../www/src/ui.js";
@@ -22,7 +23,8 @@ const def = q.get("chunks") ? { id: "preview", name: "Preview", seed: +(q.get("s
 const zone = ZONES.find((z) => z.id === (q.get("zone") || "river"));
 g.load(def, q.get("chunks") || q.get("zone") ? { zone } : {});
 const x = +(q.get("x") || 300);
-const p = g.level.platforms.filter((p) => p.type === "dock" && p.x <= x).pop();
+const on = q.get("on") || "dock";
+const p = g.level.platforms.filter((p) => p.type === on && p.x <= x).sort((a, b) => a.x - b.x).pop();
 g.hero.x = Math.min(x, p.x + p.w - 20); g.hero.y = p.y; g.hero.ground = p; g.camX = g.hero.x - 1280 * CONFIG.cameraLead;
 g.meter = +(q.get("meter") || 20);
 if (q.get("power")) g.hero.power = { kind: q.get("power"), t: 9, uses: 3 };

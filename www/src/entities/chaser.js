@@ -9,6 +9,14 @@ import { LINE, LIGHT, mix, darker } from "../art/ink.js";
 
 const TAU = Math.PI * 2;
 
+// Where the vehicle's front sits on screen for a Captain meter reading:
+// from boatBowMin at 0 to boatBowMax at 100, and below 0, while the lead
+// banks, dropping back to boatBowFloor (off screen) at the meter floor.
+export function bowFor(meter) {
+  if (meter >= 0) return CONFIG.boatBowMin + (CONFIG.boatBowMax - CONFIG.boatBowMin) * Math.min(1, meter / 100);
+  return CONFIG.boatBowMin + (CONFIG.boatBowFloor - CONFIG.boatBowMin) * Math.min(1, meter / CONFIG.meterFloor);
+}
+
 export class Chaser {
   constructor() {
     this.wheel = 0;
@@ -38,8 +46,7 @@ export class Chaser {
   }
 
   update(dt, meter, time, beat) {
-    const target =
-      CONFIG.boatBowMin + (CONFIG.boatBowMax - CONFIG.boatBowMin) * Math.min(1, meter / 100) + this.extra - this.knockT * 260;
+    const target = bowFor(meter) + this.extra - this.knockT * 260;
     this.knockT = Math.max(0, this.knockT - dt * 0.7);
     this.bow += (target - this.bow) * Math.min(1, dt * 3);
     this.wheel += dt * 9;

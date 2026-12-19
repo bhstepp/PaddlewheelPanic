@@ -60,12 +60,15 @@ export class Deco {
     const { x, y } = this;
     switch (this.kind) {
       case "lamp": {
-        const spr = cached("deco:lamp", 130, 190, paintLampPost);
-        ctx.drawImage(spr.canvas, x - 20, y - 182, 130, 190);
+        // The arm reaches back, to the left of the post: a boat or anything
+        // else that comes up from behind covers the lantern before the post,
+        // and nothing shows a lantern hanging out in front of it.
+        const spr = cached("deco:lamp:back", 130, 190, paintLampPost);
+        ctx.drawImage(spr.canvas, x - 110, y - 182, 130, 190);
         // The lantern swings gently from the arm.
         const sw = Math.sin(g.time * 1.6 + x) * 0.08;
         ctx.save();
-        ctx.translate(x + 76, y - 156);
+        ctx.translate(x - 76, y - 156);
         ctx.rotate(sw);
         const lan = cached("deco:lantern", 44, 70, paintLantern);
         ctx.drawImage(lan.canvas, -22, -4, 44, 70);
@@ -237,10 +240,13 @@ function lifeRing(ctx, cx, cy, R, r, look) {
 
 // ---------------------------------------------------------------- painted props
 
-// A gallows post for the lantern: post, arm and brace under one outline.
-// Painted in a 130 x 190 box, the foot of the post at (20, 182).
+// A gallows post for the lantern: post, arm and brace under one outline,
+// the arm reaching to the left. Painted in a 130 x 190 box, the foot of the
+// post at (110, 182). (Drawn facing right, then mirrored: cel() keeps the
+// light on the upper left.)
 function paintLampPost(ctx) {
-  ctx.translate(20, 182);
+  ctx.translate(110, 182);
+  ctx.scale(-1, 1);
   const parts = [
     shape.poly([[7, -98], [7, -114], [48, -158], [61, -158]]), // brace
     shape.round(-12, -170, 102, 13, 5), // arm
@@ -349,27 +355,37 @@ function bale(ctx, x0, y0, w, h) {
   ink(ctx, p, QUIET.line, QUIET.ink);
 }
 
-// A burlap sack tied at the neck, standing with its bottom centre at the
-// origin: `ht` tall to the top of the gathered tuft, `b` the half width of
-// its bottom. Rotate the context to lay it down.
-function sack(ctx, ht, b) {
+// A burlap sack: a squat, lumpy bag with its bottom centre at the origin,
+// `ht` tall to its top corners and `b` the half width of its bottom. No
+// neck: it is widest at the floor and slumps, its top gathered by an ash
+// rope band, with the two top corners standing up past the tie like ears
+// and one fold running down from the tie. `lean` (-1..1) slumps the top
+// that way, over whatever it rests against. Rotate the context to lay it
+// down.
+function sack(ctx, ht, b, lean = 0) {
+  const s = lean * b * 0.45; // how far the top slumps sideways
+  const tie = -0.7 * ht; // the rope band's middle
   const body = shape.smooth([
-    [-0.9 * b, 0], [0.9 * b, 0], [1.12 * b, -0.32 * ht], [0.72 * b, -0.68 * ht], [0.16 * b, -0.8 * ht],
-    [0.58 * b, -0.98 * ht], [0.04 * b, -1.04 * ht], [-0.5 * b, -0.98 * ht], [-0.16 * b, -0.8 * ht],
-    [-0.72 * b, -0.68 * ht], [-1.12 * b, -0.32 * ht],
+    [-1.0 * b, 0], [-0.3 * b, 0.04 * ht], [0.35 * b, 0.02 * ht], [1.02 * b, 0],
+    [1.1 * b + s * 0.2, -0.2 * ht], [0.86 * b + s * 0.6, -0.46 * ht],
+    [0.4 * b + s, tie + 0.06 * ht], // into the tie
+    [0.66 * b + s, -0.9 * ht], [0.5 * b + s, -1.0 * ht], [0.08 * b + s, -0.86 * ht], // right ear and the dip
+    [-0.36 * b + s, -1.0 * ht], [-0.6 * b + s, -0.92 * ht], // left ear
+    [-0.42 * b + s, tie + 0.06 * ht],
+    [-0.92 * b + s * 0.6, -0.44 * ht], [-1.12 * b + s * 0.2, -0.18 * ht],
   ]);
-  cel(ctx, body, { fill: SACK.fill, shade: SACK.shade, depth: Math.max(5, b * 0.36) });
-  // One fold down the lit side of the belly.
-  line(ctx, [[-0.12 * b, -0.7 * ht], [-0.42 * b, -0.48 * ht], [-0.5 * b, -0.26 * ht]], LINE.thin, QUIET.ink);
+  cel(ctx, body, { fill: SACK.fill, shade: SACK.shade, depth: Math.max(5, b * 0.3) });
+  // One fold, running down from the tie across the lit side of the belly.
+  line(ctx, [[-0.12 * b + s, tie + 0.08 * ht], [-0.34 * b + s * 0.6, -0.42 * ht], [-0.4 * b + s * 0.3, -0.18 * ht]], LINE.thin, QUIET.ink);
   ink(ctx, body, QUIET.line, QUIET.ink);
-  // The tie round the neck.
-  const tw = 0.78 * b;
-  shapeCel(ctx, shape.round(-tw / 2, -0.83 * ht, tw, 6, 3), { fill: QUIET.dark, line: LINE.thin, outline: QUIET.ink });
+  // The rope band round the gathered top.
+  const tw = 0.98 * b;
+  shapeCel(ctx, shape.round(-tw / 2 + s * 0.98 - 0.02 * b, tie - 3.5, tw, 7, 3.5), { fill: C.ash, shade: QUIET.trimShade, depth: 2.5, line: LINE.thin, outline: QUIET.ink });
 }
 
 // Cargo waiting on the dock: a cotton bale with a sack flopped across it,
-// and a fat sack slumped against its end. Painted in a 150 x 130 box,
-// standing on y = 124.
+// and a fat sack slumped against its end, its top over the bale's edge.
+// Painted in a 150 x 130 box, standing on y = 124.
 function paintStack(ctx, flip) {
   if (flip) {
     ctx.translate(150, 0);
@@ -378,68 +394,86 @@ function paintStack(ctx, flip) {
   const base = 124;
   bale(ctx, 8, base - 44, 78, 44);
   ctx.save();
-  ctx.translate(72, base - 55);
-  ctx.rotate(-Math.PI / 2 + 0.1);
-  sack(ctx, 52, 12);
+  ctx.translate(62, base - 50);
+  ctx.rotate(-Math.PI / 2 + 0.12);
+  sack(ctx, 40, 15, 0.4);
   ctx.restore();
   ctx.save();
-  ctx.translate(112, base);
-  ctx.rotate(-0.1);
-  sack(ctx, 60, 19);
+  ctx.translate(108, base);
+  ctx.rotate(-0.06);
+  sack(ctx, 52, 27, -1);
   ctx.restore();
 }
 
 // The dockhouse at the landing: a wall, a roof, a door and a window, with a
-// life ring and a lamp. Painted in a 340 x 290 box, the wall's left foot at
-// (30, 282).
+// life ring and a lamp. It is the biggest piece of dressing in the zone and
+// the hero ends the level in front of it, so it is in the QUIET finish: a
+// 3 px charcoal line, a slate roof, a wood door, silver trim. The eave is a
+// silver fascia with only a thin paper rim, shorter than the roof: a long
+// unbroken paper line up there would read as a ledge to land on. Painted in
+// a 340 x 290 box, the wall's left foot at (30, 282).
+const SHED = { roof: C.slate, shingle: C.ash, pane: tone(2.6), wall: C.silver, wallShade: tone(3.3) };
+
 function paintShed(ctx) {
   ctx.translate(30, 282);
   const w = 230;
   const h = 170;
+  const q = { line: QUIET.line, outline: QUIET.ink };
   // Wall, leaning out a little toward the ground, with the roof's shadow
   // across the top of it.
   const wall = shape.poly([[-3, 0], [3, -h], [w - 3, -h], [w + 3, 0]]);
-  ctx.fillStyle = C.silver;
+  ctx.fillStyle = SHED.wall;
   ctx.fill(wall);
   ctx.save();
   ctx.clip(wall);
-  ctx.fillStyle = C.ash;
+  ctx.fillStyle = SHED.wallShade;
   ctx.fillRect(-10, -h, w + 20, 22);
   ctx.restore();
-  ink(ctx, wall);
+  ink(ctx, wall, QUIET.line, QUIET.ink);
 
-  // Door: paper, with a Z brace and a knob.
+  // Door: wood, with a Z brace and a knob.
   const door = shape.rect(28, -114, 58, 114);
-  shapeCel(ctx, door, { fill: C.paper, shade: C.silver, depth: 7 });
-  line(ctx, [[30, -88], [84, -88]]);
-  line(ctx, [[30, -30], [84, -30]]);
-  line(ctx, [[30, -30], [84, -88]]);
-  dot(ctx, 75, -58, 3.6);
+  shapeCel(ctx, door, { fill: QUIET.wood, shade: QUIET.woodShade, depth: 7, ...q });
+  line(ctx, [[30, -88], [84, -88]], LINE.detail, QUIET.ink);
+  line(ctx, [[30, -30], [84, -30]], LINE.detail, QUIET.ink);
+  line(ctx, [[30, -30], [84, -88]], LINE.detail, QUIET.ink);
+  dot(ctx, 75, -58, 3.4, QUIET.ink);
 
-  // Window: a dark pane, a paper cross and a sill.
+  // Window: a slate pane, a paper cross and a silver sill.
   const pane = shape.round(124, -132, 62, 50, 4);
-  ctx.fillStyle = C.charcoal;
+  ctx.fillStyle = SHED.pane;
   ctx.fill(pane);
   line(ctx, [[155, -130], [155, -84]], 5, C.paper);
   line(ctx, [[126, -107], [184, -107]], 5, C.paper);
-  ink(ctx, pane);
-  shapeCel(ctx, shape.round(117, -84, 76, 10, 3.5), { fill: C.paper, shade: C.silver, depth: 3 });
+  ink(ctx, pane, QUIET.line, QUIET.ink);
+  shapeCel(ctx, shape.round(117, -84, 76, 10, 3.5), { fill: QUIET.trim, shade: QUIET.trimShade, depth: 3, ...q });
 
-  lifeRing(ctx, 198, -38, 21, 9.5, RING.bold);
+  lifeRing(ctx, 198, -38, 21, 9.5, RING.quiet);
 
   // A lamp on a bracket at the corner.
-  line(ctx, [[w + 1, -142], [w + 34, -142], [w + 34, -134]], LINE.prop);
-  shapeCel(ctx, shape.oval(w + 34, -120, 8.5), { fill: C.paper, shade: C.silver, depth: 3.5, line: LINE.small });
-  const hood = shape.poly([[w + 20, -124], [w + 27, -135], [w + 41, -135], [w + 48, -124]]);
-  ctx.fillStyle = C.ink;
-  ctx.fill(hood);
-  ink(ctx, hood, 3);
+  line(ctx, [[w + 1, -142], [w + 34, -142], [w + 34, -134]], LINE.small, QUIET.ink);
+  shapeCel(ctx, shape.oval(w + 34, -120, 8.5), { fill: C.paper, shade: C.silver, depth: 3.5, ...q });
+  shapeCel(ctx, shape.poly([[w + 20, -124], [w + 27, -135], [w + 41, -135], [w + 48, -124]]), { fill: QUIET.dark, ...q });
 
-  // Roof: one dark gable with a lit edge, on a paper eave board.
+  // Roof: one slate gable with two shingle courses, on a silver fascia.
   const roof = shape.poly([[-22, -h + 2], [w / 2 - 4, -h - 76], [w + 22, -h + 2]]);
-  cel(ctx, roof, { fill: C.charcoal, light: C.slate, depth: 12, gap: 5, line: LINE.big });
-  ink(ctx, roof, LINE.big);
-  shapeCel(ctx, shape.round(-24, -h - 4, w + 48, 11, 4), { fill: C.paper, shade: C.silver, depth: 3.5 });
+  ctx.fillStyle = SHED.roof;
+  ctx.fill(roof);
+  ctx.save();
+  ctx.clip(roof);
+  for (const k of [0.36, 0.68]) {
+    const y = -h + 2 - 78 * k;
+    line(ctx, [[-30, y], [w + 30, y]], LINE.detail, SHED.shingle);
+  }
+  ctx.restore();
+  ink(ctx, roof, QUIET.line, QUIET.ink);
+  const eave = shape.round(-12, -h - 4, w + 24, 11, 4);
+  shapeCel(ctx, eave, { fill: QUIET.trim, shade: QUIET.trimShade, depth: 3, ...q });
+  ctx.save();
+  ctx.clip(eave);
+  line(ctx, [[-14, -h - 1.5], [w + 14, -h - 1.5]], LINE.small, C.paper);
+  ctx.restore();
+  ink(ctx, eave, QUIET.line, QUIET.ink);
 }
 
 // A gull standing: one fat paper body and head under a single outline, a

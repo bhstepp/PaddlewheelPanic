@@ -211,10 +211,12 @@ function paintDock(ctx, w, waterDepth, seed) {
 // A stubby mooring post with a mushroom cap and one fat turn of rope dropped
 // round its foot. Painted in a 40 x 48 box, standing on y = 44: the rope's
 // lower outline lies on the deck's own.
+// Each part's shadow band is deep enough to show a clear 3 px past the
+// outline that covers its edge: a thinner one reads as a hairline.
 function paintBollard(ctx) {
-  shapeCel(ctx, shape.rect(11, 23, 18, 21), { fill: C.silver, shade: C.ash, depth: 6 });
+  shapeCel(ctx, shape.rect(11, 23, 18, 21), { fill: C.silver, shade: C.ash, depth: 9 });
   const turn = shape.round(6.5, 32.5, 27, 11.5, 5.75);
-  cel(ctx, turn, { fill: C.paper, shade: C.silver, depth: 3.5 });
+  cel(ctx, turn, { fill: C.paper, shade: C.silver, depth: 5.5, line: LINE.small });
   ctx.save();
   ctx.clip(turn);
   ctx.strokeStyle = C.ink;
@@ -227,7 +229,7 @@ function paintBollard(ctx) {
   ctx.stroke();
   ctx.restore();
   ink(ctx, turn, LINE.small);
-  shapeCel(ctx, shape.round(6, 15, 28, 10, 5), { fill: C.paper, shade: C.silver, depth: 3.5 });
+  shapeCel(ctx, shape.round(6, 15, 28, 10, 5), { fill: C.paper, shade: C.silver, depth: 6.5 });
 }
 
 // ---------------------------------------------------------------- the landing

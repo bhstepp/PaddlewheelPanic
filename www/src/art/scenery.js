@@ -14,7 +14,7 @@
 //           the sun, the clouds, the gulls, the wave dashes and the
 //           lighthouse stripe, and never one long unbroken line (on the
 //           playfield that marks a surface to land on). Nothing is darker
-//           than ash (the distant boat's stacks come closest) but the
+//           than ash (the distant boat's dark half comes closest) but the
 //           gulls' wing tips, until the near water at the bottom of the
 //           frame.
 //   Line    None. Shapes are told apart by tone alone.
@@ -48,7 +48,7 @@ const NEAR_RIDGE = tone(3.78);
 const NEAR_TREE = [tone(3.5), tone(3.25)];
 const LIGHTHOUSE = tone(3.5);
 const LIGHTHOUSE_DARK = tone(3.05);
-const WALLS = [tone(4.3), tone(4.02)];
+const WALLS = [tone(4.1), tone(3.9)]; // about the ridges' own tones: the near town must not outshine the far hills
 const ROOF = tone(3.25);
 const PANE = tone(3.4);
 const TREE = tone(3.55);
@@ -57,9 +57,8 @@ const QUAY = tone(3.2);
 const SMOKE = tone(4.6);
 const MIRROR = tone(3.45); // the far shore and the boats mirrored in the water
 const GLINT = tone(4.2);
-const BOAT_LIGHT = tone(4.35);
-const BOAT_DARK = tone(3.0);
-const BOAT_STACK = tone(2.75);
+const BOAT_LIGHT = tone(4.3);
+const BOAT_DARK = tone(3.2); // no darker than the town's roofs: the boat is as far off as they are
 const SAIL = tone(4.6);
 const NEAR_WATER = C.slate;
 const DEEP_WATER = tone(1.45);
@@ -518,11 +517,11 @@ function paintBand(res, { top, bottom, parallax, fill, swell, waves: [cell, len,
 
 function paintBoat(res) {
   // A little sidewheeler crossing the river far away, bow to the right: a
-  // pale silhouette.
+  // two-tone silhouette, as quiet as the town behind it. A pale cabin with
+  // its pilot house on a dark hull, a dark paddle box and two dark stacks;
+  // no windows, rails or flags.
   const lay = makeLayer(200, 120, res);
   const { ctx } = lay;
-  const dark = BOAT_DARK;
-  const light = BOAT_LIGHT;
   ctx.translate(10, 10);
   // Its reflection.
   ctx.fillStyle = MIRROR;
@@ -535,34 +534,17 @@ function paintBoat(res) {
     ctx.fill();
   }
   for (const sx of [112, 130]) {
-    flat(ctx, shape.rect(sx, 24, 9, 38), BOAT_STACK, 1);
-    flat(ctx, shape.rect(sx - 2, 22, 13, 4), BOAT_STACK, 1);
+    flat(ctx, shape.rect(sx, 24, 9, 38), BOAT_DARK, 1);
+    flat(ctx, shape.rect(sx - 2, 22, 13, 4), BOAT_DARK, 1);
   }
-  // Cabin, pilot house and hull.
-  flat(ctx, shape.rect(34, 62, 120, 22), light, 1.5);
-  flat(ctx, shape.rect(54, 44, 32, 18), light, 1.5);
-  flat(ctx, shape.rect(49, 40, 42, 5), dark, 1);
-  flat(ctx, shape.rect(26, 58, 136, 4), dark, 1);
-  ctx.fillStyle = PANE;
-  ctx.fillRect(60, 49, 8, 8);
-  ctx.fillRect(72, 49, 8, 8);
-  for (const wx of [40, 122, 138]) ctx.fillRect(wx, 68, 8, 8);
-  flat(ctx, shape.poly([[8, 84], [184, 82], [170, 100], [22, 100]]), dark, 2);
-  // Paddle box.
+  flat(ctx, shape.round(34, 58, 122, 28, 3), BOAT_LIGHT, 1.5);
+  flat(ctx, shape.round(52, 42, 36, 20, 3), BOAT_LIGHT, 1.5);
+  flat(ctx, shape.poly([[8, 84], [184, 82], [170, 100], [22, 100]]), BOAT_DARK, 2);
   ctx.beginPath();
   ctx.arc(84, 90, 26, Math.PI, 0);
   ctx.closePath();
-  ctx.fillStyle = TREE;
+  ctx.fillStyle = BOAT_DARK;
   ctx.fill();
-  ctx.beginPath();
-  ctx.arc(84, 90, 14, Math.PI, 0);
-  ctx.closePath();
-  ctx.fillStyle = light;
-  ctx.fill();
-  // Flag at the stern.
-  ctx.fillStyle = dark;
-  ctx.fillRect(16, 54, 3, 30);
-  flat(ctx, shape.poly([[14, 54], [-2, 59], [14, 64]]), dark, 1);
   return lay;
 }
 

@@ -832,7 +832,7 @@ const decoJar = still("st:jar", 90, 150, 45, 146, (ctx) => {
     inkBehind(ctx, shaft, QUIET.line, QUIET.ink);
     inkBehind(ctx, tip, QUIET.line, QUIET.ink);
     flat(ctx, shaft, i % 2 ? QUIET.trim : QUIET.wood);
-    flat(ctx, tip, pencil ? QUIET.trimShade : QUIET.dark);
+    flat(ctx, tip, pencil ? QUIET.trimShade : QUIET.woodShade); // no dark tips at head height
     ctx.restore();
   });
   const jar = shape.round(-30, -64, 60, 64, 10);
@@ -845,15 +845,15 @@ const decoJar = still("st:jar", 90, 150, 45, 146, (ctx) => {
 
 // A desk lamp on two jointed arms: at mouse scale it towers. Its dark shade
 // hangs above the band the hero's cap travels through.
-const decoLamp = still("st:desklamp", 140, 260, 40, 256, (ctx) => {
-  ctx.translate(40, 256);
-  const arms = [limb(0, -10, -14, -124, 9), limb(-14, -124, 46, -222, 9)];
+const decoLamp = still("st:desklamp", 140, 280, 40, 276, (ctx) => {
+  ctx.translate(40, 276);
+  const arms = [limb(0, -10, -14, -134, 9), limb(-14, -134, 46, -242, 9)];
   for (const p of arms) inkBehind(ctx, p, QUIET.line, QUIET.ink);
   for (const p of arms) cel(ctx, p, { fill: QUIET.wood, shade: QUIET.woodShade, depth: 4 });
-  quiet(ctx, shape.oval(-14, -124, 8.5), QUIET.trim, QUIET.trimShade, 3);
+  quiet(ctx, shape.oval(-14, -134, 8.5), QUIET.trim, QUIET.trimShade, 3);
   quiet(ctx, shape.round(-32, -15, 64, 15, 7), QUIET.dark);
-  quiet(ctx, shape.oval(72, -212, 10), C.paper);
-  quiet(ctx, P("M36 -232Q44 -252 62 -250Q84 -238 96 -208L52 -196Q48 -216 36 -232Z"), QUIET.dark);
+  quiet(ctx, shape.oval(73, -220, 9), C.paper); // the bulb peeps out under the shade
+  quiet(ctx, P("M36 -252Q44 -272 62 -270Q84 -258 96 -228L52 -216Q48 -236 36 -252Z"), QUIET.dark);
 });
 
 // A heap of crumpled drawings beside a rolled one: all round shapes, so it

@@ -2,12 +2,19 @@
 // perched gulls that take off as the hero runs by, and the dockhouse at the
 // landing. None of it is solid; it sits behind the hero.
 //
-// Dressing is drawn like everything else on the playfield (4 px ink outline,
-// flat fills, one shadow shape) but kept a step quieter than the things you
-// can stand on: mostly silver, with paper only as an accent, and cargo in
-// soft round shapes so it is never mistaken for a crate to jump on.
+// Dressing comes in two finishes, and neither may compete with the things
+// you can stand on or pick up:
+//   - Low pieces that sit on the deck (the coil, the cargo, a perched gull)
+//     and the dockhouse at the landing are drawn like the playfield: ink
+//     outline, flat fills, one shadow shape. They are mostly silver, with
+//     paper only as an accent, and the cargo is soft round shapes so it is
+//     never mistaken for a crate to jump on.
+//   - Tall pieces that stand in the band the hero's cap and body travel
+//     through (the lantern post, the life-ring post) are a step quieter,
+//     between the backdrop and the playfield: see QUIET.
+// A bird in the air belongs to the backdrop: see drawAirborne().
 import { PALETTE as C } from "../art/palette.js";
-import { LINE, cached, shape, cel, shapeCel, ink, inkBehind, rope, shadowDir } from "../art/ink.js";
+import { LINE, cached, makeLayer, layerRes, shape, cel, shapeCel, ink, inkBehind, rope, shadowDir, tone } from "../art/ink.js";
 import { gull } from "../art/scenery.js";
 
 const TAU = Math.PI * 2;
@@ -46,6 +53,7 @@ export class Deco {
 
   draw(ctx, g) {
     const td = g.theme?.decos?.[this.kind];
+    if (this.fly && BIRDS.has(this.kind)) return drawAirborne(ctx, this, g, td);
     if (td) return td(ctx, this, g);
     const { x, y } = this;
     switch (this.kind) {
@@ -83,16 +91,70 @@ export class Deco {
         break;
       }
       case "gull": {
-        if (!this.fly) {
-          const spr = cached("deco:gull", 64, 52, paintPerchedGull);
-          ctx.drawImage(spr.canvas, x - 30, y - 46 + Math.sin(g.time * 2 + x) * 1.2, 64, 52);
-        } else if (this.fly < 4) {
-          gull(ctx, x + this.gx, y - 24 + this.gy, 1.15, Math.sin(this.fly * 16));
-        }
+        // Perched. Once it takes off, drawAirborne() has it.
+        const spr = cached("deco:gull", 64, 52, paintPerchedGull);
+        ctx.drawImage(spr.canvas, x - 30, y - 46 + Math.sin(g.time * 2 + x) * 1.2, 64, 52);
         break;
       }
     }
   }
+}
+
+// ---------------------------------------------------------------- birds in the air
+
+// A bird that takes off climbs straight through the arc of notes at the end
+// of its ledge, just as the player is reading the jump. Only pickups and
+// hazards may cross that band in the playfield finish, so a bird leaves the
+// playfield the moment it is in the air: the gull turns into one of the
+// backdrop's sky gulls (flat tones, no line), and every bird flies off into
+// the distance, shrinking and fading, and has all but vanished by the time it
+// is level with the top of the notes. A zone's own bird (g.theme.decos) gets
+// the same flight; its function only has to draw the flying bird at full
+// size, within AIR.box of its centre.
+const AIR = {
+  box: 96, // side of the square a flying bird is drawn in, centred on the bird
+  gone: 1.2, // seconds from take-off until nothing is left to see
+  speed: 0.8, // how fast it recedes: 1 / (1 + speed * t) of its size after t seconds
+  blend: 0.12, // seconds over which the gull's ink outline dissolves as it lifts off
+};
+let air = null; // scratch layer: a fading bird must be one shape, or its parts show through each other
+
+function drawAirborne(ctx, d, g, td) {
+  const t = d.fly;
+  if (t >= AIR.gone) return;
+  const u = t / AIR.gone;
+  const fade = 1 - u * u * (3 - 2 * u); // eases out: about a third left after 0.8 s
+  const size = 1 / (1 + AIR.speed * t);
+  const x = d.x + d.gx;
+  const y = d.y - 24 + d.gy;
+  if (td) {
+    // The zone's function draws at the bird's place in the level.
+    stamp(ctx, x, y, size, fade, (c) => {
+      c.translate(-x, -y);
+      td(c, d, g);
+    });
+    return;
+  }
+  const flap = Math.sin(t * 16);
+  stamp(ctx, x, y, size, fade, (c) => gull(c, 0, 0, 1.15, flap, true));
+  if (t < AIR.blend) stamp(ctx, x, y, size, fade * (1 - t / AIR.blend), (c) => gull(c, 0, 0, 1.15, flap));
+}
+
+// Paint something centred on the scratch layer, then put it on screen at
+// (x, y), scaled and faded as a whole.
+function stamp(ctx, x, y, size, opacity, paint) {
+  if (!air) air = makeLayer(AIR.box, AIR.box, layerRes());
+  const c = air.ctx;
+  const half = AIR.box / 2;
+  c.save();
+  c.clearRect(0, 0, AIR.box, AIR.box);
+  c.translate(half, half);
+  paint(c);
+  c.restore();
+  ctx.save();
+  ctx.globalAlpha *= opacity;
+  ctx.drawImage(air.canvas, x - half * size, y - half * size, AIR.box * size, AIR.box * size);
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- shared parts
@@ -114,20 +176,42 @@ function line(ctx, pts, w = LINE.detail, color = C.ink) {
   ctx.stroke();
 }
 
-// A wooden post with a paper cap, standing on y = 0.
+// The quiet finish for tall dressing. The hero's cap passes in front of a
+// lantern arm and his body in front of a life ring every few seconds, so
+// these must never be as strong as he is, or as the ledges, barrels and
+// notes around them: a 3 px charcoal line instead of 4 px ink, mid-grey wood,
+// silver where the bold finish has paper, slate where it has solid ink.
+const QUIET = {
+  line: LINE.small,
+  ink: C.charcoal,
+  wood: tone(3.5),
+  woodShade: tone(2.9),
+  trim: C.silver,
+  trimShade: tone(3.3),
+  dark: C.slate,
+};
+
+// The life ring in both finishes: bold on the dockhouse wall, quiet on its
+// own post out on the docks.
+const RING = {
+  bold: { fill: C.paper, shade: C.silver, band: C.ink, ink: C.ink },
+  quiet: { fill: C.silver, shade: tone(3.4), band: tone(2.8), ink: QUIET.ink, glint: C.paper },
+};
+
+// A wooden post with a cap, standing on y = 0.
 function post(ctx, cx, top, w) {
-  shapeCel(ctx, shape.rect(cx - w / 2, top, w, -top), { fill: C.silver, shade: C.ash, depth: w * 0.36 });
-  shapeCel(ctx, shape.round(cx - w / 2 - 4, top - 6, w + 8, 9, 3.5), { fill: C.paper, shade: C.silver, depth: 3 });
+  shapeCel(ctx, shape.rect(cx - w / 2, top, w, -top), { fill: QUIET.wood, shade: QUIET.woodShade, depth: w * 0.36, line: QUIET.line, outline: QUIET.ink });
+  shapeCel(ctx, shape.round(cx - w / 2 - 4, top - 6, w + 8, 9, 3.5), { fill: QUIET.trim, shade: QUIET.trimShade, depth: 3, line: QUIET.line, outline: QUIET.ink });
 }
 
-// A life ring: a paper ring with four dark bands.
-function lifeRing(ctx, cx, cy, R, r) {
+// A life ring: a ring with four bands round it, in one of the RING finishes.
+function lifeRing(ctx, cx, cy, R, r, look) {
   const ring = new Path2D();
   ring.arc(cx, cy, R, 0, TAU);
   ring.moveTo(cx + r, cy);
   ring.arc(cx, cy, r, 0, TAU, true);
-  cel(ctx, ring, { fill: C.paper, shade: C.silver, bounds: [cx - R, cy - R, R * 2, R * 2], depth: (R - r) * 0.42 });
-  ctx.fillStyle = C.ink;
+  cel(ctx, ring, { fill: look.fill, shade: look.shade, bounds: [cx - R, cy - R, R * 2, R * 2], depth: (R - r) * 0.42 });
+  ctx.fillStyle = look.band;
   for (let k = 0; k < 4; k++) {
     const a = Math.PI / 4 + (k * TAU) / 4;
     ctx.beginPath();
@@ -136,7 +220,16 @@ function lifeRing(ctx, cx, cy, R, r) {
     ctx.closePath();
     ctx.fill();
   }
-  ink(ctx, ring, R > 24 ? LINE.prop : LINE.small);
+  if (look.glint) {
+    // One highlight on the lit side.
+    ctx.strokeStyle = look.glint;
+    ctx.lineWidth = LINE.small;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(cx, cy, (R + r) / 2 + 1, Math.PI * 1.12, Math.PI * 1.38);
+    ctx.stroke();
+  }
+  ink(ctx, ring, LINE.small, look.ink);
 }
 
 // ---------------------------------------------------------------- painted props
@@ -151,18 +244,18 @@ function paintLampPost(ctx) {
     shape.rect(-8, -170, 16, 170), // post
     shape.round(-14, -12, 28, 12, 3), // foot
   ];
-  for (const p of parts) inkBehind(ctx, p);
-  for (const p of parts) cel(ctx, p, { fill: C.silver, shade: C.ash, depth: 5 });
-  shapeCel(ctx, shape.round(-12, -177, 24, 9, 3.5), { fill: C.paper, shade: C.silver, depth: 3 });
+  for (const p of parts) inkBehind(ctx, p, QUIET.line, QUIET.ink);
+  for (const p of parts) cel(ctx, p, { fill: QUIET.wood, shade: QUIET.woodShade, depth: 5 });
+  shapeCel(ctx, shape.round(-12, -177, 24, 9, 3.5), { fill: QUIET.trim, shade: QUIET.trimShade, depth: 3, line: QUIET.line, outline: QUIET.ink });
 }
 
-// The lantern: a dark hood and base round a lit paper glass. Painted in a
-// 44 x 70 box, hanging from (22, 4).
+// The lantern: a slate hood and base round a silver glass with one paper
+// glint. Painted in a 44 x 70 box, hanging from (22, 4).
 function paintLantern(ctx) {
   ctx.translate(22, 4);
   // Bail handle.
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = LINE.small;
+  ctx.strokeStyle = QUIET.ink;
+  ctx.lineWidth = QUIET.line;
   ctx.beginPath();
   ctx.arc(0, 10, 8, Math.PI, 0);
   ctx.stroke();
@@ -173,15 +266,16 @@ function paintLantern(ctx) {
   glass.lineTo(9, 53);
   glass.bezierCurveTo(15, 44, 16, 30, 10, 20);
   glass.closePath();
-  cel(ctx, glass, { fill: C.paper, shade: C.silver, bounds: [-14, 20, 28, 33], depth: 6 });
-  line(ctx, [[-4.5, 23], [-4.5, 51]], LINE.thin);
-  line(ctx, [[4.5, 23], [4.5, 51]], LINE.thin);
-  ink(ctx, glass, LINE.small);
-  // Hood and base: solid ink.
-  ctx.fillStyle = C.ink;
-  ctx.strokeStyle = C.ink;
+  cel(ctx, glass, { fill: QUIET.trim, shade: QUIET.trimShade, bounds: [-14, 20, 28, 33], depth: 6 });
+  line(ctx, [[-4.5, 23], [-4.5, 51]], LINE.thin, QUIET.ink);
+  line(ctx, [[4.5, 23], [4.5, 51]], LINE.thin, QUIET.ink);
+  line(ctx, [[-9, 28], [-9.6, 37]], LINE.small, C.paper);
+  ink(ctx, glass, QUIET.line, QUIET.ink);
+  // Hood and base.
+  ctx.fillStyle = QUIET.dark;
+  ctx.strokeStyle = QUIET.ink;
   ctx.lineJoin = "round";
-  ctx.lineWidth = 3;
+  ctx.lineWidth = QUIET.line;
   for (const p of [shape.poly([[-13, 21], [-7, 12], [7, 12], [13, 21]]), shape.rect(-12, 53, 24, 6)]) {
     ctx.fill(p);
     ctx.stroke(p);
@@ -193,7 +287,7 @@ function paintLantern(ctx) {
 function paintLifePost(ctx) {
   ctx.translate(35, 104);
   post(ctx, 0, -92, 14);
-  lifeRing(ctx, 0, -58, 27, 12.5);
+  lifeRing(ctx, 0, -58, 27, 12.5, RING.quiet);
 }
 
 // A coil of rope: two fat turns, then the top turn seen from above with the
@@ -326,7 +420,7 @@ function paintShed(ctx) {
   ink(ctx, pane);
   shapeCel(ctx, shape.round(117, -84, 76, 10, 3.5), { fill: C.paper, shade: C.silver, depth: 3 });
 
-  lifeRing(ctx, 198, -38, 21, 9.5);
+  lifeRing(ctx, 198, -38, 21, 9.5, RING.bold);
 
   // A lamp on a bracket at the corner.
   line(ctx, [[w + 1, -142], [w + 34, -142], [w + 34, -134]], LINE.prop);

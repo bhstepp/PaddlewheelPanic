@@ -28,6 +28,8 @@ const HOUSE = { w: 120, top: -312 }; // the wheelhouse stands on the roof
 const WIN = { x: HX + 10, y: -302, w: 100, h: 58 }; // the Captain's window
 const STACKS = [-240, -195]; // where update() makes the smoke
 const STK = { x: -266, y: -432, w: 98, h: 240, px: -217.5, py: ROOF.top + 13 }; // stack sprite box and its pivot
+const FLAG = { x: HX + 60, top: -392, h: 22, len: 38 }; // the pennant, on a staff on the wheelhouse dome
+const PROW_TOP = -70; // top of the prow's outline: the ledges the hero runs on are 80 px above the water
 const WX = -450; // paddlewheel hub
 const WY = -30;
 const R = 92;
@@ -143,22 +145,45 @@ export class Steamboat {
       puff(ctx, [[wx + 2, wy - 6 - k * 22, (10 + k * 12) * grow], [wx + 15 + k * 6, wy - 14 - k * 28, (8 + k * 9) * grow]], C.paper, LINE.small, C.ink, C.silver);
     }
 
-    // The Captain's pennant streams back from the jackstaff.
-    ctx.fillStyle = C.ink;
+    // The Captain's pennant streams back from the staff on the wheelhouse:
+    // paper, with one shadow fold along its lower edge and an ink dot.
+    const flutter = (u) => Math.sin(t * 9 - u * 4) * 4 * u;
+    const fly = (u) => FLAG.x - 2 - u * FLAG.len;
+    const pennant = () => {
+      ctx.beginPath();
+      for (let i = 0; i <= 8; i++) {
+        const u = i / 8;
+        ctx.lineTo(fly(u), FLAG.top + (u * FLAG.h) / 2 + flutter(u));
+      }
+      for (let i = 8; i >= 0; i--) {
+        const u = i / 8;
+        ctx.lineTo(fly(u), FLAG.top + FLAG.h - (u * FLAG.h) / 2 + flutter(u));
+      }
+      ctx.closePath();
+    };
+    pennant();
+    ctx.fillStyle = C.paper;
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = C.silver;
     ctx.beginPath();
     for (let i = 0; i <= 8; i++) {
       const u = i / 8;
-      ctx.lineTo(-1 - u * 44, -203 + u * 12 + Math.sin(t * 9 - u * 4) * 4 * u);
+      ctx.lineTo(fly(u), FLAG.top + FLAG.h - 7 - (u * (FLAG.h - 10)) / 2 + flutter(u));
     }
-    for (let i = 8; i >= 0; i--) {
-      const u = i / 8;
-      ctx.lineTo(-1 - u * 44, -177 - u * 12 + Math.sin(t * 9 - u * 4) * 4 * u);
-    }
+    ctx.lineTo(fly(1), FLAG.top + FLAG.h + 8);
+    ctx.lineTo(fly(0), FLAG.top + FLAG.h + 8);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = C.paper;
+    ctx.restore();
+    pennant();
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = LINE.small;
+    ctx.stroke();
+    ctx.fillStyle = C.ink;
     ctx.beginPath();
-    ctx.arc(-13, -190 + Math.sin(t * 9 - 1.1) * 1.1, 4.2, 0, TAU);
+    ctx.arc(fly(0.3), FLAG.top + FLAG.h / 2 - 1 + flutter(0.3), 3.4, 0, TAU);
     ctx.fill();
 
     // Sidewheel: the wheel turns behind the paddle box.
@@ -209,9 +234,11 @@ export class Steamboat {
         ctx.moveTo(fx + fr, 5);
         ctx.arc(fx, 5, fr, 0, TAU);
       }
+      // The bow wave, where the raked stem meets the water: small at the
+      // front, so it never covers what the hero is standing on.
       for (let i = 0; i < 4; i++) {
-        const fx = 9 - i * 25 + Math.sin(t * 8 + i * 1.7) * 3;
-        const fr = ([6, 12, 15, 10][i] + Math.sin(t * 9 + i * 2.1) * 2.5) * pulse + grow;
+        const fx = -50 - i * 23 + Math.sin(t * 8 + i * 1.7) * 2.5;
+        const fr = ([4.5, 6.5, 11, 9][i] + Math.sin(t * 9 + i * 2.1) * (i < 2 ? 1.2 : 2.5)) * pulse + grow;
         ctx.moveTo(fx + fr, 6);
         ctx.arc(fx, 6, fr, 0, TAU);
       }
@@ -296,13 +323,17 @@ function paintBody(ctx) {
   ink(ctx, cabin, LINE.big);
 
   // Hull: paper above, a silver strake, and a black boot along the water.
+  // The prow is a low beak, raked far back to the waterline. At a high
+  // meter the bow is under the hero: it must not rise over the ledge he
+  // runs on (PROW_TOP), and it should hide as little as it can of a barrel
+  // or raft under his feet.
   const hull = new Path2D();
   hull.moveTo(-906, DECK);
-  hull.lineTo(-58, DECK);
-  hull.quadraticCurveTo(-14, DECK - 2, 10, -96);
-  hull.quadraticCurveTo(20, -104, 22, -90);
-  hull.quadraticCurveTo(20, -30, -16, 8);
-  hull.quadraticCurveTo(-32, 24, -62, 26);
+  hull.lineTo(-66, DECK);
+  hull.quadraticCurveTo(-28, DECK, -1, PROW_TOP + 2.5);
+  hull.quadraticCurveTo(4, PROW_TOP + 2, 2, PROW_TOP + 7);
+  hull.quadraticCurveTo(-37, -51, -56, -8);
+  hull.quadraticCurveTo(-61, 13, -90, 26);
   hull.lineTo(-906, 26);
   hull.closePath();
   ctx.fillStyle = C.paper;
@@ -315,16 +346,17 @@ function paintBody(ctx) {
   ctx.fillRect(-910, -18, 940, 50);
   ctx.restore();
   ink(ctx, hull, LINE.big);
-  // The anchor, hung at the bow.
-  line(ctx, [[-13, -51], [-13, -31]], 4);
-  line(ctx, [[-20, -47], [-6, -47]], 3.5);
+  // The anchor, hung from the side well back from the stem.
+  const ax = -80;
+  line(ctx, [[ax, -51], [ax, -31]], 4);
+  line(ctx, [[ax - 7, -47], [ax + 7, -47]], 3.5);
   ctx.beginPath();
-  ctx.moveTo(-24, -38);
-  ctx.quadraticCurveTo(-13, -22, -2, -38);
+  ctx.moveTo(ax - 11, -38);
+  ctx.quadraticCurveTo(ax, -22, ax + 11, -38);
   ctx.lineWidth = 4.5;
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(-13, -55.5, 4, 0, TAU);
+  ctx.arc(ax, -55.5, 4, 0, TAU);
   ctx.lineWidth = 3;
   ctx.stroke();
 
@@ -367,15 +399,17 @@ function paintBody(ctx) {
   dome.closePath();
   cel(ctx, dome, { fill: C.ink, light: C.slate, bounds: [HX - 8, HOUSE.top - 31, HOUSE.w + 16, 33], depth: 9, gap: 5 });
   ink(ctx, dome, LINE.small);
-  shapeCel(ctx, shape.oval(HX + 60, HOUSE.top - 35, 7.5), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.small });
+  // The flagstaff on the dome, with a ball at its foot and a small one on
+  // top (the pennant is drawn live). It flies here, high and well aft, and
+  // not from a jackstaff at the bow, where it would wave behind the hero's
+  // head whenever the boat is close.
+  line(ctx, [[FLAG.x, HOUSE.top - 36], [FLAG.x, FLAG.top - 5]], LINE.prop);
+  shapeCel(ctx, shape.oval(FLAG.x, FLAG.top - 8, 4.6), { fill: C.paper, line: LINE.small });
+  shapeCel(ctx, shape.oval(FLAG.x, HOUSE.top - 35, 7.5), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.small });
   const house = shape.round(HX, HOUSE.top, HOUSE.w, ROOF.top - HOUSE.top + 2, 6);
   shapeCel(ctx, house, { fill: C.paper, shade: C.silver, depth: 8, line: LINE.big });
   shapeCel(ctx, shape.round(WIN.x, WIN.y, WIN.w, WIN.h, 6), { fill: C.silver });
   shapeCel(ctx, shape.round(HX - 11, HOUSE.top - 5, HOUSE.w + 22, 11, 4.5), { fill: C.silver, shade: C.ash, depth: 3.5 });
-
-  // Jackstaff at the bow (the pennant is drawn live).
-  line(ctx, [[9, -94], [1, -206]], LINE.big);
-  shapeCel(ctx, shape.oval(1, -210, 5.5), { fill: C.paper, line: LINE.small });
 }
 
 // The sunburst paddle box, drawn over the turning wheel. Painted in a

@@ -18,9 +18,10 @@ const PI = Math.PI;
 
 // Line weights in hero units (pixels at scale 1).
 const OUT = 4;      // outline of the paper parts: face, shorts, shoes, cap
-const DETAIL = 2.6; // interior lines: mouth, buttons, cuffs
-const LEG = 6;
-const ARM = 5.5;
+const DETAIL = 2.6; // interior lines: mouth, cuffs
+const BUTTON = 2.4; // the buttons' outline
+const LEG = 5;
+const ARM = 4.5;
 const TAIL = 3.5;
 const HALO = 2.5;   // paper rim outside the silhouette
 
@@ -215,12 +216,12 @@ function rigBase() {
 // Face features in head space: eyes [x, y, rx, ry] and the nose.
 const EYE_A = [8.4, -7.4, 4.6, 8.6];  // the near eye
 const EYE_B = [18.8, -8.4, 4.2, 8.1]; // the far eye
-const NOSE = { x: 46, y: -13.5, rx: 10.6, ry: 8, a: -0.32 };
+const NOSE = { x: 46, y: -13.5, rx: 12, ry: 6.8, a: -0.32 };
 const EAR_A = { x: -27, y: -7 };  // at the back of the head
 const EAR_B = { x: -36.5, y: -44 }; // the far ear: up behind the back of the cap
 const CAP_AT = { x: -5, y: -19 }; // where the cap sits on the head
 const CAP_ROT = -0.6;             // the cap is worn tipped well back
-const VISOR = { x: 12.5, y: 1, a: 0.42 }; // root and angle of the visor, in cap space
+const VISOR = { x: 8.1, y: -1, a: 0.3 }; // root and angle of the visor, in cap space
 const TORSO_BASE = -24;           // the torso's flat base, in pelvis space
 const WAIST = { x: 0, y: TORSO_BASE };
 
@@ -337,7 +338,7 @@ function elbow(sh, hand) {
 // of one of them. Puts the hand `out` beyond that gap, the forearm turned a
 // little more upright, and bows the hose so it passes through the gap
 // (call after finish).
-const BROW_GAP = { x: 33, y: -27 }; // in head space, before HEAD_K
+const BROW_GAP = { x: 34.5, y: -27.5 }; // in head space, before HEAD_K
 function armUp(r, out, turn = -0.3) {
   const c = Math.cos(r.tilt);
   const s = Math.sin(r.tilt);
@@ -735,15 +736,17 @@ function parts() {
   shorts.moveTo(-18.5, -27);
   shorts.bezierCurveTo(-8, -31.5, 9, -31.5, 19.5, -27);
   shorts.bezierCurveTo(26.5, -17.5, 25.5, -3, 18.5, 1.5);
-  shorts.bezierCurveTo(14, 4.5, 6.5, 4.5, 1.5, 0.5);
+  shorts.bezierCurveTo(14, 4.5, 6.5, 4.5, 1.5, 2.5);
   shorts.bezierCurveTo(-3.5, 4.5, -11, 4.5, -15.5, 1.5);
   shorts.bezierCurveTo(-24, -3, -26.5, -17.5, -18.5, -27);
   shorts.closePath();
   P.shorts = shorts;
   const buttons = new Path2D();
-  for (const [x, y] of [[3.8, -16.5], [15.4, -15.5]]) {
-    buttons.moveTo(x + 4.4, y);
-    buttons.ellipse(x, y, 4.4, 5.4, 0.1, 0, TAU);
+  // Two big oval buttons, half a button apart, the front one lower down
+  // the curve of the belly.
+  for (const [x, y] of [[-2.5, -18.8], [14.8, -13.6]]) {
+    buttons.moveTo(x + 5 * Math.cos(0.25), y + 5 * Math.sin(0.25));
+    buttons.ellipse(x, y, 5, 4.4, 0.25, 0, TAU);
   }
   P.buttons = buttons;
 
@@ -796,32 +799,37 @@ function parts() {
   P.nose = nose;
 
   // Tall white pilot's cap, worn tipped well back (drawCap turns it).
-  // Origin: the middle of its base, on his head; the crown rises along -y
-  // and widens a little toward a soft, rounded top. The black band round its
-  // base shows as a dome at the front, and the white visor sticks out
-  // forward from under the band.
+  // Origin: the middle of its base, on his head. The crown is a soft block
+  // that rises along -y: straight sides that widen a little, and a flat top
+  // with small round corners.
   const crown = new Path2D();
-  crown.moveTo(-9.5, 2);
-  crown.bezierCurveTo(-10.3, -9, -11.4, -20, -12, -27.5);
-  crown.bezierCurveTo(-12.8, -35, -8, -38.5, 0, -38.5);
-  crown.bezierCurveTo(8, -38.5, 12.8, -35, 12, -27.5);
-  crown.bezierCurveTo(11.4, -20, 10.3, -9, 9.5, 2);
+  crown.moveTo(-10, 2);
+  crown.lineTo(-12.8, -33);
+  crown.bezierCurveTo(-13, -36, -10.5, -38.5, -7.5, -38.5);
+  crown.lineTo(7.5, -38.5);
+  crown.bezierCurveTo(10.5, -38.5, 13, -36, 12.8, -33);
+  crown.lineTo(10, 2);
   crown.closePath();
   P.crown = crown;
+  // The black band round its base swells into a round dome at the front,
+  // over the root of the visor (it is drawn after the visor).
   const band = new Path2D();
   band.moveTo(-12.8, -5.5);
-  band.bezierCurveTo(-9, -12.5, 8, -12.5, 13.5, -7);
-  band.bezierCurveTo(16.5, -4.5, 16, 1, 12, 2.5);
+  band.bezierCurveTo(-8, -9.5, -3, -11, 0, -12.5);
+  band.bezierCurveTo(2, -20, 13, -23, 17.5, -15.5);
+  band.bezierCurveTo(19.5, -12, 17, -6.5, 13.6, -4.4);
+  band.bezierCurveTo(11, -2.4, 8.6, 1.8, 7.8, 5.3);
   band.quadraticCurveTo(0, 6.5, -12.2, 2);
   band.bezierCurveTo(-14, 0.5, -14, -3.5, -12.8, -5.5);
   band.closePath();
   P.band = band;
-  // The visor, built along its own axis and turned to point forward and a
-  // little up, as the cap is tipped back.
+  // The visor: a slim white bill with a round tip, built along its own axis.
+  // It comes out from under the dome, lies along the top of the face and
+  // points forward and a little up.
   const at = (x0, y0, a, pts) => pts.map(([u, v]) => [x0 + u * Math.cos(a) - v * Math.sin(a), y0 + u * Math.sin(a) + v * Math.cos(a)]);
   const [v0, v1, v2, v3, v4, v5, v6, v7, v8, v9] = at(VISOR.x, VISOR.y, VISOR.a, [
-    [-1, -6], [5, -8.6], [12, -7.6], [16, -3.6],
-    [18.6, -0.5], [17, 5.6], [12, 5.7], [7, 6], [2, 6], [-1, 4.5],
+    [-2, -4.2], [4, -5.1], [10.5, -5.2], [16.5, -4.4],
+    [22, -3.2], [22.5, 5.3], [16.5, 5.1], [10.5, 5.1], [4, 5.2], [-1, 4.6],
   ]);
   const visor = new Path2D();
   visor.moveTo(...v0);
@@ -953,12 +961,8 @@ function drawBody(ctx, r, halo) {
   ctx.rotate(r.hip ?? r.lean);
   light(ctx, P.shorts, halo, 6);
   if (!halo) {
-    // Crease between the legs and two oval buttons on the front.
-    ctx.lineWidth = DETAIL;
-    ctx.beginPath();
-    ctx.moveTo(1.5, 0.5);
-    ctx.quadraticCurveTo(0.8, -3, 1.2, -6.5);
-    ctx.stroke();
+    // Two oval buttons on the front.
+    ctx.lineWidth = BUTTON;
     ctx.stroke(P.buttons);
   }
   ctx.restore();
@@ -1035,10 +1039,15 @@ function drawCap(ctx, r, halo) {
   ctx.translate(r.capAt.x, r.capAt.y);
   ctx.rotate(CAP_ROT + r.capTilt);
   ctx.translate(0, -r.capUp);
+  // A squashed cap (lying back in the slide) keeps a full-width visor: the
+  // squash would leave it a white sliver.
+  ctx.save();
   ctx.scale(1, r.capSq);
   light(ctx, P.crown, halo, 7.5);
-  mass(ctx, P.band, halo);
+  ctx.restore();
   if (r.bill) light(ctx, P.visor, halo, 0);
+  ctx.scale(1, r.capSq);
+  mass(ctx, P.band, halo);
   ctx.restore();
 }
 

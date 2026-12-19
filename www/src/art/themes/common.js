@@ -63,9 +63,60 @@ export function sunDisc(ctx, x, y, r, { fill = C.paper, ring = true } = {}) {
   ctx.fill();
 }
 
+// The kit's clouds, in the 440 x 200 layer paintCloud() returns.
+const CLOUD = {
+  base: 158, // the flat bottom
+  belly: 11, // height of the belly under each lobe
+  slab: 26, // height of the slab that joins the lobes along the bottom
+  width: 336, // the widest a cloud gets
+  peak: { 4: [54, 62], 5: [58, 66] }, // radius of the biggest lobe of a four- and of a five-lobe cloud
+  // How many times smaller than the biggest lobe the end lobe is, when 1, 2
+  // or 3 lobes step down to it, and how those steps share the fall: they
+  // grow outward, and no lobe is more than 1.5 times its neighbour (past
+  // that, a small lobe meets the big one's side where it is near vertical).
+  fall: [null, [1.3, 1.5], [1.7, 2.0], [2.0, 2.25]],
+  share: [null, [1], [0.45, 0.55], [1 / 6, 2 / 6, 3 / 6]],
+  gap: [0.62, 0.72], // distance between two lobes' centres, as a part of the sum of their radii
+};
+
+// The lobes of cloud number `seed`, left to right, as [centre x, radius,
+// sink]. A lobe's circle rests on the flat bottom and then sinks that far
+// below it, the big ones deepest, so the cloud grows wider faster than it
+// grows tall.
+function cloudLobes(seed) {
+  const r = rng(seed);
+  const n = r() < 0.5 ? 4 : 5;
+  // Where the biggest lobe is: a five-lobe cloud mostly has it in the middle.
+  const peak = n === 4 ? (r() < 0.5 ? 1 : 2) : r.pick([2, 2, 1, 3]);
+  const rad = new Array(n);
+  rad[peak] = r.range(...CLOUD.peak[n]);
+  const stepDown = (steps, dir) => {
+    const fall = r.range(...CLOUD.fall[steps]);
+    for (let j = 0; j < steps; j++) {
+      const i = peak + dir * (j + 1);
+      rad[i] = rad[i - dir] / fall ** CLOUD.share[steps][j];
+    }
+  };
+  stepDown(peak, -1);
+  stepDown(n - 1 - peak, 1);
+  const xs = [0];
+  for (let i = 1; i < n; i++) xs.push(xs[i - 1] + r.range(...CLOUD.gap) * (rad[i - 1] + rad[i]));
+  // Keep it inside the layer, and centre it.
+  const width = rad[0] + xs[n - 1] + rad[n - 1];
+  const s = Math.min(1, CLOUD.width / width);
+  const left = 220 - (width * s) / 2 + rad[0] * s;
+  return rad.map((ra, i) => {
+    const end = i === 0 || i === n - 1;
+    return [left + xs[i] * s, ra * s, end ? 0 : Math.min(10, Math.max(0, (ra * s - 30) * 0.3))];
+  });
+}
+
 // A chunky cartoon cloud on a 440 x 200 layer (drawClouds places it): a
-// few big round lobes on a flat-bottomed slab, a paper body and a flat belly
-// with a crisp scalloped edge.
+// few big round lobes on a flat bottom, a paper body and a flat belly with
+// a crisp scalloped edge. Every seed gives another cloud of the same
+// family: four or five lobes, one of them the biggest and the rest stepping
+// down from it to both ends. It is centred on x = 220 and its flat bottom
+// is at y = 158; it is 230 to 336 px wide and 100 to 122 px tall.
 //   fill    body colour (default paper)
 //   belly   flat underside colour (default silver)
 //   ink     outline colour, or null for none (default: a thin pale line
@@ -74,46 +125,36 @@ export function sunDisc(ctx, x, y, r, { fill = C.paper, ring = true } = {}) {
 export function paintCloud(res, seed, { fill = C.paper, belly = C.silver, ink = mix(C.silver, C.ash, 0.55), lw = LINE.back } = {}) {
   const lay = makeLayer(440, 200, res);
   const { ctx } = lay;
-  const r = rng(seed);
-  const base = 158; // the flat bottom
-  const rb = 24; // corner radius of the slab the lobes sit on
-  const x0 = 66;
-  const x1 = 374;
-  const n = 4 + Math.floor(r() * 2);
-  const lobes = [];
-  for (let i = 0; i < n; i++) {
-    const u = i / (n - 1);
-    const arch = Math.sin(u * Math.PI);
-    const rad = 30 + arch * (20 + r() * 12) + r() * 6;
-    // Each lobe's bottom stays inside the slab, so the union has no notches.
-    const lift = rad - rb + r() * (rb - 12);
-    lobes.push([x0 + rb + 10 + u * (x1 - x0 - 2 * rb - 20) + (r() - 0.5) * 14, base - rb - lift, rad]);
-  }
-  const outline = new Path2D();
+  const { base } = CLOUD;
+  const lobes = cloudLobes(seed);
+  const body = new Path2D();
   const lit = new Path2D();
-  const slab = (p, dy) => {
-    p.moveTo(x0 + rb, base - 2 * rb + dy);
-    p.arcTo(x1, base - 2 * rb + dy, x1, base + dy, rb);
-    p.arcTo(x1, base + dy, x0, base + dy, rb);
-    p.arcTo(x0, base + dy, x0, base - 2 * rb + dy, rb);
-    p.arcTo(x0, base - 2 * rb + dy, x1, base - 2 * rb + dy, rb);
-    p.closePath();
-  };
-  slab(outline, 0);
-  slab(lit, -15);
-  for (const [x, y, rad] of lobes) {
-    outline.moveTo(x + rad, y);
-    outline.arc(x, y, rad, 0, TAU);
-    lit.moveTo(x + rad - 3, y - 9);
-    lit.arc(x - 3, y - 9, rad, 0, TAU);
+  for (const [x, rad, sink] of lobes) {
+    const y = base - rad + sink;
+    if (sink > 0) {
+      // The part of the lobe above the flat bottom.
+      const a = Math.asin((rad - sink) / rad);
+      body.moveTo(x - Math.cos(a) * rad, base);
+      body.arc(x, y, rad, Math.PI - a, a);
+      body.closePath();
+    } else {
+      body.moveTo(x + rad, y);
+      body.arc(x, y, rad, 0, TAU);
+    }
+    // The lit part of every lobe is the lobe moved straight up, to stop the
+    // same distance short of the bottom; what is left below it is the belly.
+    const ly = base - CLOUD.belly - rad;
+    lit.moveTo(x + rad, ly);
+    lit.arc(x, ly, rad, 0, TAU);
   }
-  if (ink && lw > 0) inkBehind(ctx, outline, lw, ink);
-  // Belly first, then the lit body over it: the belly keeps a crisp edge
-  // that dips under each lobe.
+  const x0 = lobes[0][0];
+  const x1 = lobes[lobes.length - 1][0];
+  body.rect(x0, base - CLOUD.slab, x1 - x0, CLOUD.slab);
+  if (ink && lw > 0) inkBehind(ctx, body, lw, ink);
   ctx.fillStyle = belly;
-  ctx.fill(outline);
+  ctx.fill(body);
   ctx.save();
-  ctx.clip(outline);
+  ctx.clip(body);
   ctx.fillStyle = fill;
   ctx.fill(lit);
   ctx.restore();

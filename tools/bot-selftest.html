@@ -12,7 +12,7 @@ This page checks both on real runs.</p>
 import { Game } from "../www/src/game.js";
 import { LEVELS, levelDef } from "../www/src/levels/index.js";
 import { ZONES } from "../www/src/zones/index.js";
-import { deepClone, cloneGame } from "./clone.js";
+import { deepClone, cloneGame, fingerprints } from "./clone.js";
 import { DEFAULTS, lab } from "./bot.js";
 
 const q = new URLSearchParams(location.search);
@@ -73,8 +73,13 @@ function differ(a, b) {
 }
 
 // A game that writes down every call made to the one instance being played
-// (the bot's copies are of this class too, and stay silent).
-const tape = { of: null, calls: [], sigs: [] };
+// (the bot's copies are of this class too, and stay silent). Every MARK
+// steps it also takes fingerprints of its whole state (the hero, the game's
+// own fields and every list of the level): state that copies lose, or
+// wrongly share with the game, shows up there even while the hero is not
+// yet affected.
+const MARK = 64;
+const tape = { of: null, calls: [], sigs: [], marks: [] };
 class Taped extends Game {
   setMusicTime(t) {
     if (this === tape.of) tape.calls.push(["setMusicTime", t]);
@@ -91,7 +96,9 @@ class Taped extends Game {
   step(dt, held) {
     if (this === tape.of) tape.calls.push(["step", dt, held]);
     super.step(dt, held);
-    if (this === tape.of) tape.sigs.push(sig(this));
+    if (this !== tape.of) return;
+    tape.sigs.push(sig(this));
+    if (tape.sigs.length % MARK === 0) tape.marks.push(fingerprints(this));
   }
 }
 if (typeof Game.prototype.down === "function") {
@@ -116,16 +123,24 @@ for (const id of ids) {
   tape.of = g0;
   tape.calls = [];
   tape.sigs = [];
+  tape.marks = [];
   const bot = new lab.Planner(g0, { ...DEFAULTS, windows: false });
-  while (!first.result && bot.time < DEFAULTS.maxTime) bot.step();
+  const witness = new lab.Witness(bot); // the checks every run of the bot makes on itself
+  while (!first.result && bot.time < DEFAULTS.maxTime) {
+    bot.step();
+    witness.step();
+  }
   tape.of = null;
   const calls = tape.calls;
   const sigs = tape.sigs;
+  const marks = tape.marks;
   const secs = (sigs.length * DT).toFixed(1);
   if (!first.result) {
     say(false, `${id}: the bot did not finish the level`);
     continue;
   }
+  witness.again(levelDef(id), undefined, first.result);
+  say(!witness.problem, `${id}: the bot's own checks on its copies find nothing wrong${witness.problem ? `: ${witness.problem}` : ""}`);
 
   // 2. The same calls on a fresh game: the same run, step for step.
   await pause();
@@ -137,6 +152,11 @@ for (const id of ids) {
     g1[c[0]](c[1], c[2]);
     if (c[0] !== "step") continue;
     diff = differ(sigs[n++], sig(g1));
+    if (!diff && n % MARK === 0) {
+      const was = marks[n / MARK - 1];
+      const now = fingerprints(g1);
+      for (const k in was) if (was[k] !== now[k]) diff ||= `${k} is not the same (the bot's copies share it with the game, or it is random)`;
+    }
     if (diff) break;
   }
   if (!diff && JSON.stringify(second.result) !== JSON.stringify(first.result)) diff = "a different result at the end";
@@ -187,13 +207,24 @@ for (const id of ids) {
     const now = sig(A);
     if (!disturbed) disturbed = differ(sigs[n], now);
     n++;
+    // Every MARK steps the whole state is compared, by fingerprint: the
+    // original with the first run, and every full copy with the original.
+    const prints = n % MARK === 0 ? fingerprints(A) : null;
+    if (prints && !disturbed) {
+      const was = marks[n / MARK - 1];
+      for (const k in was) if (was[k] !== prints[k]) disturbed ||= `${k} is not the same after ${(n * DT).toFixed(1)} s (a copy shares it with the original)`;
+    }
     for (const k of live.slice()) {
       // A view is only good until the hero reaches the end of its stretch of level.
       if (k.kind === "view" && A.hero.x > k.limit) {
         retire(k);
         continue;
       }
-      const d = differ(now, sig(k.g));
+      let d = differ(now, sig(k.g));
+      if (!d && prints && k.kind === "copy") {
+        const own = fingerprints(k.g);
+        for (const p in prints) if (prints[p] !== own[p]) d ||= `${p} is not the same`;
+      }
       if (d && !wrong) wrong = `${k.kind === "copy" ? "copy" : "cut-down view"} made at ${(k.from * DT).toFixed(1)} s differs ${((n - k.from) * DT).toFixed(2)} s later: ${d}`;
       if (d || n >= k.until) retire(k);
     }

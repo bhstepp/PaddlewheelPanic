@@ -2,16 +2,19 @@
 <body style="margin:24px;background:#f8f6f0;color:#171614;font:15px/1.5 Georgia,serif">
 <h1 style="font-size:22px">Level check</h1>
 <p style="max-width:60em">The planning bot plays every level and a week of daily matinees; each must be won.
-For every input it has to make it also measures how much earlier or later that input could have come.
+For every input a run needs it also measures how much earlier or later that input could have come.
 The narrowest of those windows says how fair a level is, and inputs per minute how busy.</p>
 <pre id="out" style="font:12px/1.5 ui-monospace,Menlo,Consolas,monospace">Running…</pre>
 <script type="module">
 // ?levels=2-1,2-2   check only these levels        ?daily=0   skip the matinees
+// ?gate=130         also fail a course that has an input with less than 130 ms, a fall, a hit, a bonk or a
+//                   failure the bot found no clean way past. Courses can have their own: ?gate=130,1-1:180,1-2:180
 // ?noise=60         also play every course three times with each input up to 60 ms early or late
 // ?windows=0        skip the timing windows (faster)
 // ?date=2026-01-31  first of the seven matinee days (default: today)
 // ?workers=0        play on this page instead of in background workers (or give a number of workers)
 // ?trace=1          add the bot's reasoning, one line per search (2 and 3 say more)
+// ?verify=0         skip the checks that the bot's look-ahead can be trusted (see Witness in bot.js)
 // Any knob of the bot can be set by name as well, e.g. ?horizon=2&check=1.2 (see DEFAULTS in bot.js).
 import { DEFAULTS } from "./bot.js";
 import { LEVELS } from "../www/src/levels/index.js";
@@ -22,9 +25,20 @@ const q = new URLSearchParams(location.search);
 const out = document.getElementById("out");
 const t0 = performance.now();
 
+// The gate: the least window every input must have, in ms, by course name ("" for the rest).
+const gates = new Map();
+for (const part of (q.get("gate") ?? "").split(",")) {
+  const [a, b] = part.split(":");
+  const v = Number(b === undefined ? a : b);
+  if (part !== "" && isFinite(v)) gates.set(b === undefined ? "" : a.trim(), v);
+}
+const gated = gates.size > 0;
+const gateFor = (row) => gates.get(row.name) ?? gates.get("") ?? 0;
+
 const base = {};
 for (const [k, v] of q) if (k in DEFAULTS && typeof DEFAULTS[k] === "number" && k !== "noise" && v !== "" && isFinite(v)) base[k] = Number(v);
-if (q.get("windows") === "0") base.windows = false;
+if (q.get("windows") === "0" && !gated) base.windows = false;
+if (q.get("verify") === "0") base.verify = false;
 const trace = Number(q.get("trace")) || 0;
 if (trace) base.trace = trace;
 const noise = Math.max(0, Number(q.get("noise")) || 0);
@@ -34,7 +48,7 @@ const tightMs = Math.round((base.tight ?? DEFAULTS.tight) * 1000);
 
 // ---- what to play
 
-const rows = []; // { name, level, spec, opts, result, noisy: [] }
+const rows = []; // { name, level, spec, opts, result, noisy: [one per seed] }
 for (const id of q.get("levels") ? q.get("levels").split(",").filter(Boolean) : Object.keys(LEVELS)) {
   rows.push({ name: id, level: true, spec: id, opts: {} });
 }
@@ -52,8 +66,8 @@ if (q.get("daily") !== "0") {
 const jobs = [];
 for (const row of rows) {
   jobs.push({ spec: row.spec, opts: { ...base, ...row.opts }, done: (r) => (row.result = r) });
-  row.noisy = [];
-  if (noise) for (const seed of SEEDS) jobs.push({ spec: row.spec, opts: { ...base, ...row.opts, trace: 0, noise, seed }, done: (r) => row.noisy.push(r) });
+  row.noisy = noise ? SEEDS.map(() => null) : [];
+  if (noise) SEEDS.forEach((seed, i) => jobs.push({ spec: row.spec, opts: { ...base, ...row.opts, trace: 0, noise, seed }, done: (r) => (row.noisy[i] = r) }));
 }
 
 // ---- playing: in background workers when the browser can, else right here
@@ -111,14 +125,25 @@ const pad = (v, n) => String(v ?? "").padEnd(n);
 const lpad = (v, n) => String(v ?? "").padStart(n);
 const nameWidth = Math.max(6, ...rows.map((r) => r.name.length));
 const plural = (n, word, words = `${word}s`) => `${n} ${n === 1 ? word : words}`;
+const noisyRuns = (row) => row.noisy.filter(Boolean);
 
 // Why a course does not pass ("" if it does).
 function trouble(row) {
   const r = row.result;
   if (!r) return "";
   if (r.error) return r.error === "timeout" ? `ran out of time at x=${r.x}` : `error: ${String(r.error).split("\n")[0]}`;
+  const bad = [...noisyRuns(row), r].find((x) => x.unfaithful);
+  if (bad) return `the bot's look-ahead cannot be trusted: ${bad.unfaithful} (see tools/bot-selftest.html)`;
   if (!r.won) return `lost after ${r.ft} ft`;
-  if (noise && row.noisy.length === SEEDS.length && row.noisy.filter((n) => n.won).length < 2) return "lost too often with noisy inputs";
+  if (noise && noisyRuns(row).length === SEEDS.length && row.noisy.filter((n) => n.won).length < 2) return "lost too often with noisy inputs";
+  if (gated) {
+    const why = [];
+    const slips = r.falls + r.hits + (r.bonks ?? 0);
+    if (slips) why.push(plural(slips, "fall, hit or bonk", "falls, hits and bonks"));
+    if (r.unfixed) why.push(`${r.unfixed} with no clean way through`);
+    if (r.minWindow !== null && r.minWindow < gateFor(row)) why.push(`an input with ${r.minWindow} ms, under the gate of ${gateFor(row)} ms`);
+    if (why.length) return why.join(", ");
+  }
   return "";
 }
 
@@ -141,12 +166,16 @@ function line(row) {
   );
   const notes = [];
   if (noise) {
-    const n = row.noisy;
+    const n = noisyRuns(row);
     const slips = n.reduce((sum, x) => sum + (x.falls ?? 0) + (x.hits ?? 0), 0);
     notes.push(`noisy ${n.filter((x) => x.won).length}/${n.length} won${slips ? ` (${plural(slips, "fall or hit", "falls and hits")})` : ""}`);
   }
   for (const k of ["bonks", "stomps"]) if (typeof r[k] === "number") notes.push(`${k} ${r[k]}`);
   if (r.unfixed) notes.push(`${r.unfixed} with no clean way through`);
+  if (r.unsure) notes.push(`${r.unsure} made on trust`);
+  if (r.cramped) notes.push(`${r.cramped} tight for being close after the input before`);
+  if (r.seenLate) notes.push(`${r.seenLate} tight for being seen late`);
+  if (r.cut) notes.push(`${plural(r.cut, "search", "searches")} cut short`);
   if (r.desync) notes.push(`${r.desync} mispredicted`);
   if (why) notes.push(why);
   if (r.log) notes.push(r.log);
@@ -166,7 +195,8 @@ function report(finished) {
     if (!list.length) continue;
     const ok = list.filter((row) => row.result && row.result.won);
     const apm = ok.map((row) => row.result.apm).sort((a, b) => a - b);
-    lines.push(`${what}: ${ok.length} of ${list.length} won${apm.length ? `, ${apm[0]} to ${apm[apm.length - 1]} inputs a minute (median ${apm[(apm.length - 1) >> 1]})` : ""}`);
+    const median = apm.length ? Math.round((apm[(apm.length - 1) >> 1] + apm[apm.length >> 1]) * 5) / 10 : 0;
+    lines.push(`${what}: ${ok.length} of ${list.length} won${apm.length ? `, ${apm[0]} to ${apm[apm.length - 1]} inputs a minute (median ${median})` : ""}`);
   }
   if (windows) {
     const measured = good.filter((row) => row.result.minWindow !== null);
@@ -175,13 +205,25 @@ function report(finished) {
       lines.push(`narrowest window: ${worst.result.minWindow} ms (${worst.name} at x=${worst.result.minWindowAt}); inputs with less than ${tightMs} ms: ${sum(good, (r) => r.tight)}`);
     }
   }
+  const near = good.filter((row) => row.result.nearest !== null);
+  if (near.length) {
+    const closest = near.reduce((a, b) => (b.result.nearest < a.result.nearest ? b : a));
+    lines.push(`nearest two inputs: ${closest.result.nearest} ms apart (${closest.name})`);
+  }
   lines.push(`falls: ${sum(good, (r) => r.falls)}, hits: ${sum(good, (r) => r.hits)}`);
+  lines.push(`failures with no clean way through: ${sum(good, (r) => r.unfixed)}, inputs made on trust: ${sum(good, (r) => r.unsure)}, searches cut short: ${sum(good, (r) => r.cut)}`);
   if (noise) {
-    const runs = rows.flatMap((row) => row.noisy);
+    const runs = rows.flatMap(noisyRuns);
     lines.push(`with every input up to ${noise} ms early or late: ${runs.filter((r) => r.won).length} of ${runs.length} runs won`);
   }
-  const botMs = sum(good, (r) => r.ms) + rows.flatMap((row) => row.noisy).reduce((a, r) => a + (r.ms || 0), 0);
-  lines.push(`took ${((performance.now() - t0) / 1000).toFixed(1)} s (${(botMs / 1000).toFixed(1)} s of bot time, ${used ? plural(used, "worker") : "no workers"})`);
+  if (gated) {
+    const own = [...gates].filter(([name]) => name !== "").map(([name, v]) => `${v} ms in ${name}`);
+    lines.push(`gate: every input needs ${gates.get("") ?? 0} ms${own.length ? ` (${own.join(", ")})`: ""}, and a run no falls, hits, bonks or failures without a clean way through`);
+  }
+  const runs = [...good.map((row) => row.result), ...rows.flatMap(noisyRuns)];
+  const botMs = runs.reduce((a, r) => a + (r.ms || 0), 0);
+  const unchecked = base.verify === false ? ", copies of the game not checked" : "";
+  lines.push(`took ${((performance.now() - t0) / 1000).toFixed(1)} s (${(botMs / 1000).toFixed(1)} s of bot time, ${used ? plural(used, "worker") : "no workers"}${unchecked})`);
   if (trace) {
     for (const row of rows) if (row.result && row.result.trace) lines.push("", `${row.name}:`, ...row.result.trace.map((l) => `  ${l}`));
   }
@@ -198,5 +240,6 @@ function show(finished = false) {
 show();
 await Promise.all(used ? workers.map((w) => feed(w)) : [feed(null)]);
 const failed = show(true);
-window.done = { failed, rows: rows.map((row) => ({ name: row.name, ...row.result, noisy: row.noisy.map((n) => !!n.won) })) };
+// noisy[i] is the run with SEEDS[i].
+window.done = { failed, rows: rows.map((row) => ({ name: row.name, ...row.result, noisy: row.noisy.map((n) => !!(n && n.won)) })) };
 </script>

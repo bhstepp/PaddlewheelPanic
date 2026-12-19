@@ -5,6 +5,8 @@
 // an independent copy that can be stepped on its own: it gets no-op hooks,
 // effects and Captain vehicle, records no ghost, and can be cut down to the
 // stretch of level around the hero so that stepping it is cheap.
+// fingerprints sums up the state of a game in a few numbers, to check that a
+// copy is true and that playing copies leaves the original alone.
 
 // Properties that are never copied, wherever they appear: level data and art
 // that a run only reads.
@@ -144,6 +146,95 @@ function cullLevel(level, x0, x1, seen) {
     else view[k] = v.filter((e) => inWindow(e, x0, x1));
   }
   return copy(view, seen);
+}
+
+// ---------------------------------------------------------------- comparing
+
+// What a fingerprint leaves out: level data and art, which a run only reads.
+// (Kept apart from SHARED_KEYS on purpose: if state is ever shared between
+// copies by mistake, the fingerprints must still see it.)
+const STATIC_KEYS = new Set(["def", "zone", "theme", "ghostRun"]);
+
+const f64 = new Float64Array(1);
+const u32 = new Uint32Array(f64.buffer);
+
+// A number made from everything under `v` that can change during a run:
+// every number (to the last bit), string and flag, in the order they are met.
+function sumOf(v, seen) {
+  let h = 0x811c9dc5;
+  const mix = (x) => {
+    h = Math.imul(h ^ x, 16777619);
+  };
+  const walk = (e) => {
+    const type = typeof e;
+    if (type === "number") {
+      f64[0] = e;
+      mix(u32[0]);
+      mix(u32[1]);
+    } else if (type === "string") {
+      mix(e.length);
+      for (let i = 0; i < e.length; i++) mix(e.charCodeAt(i));
+    } else if (type === "boolean") mix(e ? 1 : 2);
+    else if (e === null || e === undefined) mix(3);
+    else if (type === "object") {
+      if (seen.has(e)) return mix(4);
+      seen.add(e);
+      if (Array.isArray(e)) {
+        mix(e.length);
+        for (let i = 0; i < e.length; i++) walk(e[i]);
+        return;
+      }
+      const proto = Object.getPrototypeOf(e);
+      const kind = kinds.get(proto) ?? classify(e, proto);
+      if (kind === OBJECT) {
+        const keys = Object.keys(e);
+        for (let i = 0; i < keys.length; i++) if (!STATIC_KEYS.has(keys[i])) walk(e[keys[i]]);
+      } else if (kind === MAP) {
+        for (const [k, x] of e) {
+          walk(k);
+          walk(x);
+        }
+      } else if (kind === SET || kind === VIEW) {
+        for (const x of e) walk(x);
+      } else if (kind === DATE) walk(+e);
+    }
+  };
+  walk(v);
+  return h >>> 0;
+}
+
+// Parts of a game that get a fingerprint of their own (hero, level) or none
+// (what a copy has stand-ins for).
+const APART = new Set(["hero", "level", "hooks", "fx", "boat", "record"]);
+
+/**
+ * Fingerprints of the state of a game: a number for the hero, one for the
+ * game's own fields (meter, counters, clocks...) and one for every list of
+ * the level (scenery left out), as { hero, game, "level.notes", ... }.
+ * Two games that have been given the same inputs must agree on all of them,
+ * and so must a game and a copy just made of it. For a copy cut down to a
+ * stretch of level, pass the same `cull` for both: the lists are then only
+ * looked at within that stretch.
+ * The bot uses this to check that its copies are true and that looking ahead
+ * leaves the real game alone.
+ */
+export function fingerprints(game, cull = null) {
+  const out = {};
+  const level = game.level;
+  // Not walked into: the game itself and its stand-ins, and from the hero or
+  // the game's own fields the level as a whole (its lists have their own).
+  const skip = () => new Set([game, level, game.hooks, game.fx, game.boat, game.record].filter((x) => typeof x === "object" && x !== null));
+  out.hero = sumOf(game.hero, skip());
+  const own = [];
+  for (const k of Object.keys(game)) if (!APART.has(k) && !STATIC_KEYS.has(k)) own.push(game[k]);
+  out.game = sumOf(own, skip());
+  for (const k of Object.keys(level)) {
+    if (SCENERY_LISTS.has(k) || STATIC_KEYS.has(k)) continue;
+    let v = level[k];
+    if (cull && Array.isArray(v)) v = v.filter((e) => inWindow(e, cull.x0, cull.x1));
+    out[`level.${k}`] = sumOf(v, skip());
+  }
+  return out;
 }
 
 /**

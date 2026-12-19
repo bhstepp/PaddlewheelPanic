@@ -20,15 +20,16 @@
 //   a new bad outcome   a counter on the game, named in BAD_COUNTERS
 //   something new that reacts to a whistle   whistleCanMatter()
 // Everything else (speeds, gravity, new platforms and hazards) needs nothing
-// here: the bot finds out by simulating. tools/bot-selftest.html checks the
-// two things that rests on (same inputs, same run; copies behave like the
-// original), so run it after adding state to the game.
+// here: the bot finds out by simulating. That rests on two things: the same
+// inputs always give the same run, and a copy of the game goes on exactly
+// like the original. Every run checks both (see Witness below) and says so
+// in its result; tools/bot-selftest.html looks closer when it fails.
 import { Game } from "../www/src/game.js";
 import { CONFIG } from "../www/src/config.js";
 import { levelDef } from "../www/src/levels/index.js";
 import { ZONES } from "../www/src/zones/index.js";
 import { rng } from "../www/src/art/ink.js";
-import { cloneGame } from "./clone.js";
+import { cloneGame, fingerprints } from "./clone.js";
 
 const DT = CONFIG.step;
 const steps = (sec) => Math.round(sec / DT);
@@ -43,8 +44,9 @@ export const DEFAULTS = {
   depth: 3,           // inputs the planner may chain to show a candidate leads somewhere
   lookback: 1.2,      // candidate inputs are tried from a failure back this far (further if nothing works)
   stride: 8,          // physics steps between candidate times (8 = 67 ms)
-  holds: [0, 0.33, 0.67, 1], // press lengths tried, as fractions of the longest useful hold
-  tap: 0.05,          // the shortest press a player can make
+  holds: [0, 0.33, 0.67, 1], // press lengths tried, as fractions of the longest useful hold (0: a quick touch, which is never held)
+  tap: 0.05,          // ...and one short press of this length (a quick key press); 0 for none
+  gap: 0.15,          // the least time between two separate inputs (so a press the next input cuts short was held at least this long)
   repress: 0.05,      // pressing again while holding: the input is up for this long first
   picks: 3,           // candidates measured in full when the first is not comfortable (three times as many while the best is tight)
   room: 3,            // a follow-up input should work at this many candidate times in a row
@@ -58,7 +60,8 @@ export const DEFAULTS = {
   noise: 0,           // human-like sloppiness: every input lands up to this many ms early or late
   seed: 1,            // seed for that sloppiness
   retakes: 6,         // inputs that may be taken back at a time when a later failure has no way past
-  budget: 150000,     // simulated steps one search may spend before it stops being thorough
+  budget: 3000000,    // simulated steps one search may spend; past that it is cut short, and the result counts it
+  verify: true,       // check on every run that the copies of the game it looks ahead on can be trusted (see Witness)
   maxTime: 240,       // give up after this much game time
 };
 
@@ -71,12 +74,12 @@ export const DEFAULTS = {
 //          runs with the hero in the same state may still differ).
 function actionList(o) {
   const full = Math.ceil(CONFIG.jumpHoldMax / DT) + 1;
-  const tap = Math.max(1, steps(o.tap));
-  const list = [];
-  for (const f of o.holds) {
-    const hold = Math.max(tap, Math.round(f * full));
-    if (!list.some((a) => a.hold === hold)) list.push({ name: hold === tap ? "tap" : `hold:${ms(hold)}`, type: "press", hold });
-  }
+  const tap = steps(o.tap);
+  // Press lengths in steps. 0 is the quick touch of the real input code: the
+  // jump is asked for and the input is never held.
+  const lengths = new Set(o.holds.map((f) => (f > 0 ? Math.max(1, tap, Math.round(f * full)) : 0)));
+  if (tap > 0) lengths.add(tap);
+  const list = [...lengths].sort((p, q) => p - q).map((hold) => ({ name: hold ? `hold:${ms(hold)}` : "tap", type: "press", hold }));
   list.push(
     // Press and keep holding: grabs hooks, glides, rides a bounce higher.
     { name: "hold", type: "press", hold: Infinity },
@@ -87,7 +90,14 @@ function actionList(o) {
   return list;
 }
 
-// How each input reaches the game: the same calls the real input code makes.
+// How each input reaches the game: the same calls the real input code makes
+// (and nothing else: the held flag goes in with game.step). The real game's
+// calls are also written on its tape, so the run can be played again.
+function call(s, name) {
+  s.g[name]();
+  if (s.tape !== null) s.tape.calls.push(s.n, name);
+}
+
 const ACT = {
   press(s, a) {
     if (s.held) {
@@ -98,9 +108,9 @@ const ACT = {
       return;
     }
     s.again = 0;
-    s.g.press();
+    call(s, "press");
     s.held = true;
-    s.holdEnd = s.n + a.hold;
+    s.holdEnd = s.n + a.hold; // a hold of 0 is over before the game sees it
     s.landed = 0;
   },
   release(s) {
@@ -108,10 +118,10 @@ const ACT = {
     s.again = 0;
   },
   whistle(s) {
-    s.g.whistle();
+    call(s, "whistle");
   },
   down(s) {
-    s.g.down();
+    call(s, "down");
     s.held = false; // a flick down ends a hold
     s.again = 0;
   },
@@ -188,11 +198,14 @@ class Sim {
       this.againA = from.againA;
       this.landed = from.landed;
       this.stuck = from.stuck;
+      this.steady = from.steady;
       this.splash = from.splash;
       this.over = from.over;
       this.keys = from.keys;
       this.counts = from.counts.slice();
       this.limit = from.limit;
+      this.grow = from.grow;
+      this.hist = from.hist === null ? null : from.hist.slice();
       this.mute = from.mute;
       this.o = from.o;
     } else {
@@ -205,20 +218,28 @@ class Sim {
       this.againA = null;
       this.landed = 0;     // steps on the ground during a long hold
       this.stuck = 0;      // steps in a row pushed against a wall
+      this.steady = 0;     // the last step at which the hero was running freely on the ground
       this.splash = false;
       this.over = false;   // the run has ended (won or caught)
       this.keys = BAD_COUNTERS.filter((k) => typeof g[k] === "number");
       this.counts = this.keys.map((k) => g[k]);
       this.limit = Infinity; // hero x beyond which a culled copy has run out of level
+      this.grow = null;      // (s) => true once it has given s a longer stretch of level (culled copies only)
+      this.hist = null;      // inputs made since the copy was cut from the real game (culled copies only)
       this.mute = 0;         // bad outcomes up to this step are already accepted
-      this.o = null;         // { stuckMax, letGo, repress } in steps
+      this.o = null;         // { stuckMax, letGo, repress } in steps, and `witness` if one is watching
     }
     this.bad = 0;          // what went wrong on the last step, if anything
     this.bx = 0;           // ...and where the hero was when it did
+    this.edge = false;     // roll() stopped where a culled copy ran out of level: nothing is known beyond
+    this.tape = null;      // { calls, held }: every input given to the game (kept for the real one only)
   }
 
   fork() {
-    return new Sim(cloneGame(this.g), this);
+    const s = new Sim(cloneGame(this.g), this);
+    const w = this.o.witness;
+    if (w) w.copied(this.g, s.g, null);
+    return s;
   }
 }
 
@@ -236,9 +257,13 @@ function tick(s) {
   const plan = s.plan;
   while (s.pi < plan.length && plan[s.pi].t <= n) {
     const e = plan[s.pi++];
-    if (e.t === n) ACT[e.a.type](s, e.a);
+    if (e.t === n) {
+      ACT[e.a.type](s, e.a);
+      if (s.hist !== null) s.hist.push(e);
+    }
   }
   if (s.held && n >= s.holdEnd) s.held = false;
+  if (s.tape !== null) s.tape.held.push(s.held ? 1 : 0);
   g.step(DT, s.held);
   work++;
 
@@ -270,6 +295,7 @@ function tick(s) {
   }
   s.bad = bad;
   if (bad !== 0) s.bx = x0;
+  else if (s.stuck === 0 && h.ground && !h.swing && h.state === "run") s.steady = n;
 }
 
 // Has the hero finished whatever he was in the middle of?
@@ -313,17 +339,24 @@ const OVER = 2;
 const EDGE = 3;
 const SAME = 4;
 
-// Play s on until step `end`, and then on until the hero is settled. If he
-// still is not at step `cap` that counts as bad: he is not getting anywhere.
-// (No cap: stop at `end` whatever he is doing.) Stops early on a bad step,
-// at the end of the run, or where a culled copy runs out of level. With
-// `ref` (a Prefix), also stops as soon as s is back in the very state the
-// reference run was in at that step.
+// s has come to the end of its stretch of level: can it have a longer one?
+function longer(s) {
+  return s.grow !== null && s.grow(s);
+}
+
+// Play s on until step `end`, and then on until the hero is settled and not
+// up against a wall. If he still is not at step `cap` that counts as bad: he
+// is not getting anywhere. (No cap: stop at `end` whatever he is doing.)
+// Stops early on a bad step or at the end of the run. A culled copy that
+// runs out of level is given a longer stretch; only if that cannot be done
+// does the roll stop there (EDGE: nothing is known about what comes next).
+// With `ref` (a Prefix), also stops as soon as s is back in the very state
+// the reference run was in at that step.
 function roll(s, end, cap, ref = null, from = 0) {
   for (;;) {
     if (s.over) return OVER;
     if (s.n >= end) {
-      if (cap <= end || settled(s)) return OK;
+      if (cap <= end || (s.stuck === 0 && settled(s))) return OK;
       if (s.n >= cap) {
         s.bx = s.g.hero.x;
         return BAD;
@@ -331,7 +364,10 @@ function roll(s, end, cap, ref = null, from = 0) {
     }
     tick(s);
     if (s.bad && s.n > s.mute) return BAD;
-    if (s.g.hero.x > s.limit) return EDGE;
+    if (s.g.hero.x > s.limit && !longer(s)) {
+      s.edge = true;
+      return EDGE;
+    }
     if (ref !== null && s.n >= from && s.n <= ref.to && (s.n - ref.n0) % ref.every === 0) {
       if (sameState(s, ref.snaps[(s.n - ref.n0) / ref.every])) return SAME;
     }
@@ -352,7 +388,7 @@ class Prefix {
     p.pi = 0;
     while (p.n < to) {
       tick(p);
-      if ((p.bad && p.n > p.mute) || p.over || p.g.hero.x > p.limit) break;
+      if ((p.bad && p.n > p.mute) || p.over || (p.g.hero.x > p.limit && !longer(p))) break;
       this.to = p.n;
       this.meter.push(p.g.meter);
       if ((p.n - this.n0) % every === 0) this.snaps.push(p.n < to ? p.fork() : p);
@@ -402,10 +438,17 @@ const CLEAN = 2;
 // a floor that vanishes on the beat says little.)
 const PAST = CONFIG.heroHalfWidth * 2;
 
+const MAX_GROW = 8; // a look-ahead copy is given more level until it reaches this many times as far as at first
+
 const FIXED = 1;
 const NOFIX = 0;
 const STALE = -1;
 const RETRY = 2;
+
+// Ways on that need no further input, as Planner.viable() returns them: one
+// that the simulation has proven, and one that is only a guess.
+const CLEAR = Object.freeze({ evs: NONE, sure: true });
+const TRUST = Object.freeze({ evs: NONE, sure: false });
 
 // ---------------------------------------------------------------- planner
 
@@ -423,29 +466,36 @@ class Planner {
     this.PAYOFF = steps(o.payoff);
     this.CAP = steps(o.windowCap);
     this.TIGHT = steps(o.tight);
+    this.GAP = Math.max(1, steps(o.gap), steps(o.tap));
     this.GRACE = steps(0.25);
     // How far past the hero a culled copy must reach: his travel over the
     // longest look-ahead, plus the range of anything that acts at a distance.
     this.REACH = Math.max(CONFIG.whistleRangeAhead ?? 0, CONFIG.drumRadius ?? 0) + 250;
     this.SPAN = o.horizon + o.check + 1;
 
+    this.grower = (s) => this.grow(s);
     this.real = new Sim(game);
-    this.real.o = { stuckMax: steps(o.blockMax), letGo: steps(o.letGo), repress: Math.max(1, steps(o.repress)) };
+    this.real.o = { stuckMax: steps(o.blockMax), letGo: steps(o.letGo), repress: Math.max(1, steps(o.repress)), witness: null };
+    this.real.tape = { calls: [], held: [] }; // calls: step, name, step, name...; held: the flag of every step
     this.plan = NONE;      // inputs still to come
     this.front = null;     // the plan played ahead of the real game
     this.accepted = 0;     // bad outcomes up to this step could not be avoided
     this.locked = 0;       // inputs up to this step can no longer be taken back (noise mode)
+    this.lastIn = -Infinity; // step of the last input made
     this.vmax = 0;         // fastest the hero has been moving lately, px/s
-    this.inputs = [];      // every input made: { t, x, action, kind, early, late, ... }
+    this.inputs = [];      // every input made: { n, t, x, action, kind, early, late, ... }
     this.log = [];
     this.trace = o.trace ? [] : null;
     this.picked = [];
-    this.stats = { searches: 0, trials: 0, unfixed: 0, desync: 0, retakes: 0 };
+    this.stats = { searches: 0, trials: 0, unfixed: 0, cut: 0, desync: 0, retakes: 0 };
     this.bans = [];        // inputs taken back: { a, lo, hi } (action, steps) not to be picked again
     this.need = 1;         // candidate times in a row a follow-up input must work at
     this.holding = null;   // the press whose hold is still going, to name its kind
     this.optAt = 0;        // next step at which optional inputs are considered
+    this.optSaid = 0;      // ...and the step up to which a lever left alone has been logged
     this.spentFrom = 0;
+    this.cutShort = false; // has the search in hand run out of budget
+    this.witness = null;   // a Witness, if one is watching: told before and after every search
     this.noise = o.noise > 0 ? rng(o.seed) : null;
     // What the frontier predicted, to check the real game against.
     this.tx = new Float64Array(1024);
@@ -455,17 +505,57 @@ class Planner {
   }
 
   // A cut-down copy of the real game as it is now, good for a few seconds
-  // (and at least until the hero is well past x = `past`).
-  view(past = 0) {
+  // (and at least until the hero is well past x = `past`, or as far as x =
+  // `reach`). A simulation that comes to the end of it is given a longer one
+  // (see grow), so the cut never decides what the planner believes.
+  view(past = 0, reach = 0) {
     const R = this.real;
     const h = R.g.hero;
-    const speed = Math.max(h.speed || 0, this.vmax, 200);
-    const x1 = Math.max(h.x + speed * 1.3 * this.SPAN, past + speed * 1.3 * (this.o.check + 1)) + this.REACH;
+    const x1 = Math.max(h.x + this.ahead(this.SPAN), past + this.ahead(this.o.check + 1), reach) + this.REACH;
     const x0 = Math.min(h.x - this.REACH, (h.lastSafe ? h.lastSafe.x : h.x) - 100);
     const s = new Sim(cloneGame(R.g, { x0, x1 }), R);
+    if (this.witness) this.witness.copied(R.g, s.g, { x0, x1 });
     s.limit = x1 - this.REACH;
+    s.grow = this.grower;
+    s.hist = [];
     s.mute = this.accepted;
     return s;
+  }
+
+  // How far the hero can get in `sec` seconds, generously.
+  ahead(sec) {
+    return Math.max(this.real.g.hero.speed || 0, this.vmax, 200) * 1.3 * sec;
+  }
+
+  // s, a look-ahead copy, has come to the end of its stretch of level. Put
+  // it on a copy of the real game that reaches twice as far (or as far as x =
+  // `reach`), brought to the same moment by the same inputs. False if that
+  // cannot be done.
+  grow(s, reach = 0) {
+    const x = this.real.g.hero.x;
+    const most = x + MAX_GROW * this.ahead(this.SPAN);
+    if (s.limit >= most) return false;
+    const w = this.view(0, Math.min(most, Math.max(x + 2 * (s.limit - x), reach)));
+    w.plan = s.hist;
+    w.pi = 0;
+    while (w.n < s.n) tick(w);
+    if (differ(s.g, w.g)) {
+      // The longer copy plays out differently: something from beyond the
+      // shorter one's end has come into play. Go by neither.
+      this.stats.desync++;
+      return false;
+    }
+    s.g = w.g;
+    s.limit = w.limit;
+    return true;
+  }
+
+  // `base`, or a copy of it on a stretch of level that reaches x. (Cheaper
+  // than letting everything played on from it find the end one by one.)
+  reaching(base, x) {
+    if (base.limit >= x || base.grow === null) return base;
+    const b = base.fork();
+    return this.grow(b, x) ? b : base;
   }
 
   // Restart the frontier from the real game.
@@ -503,7 +593,10 @@ class Planner {
     const h = R.g.hero;
     if (h.x > x0) this.vmax = Math.max(this.vmax * 0.995, (h.x - x0) / DT);
     if (R.bad) this.log.push(`${badName(R.bad)}@${Math.round(x0)}`);
-    // Did the real game do what the frontier said it would?
+    // Is the hero where the frontier said he would be? If not, the frontier
+    // starts again from the real game. (This only keeps the plan usable. It
+    // compares positions over the short stretch the frontier has played, so
+    // it does not show that copies are faithful: the Witness does that.)
     const slot = n & 1023;
     if (this.tn[slot] === n && (this.tx[slot] !== h.x || this.ty[slot] !== h.y)) {
       this.stats.desync++;
@@ -525,13 +618,30 @@ class Planner {
     const R = this.real;
     const h = R.g.hero;
     const a = e.a;
-    if (this.holding && a.type === "press") this.nameHold(R.n + 1);
-    const rec = { t: +((R.n + 1) * DT).toFixed(2), x: Math.round(h.x), action: a.name, kind: a.type, ...e.win };
+    const n = R.n + 1;
+    if (this.holding && a.type === "press") this.nameHold(n);
+    const rec = { n, t: +(n * DT).toFixed(2), x: Math.round(h.x), action: a.name, kind: a.type, ...e.win };
+    if (this.lastIn > 0) rec.after = ms(n - this.lastIn); // ms since the input before
     if (e.optional) rec.optional = true;
     if (e.forced) rec.forced = true;
     if (a.type === "down") rec.kind = h.ground ? "slide" : "dive";
     this.inputs.push(rec);
-    if (a.type === "press") this.holding = { rec, start: R.n + 1, swung: false, glided: false };
+    this.lastIn = n;
+    if (a.type === "press") this.holding = { rec, start: n, swung: false, glided: false };
+  }
+
+  // The step of the last input made or planned before step t.
+  before(t) {
+    let p = this.lastIn;
+    for (const e of this.plan) if (e.t < t && e.t > p) p = e.t;
+    return p;
+  }
+
+  // The step of the first input planned at step t or later.
+  next(t) {
+    let p = Infinity;
+    for (const e of this.plan) if (e.t >= t && e.t < p) p = e.t;
+    return p;
   }
 
   // A press is named by what its hold turned out to do.
@@ -603,10 +713,18 @@ class Planner {
   // the input that gets past it with the most room for error, and put it in
   // the plan.
   fix(tf, xf, what) {
-    const R = this.real;
-    const st = this.stats;
-    st.searches++;
+    this.stats.searches++;
     this.spentFrom = work;
+    this.cutShort = false;
+    if (this.witness) this.witness.before();
+    const res = this.search(tf, xf, what);
+    if (this.witness) this.witness.after();
+    if (this.cutShort) this.stats.cut++;
+    return res;
+  }
+
+  search(tf, xf, what) {
+    const R = this.real;
     const first = Math.max(R.n + 1, this.locked + 1);
     if (first > tf) return NOFIX;
     if (this.bans.length) this.bans = this.bans.filter((b) => b.hi >= first);
@@ -619,11 +737,15 @@ class Planner {
 
     // Candidate times sit on the snapshot lattice, latest first.
     const top = pre.floor(tf - 1) + 1;
-    const cells = [];        // { a, t, st, reward, x, xb, ok, chain }: see trial() and choose()
+    const cells = [];        // { a, t, st, reward, x, xb, tb, ok, way, chain, trust }: see trial() and choose()
     const byKey = new Map(); // a * 1e7 + t -> cell
     let from = top;
     const sweep = (lo) => {
       for (let t = from; t >= lo; t -= this.STRIDE) {
+        if (this.spentOut()) break;
+        from = t - this.STRIDE;
+        // No input within `gap` of the one before it.
+        if (t - this.before(t) < this.GAP) continue;
         const base = pre.peek(t - 1);
         for (let a = 0; a < this.actions.length; a++) {
           const act = this.actions[a];
@@ -632,14 +754,12 @@ class Planner {
           cells.push(c);
           byKey.set(a * 1e7 + t, c);
         }
-        from = t - this.STRIDE;
-        if (this.spent() > this.o.budget) break;
       }
     };
     // Look back over the whole manoeuvre that ends in the failure.
     sweep(Math.max(first, Math.min(tf - this.LOOKBACK, pre.calm() - (this.LOOKBACK >> 1))));
     let best = this.choose(pre, cells, byKey, tf, xf);
-    if (!best && from >= first && this.spent() <= this.o.budget) {
+    if (!best && from >= first && !this.spentOut()) {
       // Nothing close to the failure works: look all the way back to now.
       sweep(first);
       best = this.choose(pre, cells, byKey, tf, xf);
@@ -649,8 +769,8 @@ class Planner {
       const n = [0, 0, 0];
       for (const c of cells) n[c.st]++;
       const w = best && best.win;
-      const b = best ? `${best.act.name} in ${((best.t - R.n) * DT).toFixed(2)}s -${w ? ms(w.early) : "?"}+${w ? ms(w.late) : "?"}${w && w.open ? " open" : ""}` : "NONE";
-      this.trace.push(`t=${this.time.toFixed(2)} x=${Math.round(R.g.hero.x)} ${what} in ${((tf - R.n) * DT).toFixed(2)}s: clean ${n[CLEAN]} maybe ${n[MAYBE]} fail ${n[FAIL]} -> ${b} (${this.spent()} steps)`, ...picked);
+      const b = best ? `${best.act.name} in ${((best.t - R.n) * DT).toFixed(2)}s -${w ? ms(w.early) : "?"}+${w ? ms(w.late) : "?"}${w && w.limit ? ` (as early as it can be: ${w.limit === "now" ? "seen late" : "the input before"})` : ""}${w && w.unsure ? " ON TRUST" : ""}` : "NONE";
+      this.trace.push(`t=${this.time.toFixed(2)} x=${Math.round(R.g.hero.x)} ${what} in ${((tf - R.n) * DT).toFixed(2)}s: clean ${n[CLEAN]} maybe ${n[MAYBE]} fail ${n[FAIL]} -> ${b} (${this.spent()} steps${this.cutShort ? ", CUT SHORT" : ""})`, ...picked);
     }
     if (best) {
       this.commit(best.t, best.act, best.win);
@@ -681,9 +801,11 @@ class Planner {
     const got = reward(s.g);
     const x = s.g.hero.x;
     if (r === OK) r = roll(s, end, end + this.SETTLE, ref, cmpFrom);
-    if (r === SAME) return { a, t, st: FAIL, reward: got, x: 0, xb: xf, ok: undefined };
-    if (r !== BAD) return { a, t, st: CLEAN, reward: got, x, xb: Infinity, ok: undefined };
-    return { a, t, st: this.past(s, xf, tf) ? MAYBE : FAIL, reward: got, x: 0, xb: s.bx, ok: undefined };
+    if (r === SAME) return { a, t, st: FAIL, reward: got, x: 0, xb: xf, tb: tf, ok: undefined };
+    // Out of level: it got a long way, but how it goes on is not known.
+    if (r === EDGE) return { a, t, st: MAYBE, reward: got, x: 0, xb: s.g.hero.x, tb: s.n, ok: undefined };
+    if (r !== BAD) return { a, t, st: CLEAN, reward: got, x, xb: Infinity, tb: Infinity, ok: undefined };
+    return { a, t, st: this.past(s, xf, tf) ? MAYBE : FAIL, reward: got, x: 0, xb: s.bx, tb: s.n, ok: undefined };
   }
 
   // Group the trials into runs of neighbouring times at which the same
@@ -711,30 +833,40 @@ class Planner {
     }
     // Runs that get clearly past the failure come first, the widest (up to
     // comfortable) before the rest, and clean ones before ones that need a
-    // follow-up when they are as wide.
+    // follow-up when they are as wide. Where nothing else tells two apart,
+    // letting go comes before pressing: it asks less of a player.
     const cap = (w) => Math.min(w, this.COMFORT);
     const tier = (p) => (p.rank > 0 ? 1 : 0);
-    picks.sort((p, q) => tier(q) - tier(p) || cap(q.width) - cap(p.width) || q.rank - p.rank || q.cell.reward - p.cell.reward || q.cell.x - p.cell.x || q.width - p.width || p.cell.a - q.cell.a || p.cell.t - q.cell.t);
+    const ask = (p) => (this.actions[p.cell.a].type === "release" ? 0 : 1);
+    picks.sort((p, q) => tier(q) - tier(p) || cap(q.width) - cap(p.width) || q.rank - p.rank || q.cell.reward - p.cell.reward || q.cell.x - p.cell.x || q.width - p.width || ask(p) - ask(q) || p.cell.a - q.cell.a || p.cell.t - q.cell.t);
 
     if (this.trace && o.trace > 2) this.picked.push(`    (${picks.length} runs: ${picks.slice(0, 14).map((p) => `${this.actions[p.cell.a].name}@${((p.cell.t - this.real.n) * DT).toFixed(2)}/w${ms(p.width)}/r${p.rank}/n${p.cell.reward}`).join(" ")})`);
     let best = null;
+    let trust = null; // the first candidate that only looks as if it leads somewhere
     let tried = 0;
+    const end = tf + this.CHECK;
     const consider = (cell) => {
       const act = this.actions[cell.a];
       const ev = { t: cell.t, a: act };
-      let chain = NONE;
+      let way = null;
       if (cell.st !== CLEAN) {
         if (cell.ok === undefined) {
-          cell.chain = this.viable(pre.peek(cell.t - 1), [ev], xf, tf, o.depth, tf + this.CHECK);
-          cell.ok = !!cell.chain;
+          const way = this.viable(pre.peek(cell.t - 1), [ev], xf, tf, o.depth, end, end);
+          cell.ok = !!way && way.sure;
+          cell.trust = !!way && !way.sure;
+          cell.way = way;
+          cell.chain = way ? way.evs : null;
         }
-        if (!cell.ok) return false;
-        chain = cell.chain ?? NONE;
+        if (!cell.ok) {
+          if (cell.trust && !trust) trust = cell;
+          return false;
+        }
+        way = cell.way ?? null;
       }
       tried++;
-      const win = o.windows ? this.measure(pre, cell.t, act, chain, tf, xf, (t) => byKey.get(cell.a * 1e7 + t)) : null;
+      const win = o.windows ? this.measure(pre, cell.t, act, way, tf, xf, (t) => byKey.get(cell.a * 1e7 + t)) : null;
       const t = win ? win.t : cell.t;
-      const width = win ? (win.open ? this.CAP : win.early) + win.late : 0;
+      const width = win ? win.early + win.late : 0;
       const cand = { t, act, win, score: cap(width), reward: cell.reward, x: cell.x };
       if (!best || cand.score > best.score || (cand.score === best.score && (cand.reward > best.reward || (cand.reward === best.reward && cand.x > best.x)))) best = cand;
       return true;
@@ -746,9 +878,9 @@ class Planner {
     const enough = () => best && (!o.windows || best.score >= this.COMFORT || tried >= o.picks * (best.score < this.TIGHT ? 3 : 1));
     for (this.need = Math.max(1, o.room | 0); ; this.need = 1) {
       for (const p of picks) {
-        if (enough() || this.spent() > o.budget * 2) break;
+        if (enough() || this.spentOut(2)) break;
         const got = consider(p.cell);
-        if (this.trace && o.trace > 1) this.picked.push(`    pick ${this.actions[p.cell.a].name} in ${((p.cell.t - this.real.n) * DT).toFixed(2)}s width ${ms(p.width)} rank ${p.rank} reward ${p.cell.reward} room ${this.need} -> ${got ? `best ${ms(best.score)}` : "not viable"}${p.cell.chain && p.cell.chain.length ? ` then ${p.cell.chain.map((e) => `${e.a.name}@${((e.t - this.real.n) * DT).toFixed(3)}`).join(",")}` : ""}`);
+        if (this.trace && o.trace > 1) this.picked.push(`    pick ${this.actions[p.cell.a].name} in ${((p.cell.t - this.real.n) * DT).toFixed(2)}s width ${ms(p.width)} rank ${p.rank} reward ${p.cell.reward} room ${this.need} -> ${got ? `best ${ms(best.score)}` : p.cell.trust ? "not proven" : "not viable"}${p.cell.chain && p.cell.chain.length ? ` then ${p.cell.chain.map((e) => `${e.a.name}@${((e.t - this.real.n) * DT).toFixed(3)}`).join(",")}` : ""}`);
       }
       if (best || this.need === 1) break;
       for (const c of cells) if (c.st === MAYBE) c.ok = undefined;
@@ -756,15 +888,29 @@ class Planner {
     if (!best) {
       // No run held up at its middle: try whatever else got past the failure.
       for (const c of cells) {
-        if (!live(c) || this.spent() > o.budget * 2) continue;
-        if (consider(c)) break;
+        if (!live(c)) continue;
+        if (this.spentOut(2) || consider(c)) break;
       }
+    }
+    if (!best && trust) {
+      // Nothing is proven to lead anywhere. Go by the best guess, and say so:
+      // an input made on trust has no timing window to report.
+      const act = this.actions[trust.a];
+      best = { t: trust.t, act, win: o.windows ? { t: trust.t, early: 0, late: 0, limit: null, unsure: true } : null, score: 0, reward: trust.reward, x: trust.x };
     }
     return best;
   }
 
   spent() {
     return work - this.spentFrom;
+  }
+
+  // Has the search in hand used up its budget (k times over)? If so it is cut
+  // short from here on, which the result of the run counts.
+  spentOut(k = 1) {
+    if (work - this.spentFrom <= this.o.budget * k) return false;
+    this.cutShort = true;
+    return true;
   }
 
   // Nothing gets past a failure. The input made for the failure before it
@@ -800,64 +946,140 @@ class Planner {
   }
 
   // Play evs from `base` (the state just before evs[0]) to step `end`.
-  // Returns the simulation where it went bad, or null if it stays clean.
+  // Returns null if the run stays clean, else the simulation where it went
+  // bad (or, with s.edge set, where it ran out of level: nothing is proven).
   fails(base, evs, end) {
     const s = base.fork();
     s.plan = evs;
     s.pi = 0;
-    return roll(s, end, end + this.SETTLE) === BAD ? s : null;
+    const r = roll(s, end, end + this.SETTLE);
+    return r === BAD || r === EDGE ? s : null;
   }
 
-  // Is there a clean way on, as far as step `end`, from `base` (the state
-  // just before evs[0]) once evs are made? Returns the further inputs that
-  // show it (often none), or null. xOld and tOld are where and when the
-  // failure this is meant to get past happens; `ref` is the replay that ran
-  // into it.
-  viable(base, evs, xOld, tOld, depth, end, ref = null) {
+  // Do the inputs `rest` show a way on after `ev`, of the kind viable()
+  // finds: each gets past the failure that the inputs before it run into
+  // (f = { x, n }: the one `ev` runs into alone), and the run then stays
+  // clean? `end` and `goal` as in viable().
+  leads(base, ev, rest, f, end, goal) {
+    const evs = [ev];
+    let { x, n } = f;
+    for (const e of rest) {
+      evs.push(e);
+      end = Math.max(end, n + this.TAIL);
+      const s = this.fails(base, evs.slice(), end);
+      if (!s) return true;
+      if (s.edge || !this.past(s, x, n)) return false;
+      // At the limit of depth, as in viable(): clean as far as was asked, and back on the ground.
+      if (evs.length >= this.o.depth) return s.steady >= n && s.steady >= goal;
+      x = s.bx;
+      n = s.n;
+    }
+    return false;
+  }
+
+  // Is there a clean way on from `base` (the state just before evs[0]) once
+  // evs are made? xOld and tOld are where and when the failure this is meant
+  // to get past happens; `ref` is the replay that ran into it.
+  //
+  // Returns null, or { evs, sure }: the further inputs that show the way
+  // (often none) and whether it is proven. Proven means simulated: with evs
+  // and those inputs the run stays clean to step `end` and on until the hero
+  // is running on the ground again. A way is not proven when the search ran
+  // out of depth, budget or level before it got that far; then it is only a
+  // guess that the hero got somewhere. (`goal` is the `end` of the outermost
+  // call: at the limit of depth, a run that was clean that far, and then put
+  // the hero back on the ground past the failure, has still shown what the
+  // outermost call asks for.)
+  viable(base, evs, xOld, tOld, depth, end, goal, ref = null) {
+    const got = this.attempt(base, evs, xOld, tOld, depth, end, goal, ref);
+    return got instanceof Sim ? this.further(base, evs, got, depth, end, goal) : got;
+  }
+
+  // The first half of viable(): play evs and see. Returns viable()'s answer
+  // if that settles it. Otherwise evs get past the failure and run into
+  // another that a further input may get past: then it returns the
+  // simulation, stopped there, for further() to take up.
+  attempt(base, evs, xOld, tOld, depth, end, goal, ref) {
     const s = base.fork();
     s.plan = evs;
     s.pi = 0;
     const first = evs[0];
-    const last = evs[evs.length - 1].t;
     const r = roll(s, end, end + this.SETTLE, first.a.world ? null : ref, first.t + 1);
     if (r === SAME) return null; // it changed nothing
-    if (r !== BAD) return NONE;
+    if (r === EDGE) return TRUST; // out of level: not proven
+    if (r !== BAD) return CLEAR;
+    if (!this.past(s, xOld, tOld)) return null; // it did not help
+    if (depth <= 1 || this.spentOut()) {
+      // Out of depth or patience: what the next failure needs is not looked into.
+      const landed = s.steady >= tOld;
+      if (landed && s.steady >= goal) return CLEAR;
+      return landed || s.bx - xOld >= this.far(s) ? TRUST : null;
+    }
+    return s;
+  }
+
+  // The second half of viable(): with evs the run goes bad where s stopped.
+  // Look for the further input that gets past that: the latest one that
+  // works, and that still works when made a stride or two earlier (room for
+  // error). One that is proven goes before one that is not.
+  further(base, evs, s, depth, end, goal) {
     const tb = s.n;
     const xb = s.bx;
-    if (!this.past(s, xOld, tOld)) return null; // it did not help
-    // Out of depth or patience: trust whatever got clearly further.
-    if (depth <= 1 || this.spent() > this.o.budget) return xb - xOld >= this.far(s) ? NONE : null;
-    // Another input is needed: the latest one that works, and that still
-    // works when made a stride or two earlier (room for error).
-    const pre = new Prefix(base, evs, tb - 1, this.STRIDE);
+    const next = Math.max(end, tb + this.TAIL); // every follow-up tried is played out to here
+    const pre = new Prefix(this.reaching(base, xb + this.ahead((next - tb) * DT + 1)), evs, tb - 1, this.STRIDE);
     const S = this.STRIDE;
-    const floor = last + 1;
+    const floor = evs[evs.length - 1].t + this.GAP;
     const lo = Math.max(floor, Math.min(tb - this.LOOKBACK, pre.calm() - (this.LOOKBACK >> 1)));
     const acts = this.actions;
-    const memo = new Map();
-    const next = Math.max(end, tb + this.TAIL); // the same for every follow-up tried
-    const sub = (t, i) => {
+    // An input is first only played out (quick: what attempt() says), and
+    // looked into further (sub: what viable() says) only once that is known
+    // to be worth it.
+    const tried = new Map();
+    const quick = (t, i) => {
       const key = i * 1e7 + t;
-      let v = memo.get(key);
+      let v = tried.get(key);
       if (v === undefined) {
         const b = pre.peek(t - 1);
-        v = b && (!acts[i].when || acts[i].when(b)) ? this.viable(b, [{ t, a: acts[i] }], xb, tb, depth - 1, next, pre) : null;
-        memo.set(key, v);
+        v = b && (!acts[i].when || acts[i].when(b)) ? this.attempt(b, [{ t, a: acts[i] }], xb, tb, depth - 1, next, goal, pre) : null;
+        tried.set(key, v);
       }
       return v;
     };
-    for (let t = pre.floor(tb - 1) + 1; t >= lo; t -= S) {
+    const sub = (t, i) => {
+      let v = quick(t, i);
+      if (v instanceof Sim) {
+        v = this.further(pre.peek(t - 1), [{ t, a: acts[i] }], v, depth - 1, next, goal);
+        tried.set(i * 1e7 + t, v);
+      }
+      return v;
+    };
+    let guess = null;
+    const top = pre.floor(tb - 1) + 1;
+    const need = this.need;
+    for (let t = top; t >= lo; t -= S) {
+      if (t - (need - 1) * S < floor) break; // no room left for the times before it
+      // Of any `need` times in a row, one is a multiple of `need` strides
+      // from the top: that one is looked at first. Where nothing works, one
+      // look then settles `need` times.
+      const key = t - ((need - 1 - (((top - t) / S) % need) + need) % need) * S;
       for (let i = 0; i < acts.length; i++) {
-        if (!sub(t, i)) continue;
-        let n = 1;
-        while (n < this.need && t - n * S >= floor && sub(t - n * S, i)) n++;
-        if (n < this.need) continue;
-        const mid = Math.max(floor, t - (n >> 1) * S);
-        const at = sub(mid, i) ? mid : t;
-        return [{ t: at, a: acts[i] }, ...sub(at, i)];
+        if (!quick(key, i)) continue;
+        let n = 0;
+        while (n < need && quick(t - n * S, i)) n++;
+        if (n < need || !sub(key, i)) continue;
+        n = 0;
+        while (n < need && sub(t - n * S, i)) n++;
+        if (n < need) continue;
+        // The middle of that room if it is proven there, else wherever in it it is.
+        const mid = t - (n >> 1) * S;
+        let at = mid;
+        for (let k = 0; k < n && !sub(at, i).sure; k++) if (sub(t - k * S, i).sure) at = t - k * S;
+        const way = { evs: [{ t: at, a: acts[i] }, ...sub(at, i).evs], sure: sub(at, i).sure };
+        if (way.sure) return way;
+        guess ??= way;
       }
     }
-    return null;
+    return guess;
   }
 
   // How many steps earlier and later the input could be made and still leave
@@ -865,22 +1087,36 @@ class Planner {
   // window. cellAt(t) gives the trial the search already made at t, if any;
   // `ok(base, ev)` replaces the test for optional inputs.
   //
+  // Only what was simulated counts: a time is good if the run then stays
+  // clean, alone or with follow-up inputs of the kind viable() finds. The
+  // early side also ends at the earliest moment the input could be made at
+  // all: `gap` after the input before it, or now if the failure was only
+  // seen late. Nothing is added for what lies beyond; `limit` says which of
+  // the two it was ("input" or "now").
+  //
   // Times at which the input needs no follow-up at all are counted first; if
   // they make a comfortable window, that is the answer. Otherwise times that
-  // need a follow-up input (one with room for error) count too.
-  measure(pre, tc, act, chain, tf, xf, cellAt = null, ok = null) {
+  // need a follow-up input count too. That follow-up must not hinge on one
+  // exact moment: it has to work over a whole stride of times. (Less than
+  // `room` asks of the input that is picked: the point here is only that
+  // the planner, or a player, could find the way on again from there. How
+  // tight the follow-up is shows in its own window, once it is made.) This
+  // is looked into in full at the edges of the window and at the time the
+  // input is put; in between, one follow-up that works is enough.
+  measure(pre, tc, act, way, tf, xf, cellAt = null, ok = null) {
     const S = this.STRIDE;
     const HALF = Math.max(1, S >> 1);
     const CAP = this.CAP;
-    // The input cannot move to before now, or past the input before it.
-    let floor = Math.max(pre.n0 + 1, this.locked + 1);
+    const now = pre.n0 + 1;
+    let prev = Math.max(this.lastIn, this.locked); // the input before this one
     let ceil = tf;
     let dropped = Infinity; // the first input of the plan that this one replaces
     for (const e of this.plan) {
-      if (e.t < tc) floor = Math.max(floor, e.t + 1);
-      else if (ok) ceil = Math.min(ceil, e.t - 1); // an optional input keeps the ones after it
+      if (e.t < tc) prev = Math.max(prev, e.t);
+      else if (ok) ceil = Math.min(ceil, e.t - this.GAP); // an optional input keeps the ones after it
       else dropped = Math.min(dropped, e.t);
     }
+    const floor = Math.max(now, prev + this.GAP);
     // States from there on must not include the inputs this one replaces.
     let late = null;
     const state = (n) => {
@@ -889,22 +1125,54 @@ class Planner {
       return late.at(n);
     };
     const end = tf + this.CHECK;
+    // Where the input, made at step t and with nothing after it, runs into
+    // trouble: t -> { x, n }.
+    const trouble = new Map();
     // Follow-up inputs that worked for a time already tested: tried first.
-    const chains = chain.length ? [chain] : [];
-    const follow = (t) => {
-      const base = state(t - 1);
-      const ev = { t, a: act };
-      for (const ch of chains) {
-        const rest = ch.filter((c) => c.t > t);
-        // (Only if the first of them still has its room for error after this one.)
-        if (rest.length && rest[0].t - t > (this.need - 1) * S && !this.fails(base, [ev, ...rest], Math.max(end, rest[rest.length - 1].t + this.CHECK))) return true;
-      }
-      const found = this.viable(base, [ev], xf, tf, this.o.depth, end);
-      if (found && found.length) {
-        chains.unshift(found);
+    const chains = way && way.evs.length ? [way.evs] : [];
+    const via = new Map(); // t -> the follow-ups that time was passed with, as long as their room has not been looked at
+    // A fresh search for a way on from the input at step t.
+    const fresh = (t, base) => {
+      const keep = this.need;
+      this.need = Math.min(keep, 2); // two candidate times in a row: a stride of room
+      const found = this.viable(base, [{ t, a: act }], xf, tf, this.o.depth, end, end);
+      this.need = keep;
+      if (!found || !found.sure) return false; // a guess is not a window
+      if (found.evs.length) {
+        chains.unshift(found.evs);
         if (chains.length > 3) chains.pop();
       }
-      return !!found;
+      return true;
+    };
+    const follow = (t) => {
+      const base = state(t - 1);
+      const f = trouble.get(t);
+      if (f) {
+        for (const ch of chains) {
+          if (ch[0].t - t < this.GAP || !this.leads(base, { t, a: act }, ch, f, end, end)) continue;
+          via.set(t, ch);
+          return true;
+        }
+      }
+      return fresh(t, base);
+    };
+    // Does step t hold up when looked at closely? If it was passed with
+    // known follow-ups, the first of them must work over a stride of times
+    // around the one it has (or else a fresh search must find another way).
+    const firm = (t) => {
+      const ch = via.get(t);
+      if (ch === undefined) return true;
+      via.delete(t);
+      const base = state(t - 1);
+      const f = trouble.get(t);
+      const works = (w) => w - t >= this.GAP && (ch.length < 2 || ch[1].t - w >= this.GAP) && this.leads(base, { t, a: act }, [{ t: w, a: ch[0].a }, ...ch.slice(1)], f, end, end);
+      const w = ch[0].t;
+      const before = works(w - HALF);
+      const after = works(w + HALF);
+      if ((before && after) || (after && works(w + 2 * HALF)) || (before && works(w - 2 * HALF))) return true;
+      const good = fresh(t, base);
+      memo.set(t, good ? 1 : 0);
+      return good;
     };
     // How the input does at step t: 2 clean, 1 fine with a follow-up input,
     // 0 no good, -1 not clean and not yet looked into.
@@ -917,15 +1185,23 @@ class Planner {
           // A trial of the search may already say how this time goes.
           const cell = cellAt && t <= dropped ? cellAt(t) : undefined;
           if (cell !== undefined && cell.st !== MAYBE) v = cell.st === CLEAN ? 2 : 0;
-          else if (cell !== undefined && cell.ok !== undefined) v = cell.ok ? 1 : 0;
-          else if (cell !== undefined) v = -1;
-          else {
+          else if (cell !== undefined && cell.ok === true) v = 1;
+          else if (cell !== undefined) {
+            // (Even if the search found no way on with all the room it asks for.)
+            v = -1;
+            trouble.set(t, { x: cell.xb, n: cell.tb });
+          } else {
             const base = state(t - 1);
             if (base && (!act.when || act.when(base))) {
               if (ok) v = ok(base, { t, a: act }) ? 2 : 0;
               else {
                 const s = this.fails(base, [{ t, a: act }], end);
-                v = !s ? 2 : this.past(s, xf, tf) ? -1 : 0;
+                if (!s) v = 2;
+                else if (s.edge) v = -1; // not known: follow() will say no unless it can be shown
+                else if (this.past(s, xf, tf)) {
+                  v = -1;
+                  trouble.set(t, { x: s.bx, n: s.n });
+                }
               }
             }
           }
@@ -935,8 +1211,6 @@ class Planner {
       if (v === -1 && deep) {
         v = follow(t) ? 1 : 0;
         memo.set(t, v);
-        const cell = cellAt && t <= dropped ? cellAt(t) : undefined;
-        if (cell !== undefined) cell.ok = v === 1;
       }
       return v;
     };
@@ -962,34 +1236,49 @@ class Planner {
         }
         return k;
       };
+      // ...and the edge must hold up when looked at closely: if it does
+      // not, the edge is the furthest time towards it that does.
+      const edge = (from, dir) => {
+        let k = reach(from, dir);
+        if (k > 0 && !firm(from + dir * k)) {
+          let lo = 0;
+          while (k - lo > 1) {
+            const mid = (lo + k) >> 1;
+            if (good(from + dir * mid) && firm(from + dir * mid)) lo = mid;
+            else k = mid;
+          }
+          k = lo;
+        }
+        return k;
+      };
       let t = tc;
       let early = 0;
       let after = 0;
       for (let pass = 0; pass < 4; pass++) {
-        early = reach(t, -1);
-        after = reach(t, 1);
+        early = edge(t, -1);
+        after = edge(t, 1);
         // Move towards the middle of what was found, in whole strides so that
         // tests already made stay useful.
         const shift = Math.trunc((after - early) / 2 / S) * S;
-        if (!shift || !good(t + shift)) break;
+        if (!shift || !good(t + shift) || !firm(t + shift)) break;
         t += shift;
       }
       if (early < CAP && after < CAP) {
         // Both edges are known: the middle, to the step.
         const mid = t + ((after - early) >> 1);
-        if (mid !== t && good(mid)) {
+        if (mid !== t && good(mid) && firm(mid)) {
           early += mid - t;
           after -= mid - t;
           t = mid;
         }
       }
-      // Open: it ran into "now" (or the input before) rather than into a failure.
-      const open = early < CAP && t - early - 1 < floor;
-      return { t, early, late: after, open };
+      // Did the early side end at the floor rather than at a failure?
+      const limit = early < CAP && t - early - 1 < floor ? (floor > now ? "input" : "now") : null;
+      return { t, early, late: after, limit };
     };
     if (grade(tc, false) === 2) {
       const win = scan(false);
-      if ((win.open ? CAP : win.early) + win.late >= this.COMFORT) return win;
+      if (win.early + win.late >= this.COMFORT) return win;
     }
     return scan(true);
   }
@@ -999,13 +1288,18 @@ class Planner {
   commit(t, act, win, extra = null) {
     const now = this.real.n;
     if (this.noise) {
-      // A sloppy player: the input lands a little early or late, and cannot be taken back.
+      // A sloppy player: the input lands a little early or late (though not
+      // on top of the one before), and cannot be taken back.
       const off = Math.round(((this.noise() * 2 - 1) * this.o.noise) / 1000 / DT);
-      t = Math.max(now + 1, this.locked + 1, t + off);
+      t = Math.max(now + 1, Math.max(this.locked, this.lastIn) + this.GAP, t + off);
       this.locked = t;
     }
-    const ev = { t, a: act, win: win ? { early: ms(win.early), late: ms(win.late), ...(win.open ? { open: true } : null) } : null, ...extra };
+    const ev = { t, a: act, win: null, ...extra };
     if (win) {
+      // In ms, as measured: nothing is added for a side that could not be scanned.
+      ev.win = { early: ms(win.early), late: ms(win.late) };
+      if (win.limit) ev.win.limit = win.limit;
+      if (win.unsure) ev.win.unsure = true;
       ev.lo = t - win.early;
       ev.hi = t + win.late;
     }
@@ -1037,7 +1331,7 @@ class Planner {
     let best = { ...cost(pre.snaps[0], this.plan), cell: null };
     const tryCells = cells.filter((c) => c.st === MAYBE);
     for (const c of tryCells.length ? tryCells : cells) {
-      if (this.spent() > this.o.budget * 2) break;
+      if (this.spentOut(2)) break;
       const r = cost(pre.peek(c.t - 1), [{ t: c.t, a: this.actions[c.a] }]);
       if (r.meter < best.meter - 0.5 || (Math.abs(r.meter - best.meter) <= 0.5 && r.firstBad > best.firstBad)) best = { ...r, cell: c };
     }
@@ -1060,43 +1354,227 @@ class Planner {
       if (!act || this.plan.some((e) => e.a === act)) continue;
       this.optAt = R.n + steps(0.1);
       this.spentFrom = work;
-      const first = Math.max(R.n + 1, this.locked + 1);
-      const pre = new Prefix(this.view(), this.plan, R.n + this.H, this.STRIDE);
-      // It pays if the Captain is further back right after it than without
-      // it, and the rest of the plan still goes through cleanly.
-      const pays = (base, ev) => {
-        if (!opt.when(base)) return false;
-        const s = base.fork();
-        s.plan = [ev, ...this.plan.filter((e) => e.t >= ev.t)];
-        s.pi = 0;
-        tick(s);
-        const without = pre.meter[ev.t - pre.n0];
-        if ((s.bad && s.n > s.mute) || without === undefined || !(s.g.meter < without - 1)) return false;
-        const end = ev.t + this.CHECK;
-        return roll(s, end, end + this.SETTLE) !== BAD;
-      };
-      // The first stretch of times at which it pays; aim a little way into it.
-      let run = 0;
-      let start = 0;
-      for (let t = pre.n0 + 1; t <= pre.to; t += this.STRIDE) {
-        if (t < first) continue;
-        if (pays(pre.peek(t - 1), { t, a: act })) {
-          if (!run) start = t;
-          run++;
-        } else if (run) break;
+      if (this.witness) this.witness.before();
+      const made = this.offer(opt, act);
+      if (this.witness) this.witness.after();
+      if (made) {
+        this.optAt = 0;
+        return;
       }
-      if (!run) continue;
-      const t = start + Math.min(run >> 1, Math.ceil(this.COMFORT / 2 / this.STRIDE)) * this.STRIDE;
-      const win = this.o.windows ? this.measure(pre, t, act, NONE, pre.to, 0, null, pays) : null;
-      this.commit(win ? win.t : t, act, win, { optional: true });
-      this.optAt = 0;
+    }
+  }
+
+  // Put the optional input `act` in the plan if there is a good moment for it
+  // within the horizon. True if it did.
+  offer(opt, act) {
+    const R = this.real;
+    const first = Math.max(R.n + 1, this.locked + 1);
+    const pre = new Prefix(this.view(), this.plan, R.n + this.H, this.STRIDE);
+    // It pays if the Captain is further back right after it than without
+    // it, and the rest of the plan still goes through cleanly.
+    const pays = (base, ev) => {
+      if (!opt.when(base)) return false;
+      const s = base.fork();
+      s.plan = [ev, ...this.plan.filter((e) => e.t >= ev.t)];
+      s.pi = 0;
+      tick(s);
+      const without = pre.meter[ev.t - pre.n0];
+      if ((s.bad && s.n > s.mute) || without === undefined || !(s.g.meter < without - 1)) return false;
+      const end = ev.t + this.CHECK;
+      const r = roll(s, end, end + this.SETTLE);
+      return r !== BAD && r !== EDGE;
+    };
+    // The first stretch of times at which it pays and keeps `gap` from the
+    // inputs around it; aim a little way into it. An optional input is only
+    // made where it has room for error: with less than `tight`, try the next
+    // stretch, or leave it for now.
+    const fits = (t) => t >= first && t - this.before(t) >= this.GAP && this.next(t) - t >= this.GAP;
+    let run = 0;
+    let start = 0;
+    let cramped = false;
+    for (let t = pre.n0 + 1; ; t += this.STRIDE) {
+      if (t <= pre.to && fits(t) && pays(pre.peek(t - 1), { t, a: act })) {
+        if (!run) start = t;
+        run++;
+        continue;
+      }
+      if (run) {
+        const at = start + Math.min(run >> 1, Math.ceil(this.COMFORT / 2 / this.STRIDE)) * this.STRIDE;
+        const win = this.o.windows ? this.measure(pre, at, act, null, pre.to, 0, null, pays) : null;
+        if (!win || win.early + win.late >= this.TIGHT) {
+          this.commit(win ? win.t : at, act, win, { optional: true });
+          return true;
+        }
+        cramped = true;
+        run = 0;
+      }
+      if (t > pre.to) break;
+    }
+    if (cramped && R.n >= this.optSaid) {
+      this.optSaid = R.n + steps(3);
+      this.log.push(`no-room:${act.name}@${Math.round(R.g.hero.x)}`);
+    }
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------- the witness
+
+function newGame(def, zone, done) {
+  const g = new Game({ sfx() {}, haptic() {}, musicTime() { return 0; }, win: done, lose: done });
+  g.load(def, zone ? { zone } : {});
+  return g;
+}
+
+// What two games are compared by.
+const FACTS = [
+  ["hero x", (g) => g.hero.x],
+  ["hero y", (g) => g.hero.y],
+  ["hero vy", (g) => g.hero.vy],
+  ["hero state", (g) => g.hero.state],
+  ["meter", (g) => g.meter],
+  ["notes", (g) => g.notes],
+  ["bonus", (g) => g.bonus],
+  ["falls", (g) => g.falls],
+  ["hits", (g) => g.hits],
+  ["bonks", (g) => g.bonks],
+  ["stomps", (g) => g.stomps],
+  ["state", (g) => g.state],
+];
+
+// How game b differs from game a ("" if it does not).
+function differ(a, b) {
+  for (let i = 0; i < FACTS.length; i++) {
+    const u = FACTS[i][1](a);
+    const v = FACTS[i][1](b);
+    if (u !== v && !(u !== u && v !== v)) return `${FACTS[i][0]} ${v} instead of ${u}`;
+  }
+  return "";
+}
+
+const MARK = 64;       // steps between the fingerprints the Witness takes of the real game
+const COPY_EVERY = 16; // one in this many of the planner's copies is compared with what it was made from
+
+// Everything the bot knows it learned from copies of the game, so every run
+// checks that they can be trusted, in four ways. (A fingerprint is a number
+// made from the whole state of the hero, of the game's own fields or of a
+// list of the level; see fingerprints() in clone.js.)
+//   true        One in COPY_EVERY of the copies the planner makes is compared
+//               with what it was made from, right away: all fingerprints
+//               must agree. Shows up state that copying loses or garbles.
+//   alongside   A copy like the ones the planner looks ahead on (cut down to
+//               the stretch of level around the hero, then copied again) is
+//               given the real game's inputs and must stay exactly like it
+//               for as long as the hero is in its stretch of level. Then the
+//               next copy is made. Shows up what fingerprints cannot see:
+//               state kept outside the game, and a stretch cut too short.
+//   untouched   A search plays thousands of copies. The fingerprints of the
+//               real game must be the same after it as before. If not,
+//               copies share state with the real game.
+//   once more   Afterwards the same inputs are played on a fresh game with
+//               no copies about. The run must come out the same, and every
+//               half second on the way the fingerprints must be as they
+//               were. If not, looking ahead has changed the real game after
+//               all, or the game does not play the same way every time
+//               (something in its state is random).
+// `problem` says what went wrong, if anything. tools/bot-selftest.html does
+// the same more slowly, and with full copies.
+class Witness {
+  constructor(bot) {
+    this.bot = bot;
+    bot.witness = this;
+    bot.real.o.witness = this; // every Sim made from the real one has the same `o`
+    this.problem = "";
+    this.copy = null; // { g, from, limit }
+    this.ci = 0;      // calls on the tape that the copy has had
+    this.copies = 0;
+    this.made = 0;    // copies the planner has made
+    this.marks = [];  // fingerprints of the real game after every MARK steps
+    this.was = null;  // ...and from just before the search in hand
+  }
+
+  // The planner calls this with every copy it makes: b has just been made
+  // of a (cut down to the stretch of level `cull`, if that is given). Copies
+  // cut from the real game are all looked at, of the rest one in COPY_EVERY.
+  copied(a, b, cull) {
+    if ((cull === null && ++this.made % COPY_EVERY !== 0) || this.problem) return;
+    const p = fingerprints(a, cull);
+    const q = fingerprints(b, cull);
+    for (const k in p) {
+      if (p[k] === q[k]) continue;
+      this.problem = `a copy of the game is not like the game it was made from (${k} differs, in a copy made with the hero at x=${Math.round(a.hero.x)}): copying loses state`;
       return;
     }
+  }
+
+  // The planner calls these around every search.
+  before() {
+    if (!this.problem) this.was = fingerprints(this.bot.real.g);
+  }
+
+  after() {
+    const was = this.was;
+    this.was = null;
+    if (this.problem || !was) return;
+    const now = fingerprints(this.bot.real.g);
+    for (const k in was) {
+      if (was[k] === now[k]) continue;
+      this.problem = `looking ahead changed the real game (${k} was not the same after the search at ${this.bot.time.toFixed(1)} s as before it): copies share state with the game`;
+      return;
+    }
+  }
+
+  // Call after every step of the real game.
+  step() {
+    if (this.problem) return;
+    const R = this.bot.real;
+    const n = R.n;
+    if (n % MARK === 0) this.marks.push(fingerprints(R.g));
+    const calls = R.tape.calls;
+    const c = this.copy;
+    if (c) {
+      c.g.setMusicTime(n * DT);
+      for (; this.ci < calls.length; this.ci += 2) c.g[calls[this.ci + 1]]();
+      c.g.step(DT, R.tape.held[n - 1] === 1);
+      if (R.g.hero.x > c.limit) this.copy = null; // the hero has left its stretch of level
+      else {
+        const d = differ(R.g, c.g);
+        if (d) this.problem = `a copy of the game made at ${(c.from * DT).toFixed(1)} s is not like the game ${((n - c.from) * DT).toFixed(2)} s later (${d})`;
+      }
+    }
+    if (!this.copy && !R.over) {
+      const v = this.bot.view();
+      this.copy = { g: v.fork().g, from: n, limit: v.limit };
+      this.ci = calls.length;
+      this.copies++;
+    }
+  }
+
+  // Call when the run is over, with what it was a run of.
+  again(def, zone, result) {
+    if (this.problem) return;
+    const tape = this.bot.real.tape;
+    let res = null;
+    const g = newGame(def, zone, (r) => (res = r));
+    const calls = tape.calls;
+    let d = "";
+    for (let n = 1, c = 0; n <= tape.held.length && !d; n++) {
+      g.setMusicTime(n * DT);
+      for (; c < calls.length && calls[c] === n; c += 2) g[calls[c + 1]]();
+      g.step(DT, tape.held[n - 1] === 1);
+      if (n % MARK === 0) {
+        const was = this.marks[n / MARK - 1];
+        const now = fingerprints(g);
+        for (const k in was) if (was[k] !== now[k]) d ||= `${k} is not the same after ${(n * DT).toFixed(1)} s`;
+      }
+    }
+    d ||= differ(this.bot.real.g, g) || (JSON.stringify(res) !== JSON.stringify(result) ? "another result" : "");
+    if (d) this.problem = `the same inputs on a fresh game give another run (${d}): looking ahead changes the real game, or something in the game is random`;
   }
 }
 
 // The planner's parts, for tools/bot-selftest.html and for experiments.
-export const lab = { Sim, Prefix, Planner, tick, roll, settled, actionList, steps, DT };
+export const lab = { effort: () => work, Sim, Prefix, Planner, Witness, tick, roll, settled, actionList, differ, steps, DT };
 
 // ---------------------------------------------------------------- entry point
 
@@ -1112,47 +1590,72 @@ export const lab = { Sim, Prefix, Planner, tick, roll, settled, actionList, step
  * falls, hits, log) and how it had to be played:
  *   inputs, apm    inputs made (letting go is not counted) and inputs a minute
  *   kinds          those inputs by what they turned out to be (tap, hold, hook...)
- *   minWindow      the narrowest timing window among them, in ms: how much
- *                  earlier plus how much later the input could have come
- *                  (each side capped at windowCap), and minWindowAt, its x
- *   tight          how many inputs had a window under `tight`
+ *   minWindow      the narrowest timing window among the inputs the run
+ *                  needed, in ms: how much earlier plus how much later the
+ *                  input could have come, as measured (each side scanned up
+ *                  to windowCap), and minWindowAt, its x
+ *   tight          how many of them had a window under `tight`; of those,
+ *                  `cramped` had no room because the input before was close,
+ *                  and `seenLate` because the bot saw the failure late
+ *   nearest        the least time between two inputs, in ms
  *   unfixed        failures the bot found no clean way past (0 on a fair level)
- *   desync         times the real game did not do what the look-ahead said
- *                  (0 unless copies of the game are not faithful)
+ *   unsure         inputs made on trust: the search could not prove that they
+ *                  lead anywhere (they count as tight, with a window of 0)
+ *   cut            searches that ran out of budget and were cut short
+ *   unfaithful     "" or what the Witness found: copies of the game that do
+ *                  not behave like it, a real game that looking ahead
+ *                  changed, or a game that does not play the same way twice.
+ *                  Nothing else in the result means much if this is set.
+ *   desync         times the hero was not where the look-ahead put him (the
+ *                  plan is then made afresh; this is not a test of the copies)
  *   retakes        inputs taken back because they led nowhere
- * or { error: "timeout", x, log } if the run did not end.
+ * Inputs the bot makes although nothing forces them (lever whistles) count
+ * as inputs, but not towards minWindow, tight or unsure.
+ * Returns { error: "timeout", x, log } if the run did not end.
  */
 export async function runBot(spec, opts = {}) {
   const o = { ...DEFAULTS, ...opts };
   const def = typeof spec === "string" ? levelDef(spec) : spec;
   const zone = opts.zone ? ZONES.find((z) => z.id === opts.zone) : undefined;
   let res = null;
-  const g = new Game({ sfx() {}, haptic() {}, musicTime() { return 0; }, win(r) { res = r; }, lose(r) { res = r; } });
-  g.load(def, zone ? { zone } : {});
+  const g = newGame(def, zone, (r) => (res = r));
   const t0 = performance.now();
   const w0 = work;
   const bot = new Planner(g, o);
-  while (!res && bot.time < o.maxTime) bot.step();
+  const witness = o.verify ? new Witness(bot) : null;
+  while (!res && bot.time < o.maxTime) {
+    bot.step();
+    if (witness) witness.step();
+  }
   const log = bot.log.join(" ");
   if (!res) return { error: "timeout", x: Math.round(g.hero.x), log, trace: bot.trace };
+  if (witness) witness.again(def, zone, res);
 
-  // Fairness: the narrowest timing window among the inputs the bot made.
+  // Fairness: the narrowest timing window among the inputs the run needed.
   const inputs = bot.inputs;
   const counted = inputs.filter((i) => i.kind !== "release");
-  const cap = ms(steps(o.windowCap));
+  const tightMs = o.tight * 1000;
   let minWindow = null;
   let minWindowAt = null;
-  let tight = 0;
+  let nearest = null;
+  const count = { tight: 0, cramped: 0, seenLate: 0, unsure: 0 };
   const kinds = {};
   for (const i of inputs) {
     if (i.kind !== "release") kinds[i.kind] = (kinds[i.kind] ?? 0) + 1;
+    if (i.after !== undefined && (nearest === null || i.after < nearest)) nearest = i.after;
     if (i.early === undefined) continue;
-    i.window = (i.open ? cap : i.early) + i.late;
+    i.window = i.early + i.late;
+    if (i.optional) continue;
     if (minWindow === null || i.window < minWindow) {
       minWindow = i.window;
       minWindowAt = i.x;
     }
-    if (i.window < o.tight * 1000) tight++;
+    if (i.unsure) count.unsure++;
+    if (i.window < tightMs) {
+      count.tight++;
+      if (i.limit === "input") count.cramped++;
+      if (i.limit === "now") count.seenLate++;
+    }
   }
   const out = {
     won: res.won,
@@ -1165,13 +1668,16 @@ export async function runBot(spec, opts = {}) {
     log,
     minWindow,
     minWindowAt,
-    tight,
+    ...count,
+    nearest,
     inputs: counted.length,
     apm: res.timeSec ? Math.round((counted.length / res.timeSec) * 600) / 10 : 0,
     falls: g.falls,
     hits: g.hits,
     kinds,
     unfixed: bot.stats.unfixed,
+    cut: bot.stats.cut,
+    unfaithful: witness ? witness.problem : "",
     desync: bot.stats.desync,
     retakes: bot.stats.retakes,
     searches: bot.stats.searches,

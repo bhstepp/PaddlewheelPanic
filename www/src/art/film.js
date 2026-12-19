@@ -33,6 +33,17 @@ const LOOKS = {
   iris: { grain: 0.05, vignette: 0, flicker: 0.012, scratch: 0.1, scratches: 1 },
 };
 
+// The two vignettes, as makeVignette(clear, max, power).
+//   soft   standard and clean: only the outer corners darken. The left and
+//          right edges of the frame, where the next ledge comes into view,
+//          and everything else inside the oval that touches the frame's
+//          edges, stay as painted.
+//   worn   the nickelodeon's heavy, early falloff.
+const VIGNETTE = {
+  soft: [1, 0.3, 4],
+  worn: [0.35, 0.62, 2],
+};
+
 const GRAIN = 256;
 
 // Palette colours as numbers, for pixel data and translucent stops.
@@ -89,10 +100,14 @@ function makeWornGrain() {
   return c;
 }
 
-// Corner vignette on a half-size canvas. `clear` is how much of the frame
-// (as a fraction of its half-width and half-height) stays untouched; the
-// darkness then eases in to `max` at the very corners.
-function makeVignette(clear, max) {
+// Corner vignette on a half-size canvas.
+//   clear   how far out the picture stays untouched, as a fraction of the
+//           way from the centre to the frame's edges: 1 is the oval that
+//           just touches all four edges, which leaves only the corners
+//   max     how dark the very corners get
+//   power   how late the darkness gathers on the way out to a corner: 2 is
+//           an even falloff, 4 keeps nearly all of it in the corner itself
+function makeVignette(clear, max, power) {
   const c = document.createElement("canvas");
   c.width = W / 2;
   c.height = H / 2;
@@ -103,9 +118,10 @@ function makeVignette(clear, max) {
   g.scale(W / 4, H / 4);
   const corner = Math.SQRT2;
   const grad = g.createRadialGradient(0, 0, clear, 0, 0, corner);
-  for (let i = 0; i <= 8; i++) {
-    const u = i / 8;
-    grad.addColorStop(u, `rgba(${INK},${(max * u * u).toFixed(4)})`);
+  const stops = 24;
+  for (let i = 0; i <= stops; i++) {
+    const u = i / stops;
+    grad.addColorStop(u, `rgba(${INK},${(max * u ** power).toFixed(4)})`);
   }
   g.fillStyle = grad;
   g.fillRect(-1, -1, 2, 2);
@@ -242,8 +258,8 @@ export function drawFilm(ctx, dt, filter = "standard") {
   }
 
   if (f.vignette && look.vignette > 0) {
-    if (worn && !wornVignette) wornVignette = makeVignette(0.35, 0.62);
-    if (!worn && !softVignette) softVignette = makeVignette(0.7, 0.3);
+    if (worn && !wornVignette) wornVignette = makeVignette(...VIGNETTE.worn);
+    if (!worn && !softVignette) softVignette = makeVignette(...VIGNETTE.soft);
     ctx.globalAlpha = look.vignette;
     ctx.drawImage(worn ? wornVignette : softVignette, 0, 0, W, H);
     ctx.globalAlpha = 1;

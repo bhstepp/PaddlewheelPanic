@@ -1,40 +1,202 @@
 <!doctype html><meta charset="utf-8"><title>Level check</title>
 <body style="margin:24px;background:#f8f6f0;color:#171614;font:15px/1.5 Georgia,serif">
 <h1 style="font-size:22px">Level check</h1>
-<p>The planning bot plays every level (and a week of daily matinees). Each should be won.</p>
-<pre id="out">Running…</pre>
+<p style="max-width:60em">The planning bot plays every level and a week of daily matinees; each must be won.
+For every input it has to make it also measures how much earlier or later that input could have come.
+The narrowest of those windows says how fair a level is, and inputs per minute how busy.</p>
+<pre id="out" style="font:12px/1.5 ui-monospace,Menlo,Consolas,monospace">Running…</pre>
 <script type="module">
-// ?levels=2-1,2-2 to check only some levels; ?daily=0 to skip the matinees.
-import { runBot } from "./bot.js";
+// ?levels=2-1,2-2   check only these levels        ?daily=0   skip the matinees
+// ?noise=60         also play every course three times with each input up to 60 ms early or late
+// ?windows=0        skip the timing windows (faster)
+// ?date=2026-01-31  first of the seven matinee days (default: today)
+// ?workers=0        play on this page instead of in background workers (or give a number of workers)
+// ?trace=1          add the bot's reasoning, one line per search (2 and 3 say more)
+// Any knob of the bot can be set by name as well, e.g. ?horizon=2&check=1.2 (see DEFAULTS in bot.js).
+import { DEFAULTS } from "./bot.js";
 import { LEVELS } from "../www/src/levels/index.js";
 import { ZONES } from "../www/src/zones/index.js";
 import { dailyCourse } from "../www/src/screens/daily.js";
+
 const q = new URLSearchParams(location.search);
 const out = document.getElementById("out");
-const ids = q.get("levels") ? q.get("levels").split(",") : Object.keys(LEVELS);
-const lines = [];
-let failed = 0;
-const show = () => (out.textContent = lines.join("\n"));
-for (const id of ids) {
-  const r = await runBot(id);
-  if (!r.won) failed++;
-  lines.push(`${r.won ? "ok  " : "FAIL"} ${id.padEnd(6)} ${JSON.stringify(r)}`);
-  show();
+const t0 = performance.now();
+
+const base = {};
+for (const [k, v] of q) if (k in DEFAULTS && typeof DEFAULTS[k] === "number" && k !== "noise" && v !== "" && isFinite(v)) base[k] = Number(v);
+if (q.get("windows") === "0") base.windows = false;
+const trace = Number(q.get("trace")) || 0;
+if (trace) base.trace = trace;
+const noise = Math.max(0, Number(q.get("noise")) || 0);
+const SEEDS = [1, 2, 3];
+const windows = base.windows !== false;
+const tightMs = Math.round((base.tight ?? DEFAULTS.tight) * 1000);
+
+// ---- what to play
+
+const rows = []; // { name, level, spec, opts, result, noisy: [] }
+for (const id of q.get("levels") ? q.get("levels").split(",").filter(Boolean) : Object.keys(LEVELS)) {
+  rows.push({ name: id, level: true, spec: id, opts: {} });
 }
 if (q.get("daily") !== "0") {
+  const first = /^\d{4}-\d\d-\d\d$/.test(q.get("date") ?? "") ? new Date(`${q.get("date")}T12:00:00`) : new Date();
   for (let d = 0; d < 7; d++) {
-    const day = new Date(Date.now() + d * 86400000);
+    const day = new Date(first.getFullYear(), first.getMonth(), first.getDate() + d);
     const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
     for (let zi = 0; zi < ZONES.length; zi++) {
       const c = dailyCourse(key, [zi]);
-      const r = await runBot(c.def, { zone: c.zone.id });
-      if (!r.won) failed++;
-      lines.push(`${r.won ? "ok  " : "FAIL"} daily ${key} ${c.zone.id.padEnd(9)} ${JSON.stringify(r)}`);
-      show();
+      rows.push({ name: `daily ${key} ${c.zone.id}`, level: false, spec: c.def, opts: { zone: c.zone.id } });
     }
   }
 }
-lines.push("", failed ? `${failed} FAILED` : "ALL PASSED");
+const jobs = [];
+for (const row of rows) {
+  jobs.push({ spec: row.spec, opts: { ...base, ...row.opts }, done: (r) => (row.result = r) });
+  row.noisy = [];
+  if (noise) for (const seed of SEEDS) jobs.push({ spec: row.spec, opts: { ...base, ...row.opts, trace: 0, noise, seed }, done: (r) => row.noisy.push(r) });
+}
+
+// ---- playing: in background workers when the browser can, else right here
+
+let playHere = null;
+async function here(job) {
+  playHere ??= import("./bot.js");
+  const { runBot } = await playHere;
+  await new Promise((r) => setTimeout(r)); // let the page show what is done so far
+  try {
+    return await runBot(job.spec, job.opts);
+  } catch (err) {
+    return { error: String((err && err.stack) || err) };
+  }
+}
+
+const cores = navigator.hardwareConcurrency || 2;
+const wanted = q.has("workers") ? Math.max(0, Number(q.get("workers")) | 0) : Math.min(8, cores);
+const workers = [];
+for (let i = 0; i < Math.min(wanted, jobs.length) && typeof Worker === "function"; i++) {
+  try {
+    workers.push(new Worker(new URL("./bot-worker.js", import.meta.url), { type: "module" }));
+  } catch {
+    break;
+  }
+}
+const used = workers.length;
+
+let next = 0;
+async function feed(worker) {
+  // Each worker (or, without workers, the page) takes the next job until none are left.
+  while (next < jobs.length) {
+    const job = jobs[next++];
+    let r = null;
+    if (worker && !worker.dead) {
+      r = await new Promise((resolve) => {
+        worker.onmessage = (e) => resolve(e.data.error ? { error: e.data.error } : e.data.result);
+        worker.onerror = (e) => {
+          e.preventDefault();
+          worker.dead = true;
+          resolve(null);
+        };
+        worker.postMessage({ spec: job.spec, opts: job.opts });
+      });
+    }
+    job.done(r ?? (await here(job)));
+    show();
+  }
+  if (worker) worker.terminate();
+}
+
+// ---- the report
+
+const pad = (v, n) => String(v ?? "").padEnd(n);
+const lpad = (v, n) => String(v ?? "").padStart(n);
+const nameWidth = Math.max(6, ...rows.map((r) => r.name.length));
+const plural = (n, word, words = `${word}s`) => `${n} ${n === 1 ? word : words}`;
+
+// Why a course does not pass ("" if it does).
+function trouble(row) {
+  const r = row.result;
+  if (!r) return "";
+  if (r.error) return r.error === "timeout" ? `ran out of time at x=${r.x}` : `error: ${String(r.error).split("\n")[0]}`;
+  if (!r.won) return `lost after ${r.ft} ft`;
+  if (noise && row.noisy.length === SEEDS.length && row.noisy.filter((n) => n.won).length < 2) return "lost too often with noisy inputs";
+  return "";
+}
+
+function line(row) {
+  const r = row.result;
+  if (!r) return `     ${pad(row.name, nameWidth)}  …`;
+  const why = trouble(row);
+  const cells = [why ? "FAIL" : "ok  ", pad(row.name, nameWidth)];
+  if (r.error) return `${cells.join(" ")}  ${why}${r.log ? `  ${r.log}` : ""}`;
+  cells.push(
+    lpad(r.stars, 5),
+    lpad(r.notes, 11),
+    lpad(r.time.toFixed(1), 6),
+    lpad(r.inputs, 6),
+    lpad(r.apm.toFixed(1), 6),
+    lpad(r.minWindow === null ? "-" : `${r.minWindow} ms @ ${r.minWindowAt}`, 16),
+    lpad(windows ? r.tight : "-", 5),
+    lpad(r.falls, 5),
+    lpad(r.hits, 4),
+  );
+  const notes = [];
+  if (noise) {
+    const n = row.noisy;
+    const slips = n.reduce((sum, x) => sum + (x.falls ?? 0) + (x.hits ?? 0), 0);
+    notes.push(`noisy ${n.filter((x) => x.won).length}/${n.length} won${slips ? ` (${plural(slips, "fall or hit", "falls and hits")})` : ""}`);
+  }
+  for (const k of ["bonks", "stomps"]) if (typeof r[k] === "number") notes.push(`${k} ${r[k]}`);
+  if (r.unfixed) notes.push(`${r.unfixed} with no clean way through`);
+  if (r.desync) notes.push(`${r.desync} mispredicted`);
+  if (why) notes.push(why);
+  if (r.log) notes.push(r.log);
+  return `${cells.join(" ")}  ${notes.join(" · ")}`.trimEnd();
+}
+
+function report(finished) {
+  const head = `     ${pad("course", nameWidth)} ${lpad("stars", 5)} ${lpad("notes", 11)} ${lpad("time", 6)} ${lpad("inputs", 6)} ${lpad("/min", 6)} ${lpad("min window", 16)} ${lpad("tight", 5)} ${lpad("falls", 5)} ${lpad("hits", 4)}`;
+  const lines = [head, ...rows.map(line)];
+  if (!finished) return { lines, failed: 0 };
+
+  const failed = rows.filter((row) => trouble(row)).length;
+  const good = rows.filter((row) => row.result && !row.result.error);
+  const sum = (list, f) => list.reduce((a, row) => a + (f(row.result) || 0), 0);
+  lines.push("");
+  for (const [what, list] of [["levels", rows.filter((r) => r.level)], ["matinees", rows.filter((r) => !r.level)]]) {
+    if (!list.length) continue;
+    const ok = list.filter((row) => row.result && row.result.won);
+    const apm = ok.map((row) => row.result.apm).sort((a, b) => a - b);
+    lines.push(`${what}: ${ok.length} of ${list.length} won${apm.length ? `, ${apm[0]} to ${apm[apm.length - 1]} inputs a minute (median ${apm[(apm.length - 1) >> 1]})` : ""}`);
+  }
+  if (windows) {
+    const measured = good.filter((row) => row.result.minWindow !== null);
+    if (measured.length) {
+      const worst = measured.reduce((a, b) => (b.result.minWindow < a.result.minWindow ? b : a));
+      lines.push(`narrowest window: ${worst.result.minWindow} ms (${worst.name} at x=${worst.result.minWindowAt}); inputs with less than ${tightMs} ms: ${sum(good, (r) => r.tight)}`);
+    }
+  }
+  lines.push(`falls: ${sum(good, (r) => r.falls)}, hits: ${sum(good, (r) => r.hits)}`);
+  if (noise) {
+    const runs = rows.flatMap((row) => row.noisy);
+    lines.push(`with every input up to ${noise} ms early or late: ${runs.filter((r) => r.won).length} of ${runs.length} runs won`);
+  }
+  const botMs = sum(good, (r) => r.ms) + rows.flatMap((row) => row.noisy).reduce((a, r) => a + (r.ms || 0), 0);
+  lines.push(`took ${((performance.now() - t0) / 1000).toFixed(1)} s (${(botMs / 1000).toFixed(1)} s of bot time, ${used ? plural(used, "worker") : "no workers"})`);
+  if (trace) {
+    for (const row of rows) if (row.result && row.result.trace) lines.push("", `${row.name}:`, ...row.result.trace.map((l) => `  ${l}`));
+  }
+  lines.push("", failed ? `${failed} FAILED` : "ALL PASSED");
+  return { lines, failed };
+}
+
+function show(finished = false) {
+  const { lines, failed } = report(finished);
+  out.textContent = lines.join("\n");
+  return failed;
+}
+
 show();
-window.done = { failed };
+await Promise.all(used ? workers.map((w) => feed(w)) : [feed(null)]);
+const failed = show(true);
+window.done = { failed, rows: rows.map((row) => ({ name: row.name, ...row.result, noisy: row.noisy.map((n) => !!n.won) })) };
 </script>

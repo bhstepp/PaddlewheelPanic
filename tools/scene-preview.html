@@ -31,8 +31,9 @@ for (let i = 0; i < steps; i++) {
   g.step(1 / 120, !!q.get("hold"));
 }
 g.draw(ctx);
-drawHint(ctx, g.hint, true);
-drawHUD(ctx, g, { top: 0, left: 0, right: 0, bottom: 0 });
+const safe = { top: 0, left: 0, right: 0, bottom: 0 };
+drawHint(ctx, g.hint, true, safe, g);
+drawHUD(ctx, g, safe);
 drawFilm(ctx, 1 / 60);
 window.done = true;
 </script>

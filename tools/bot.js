@@ -57,6 +57,8 @@ export const DEFAULTS = {
   windows: true,      // measure the timing window of every input (and centre the input in it)
   windowCap: 0.25,    // ...scanning this far either way, down to one physics step (8 ms)
   tight: 0.13,        // windows narrower than this are counted as tight
+  rest: 0.45,         // rule 2: after he comes down, the next input is due no sooner than this (rhythmic rows apart)
+  restScan: 0.6,      // ...to tell, an input whose window reaches past windowCap is scanned this far later
   noise: 0,           // human-like sloppiness: every input lands up to this many ms early or late
   seed: 1,            // seed for that sloppiness
   retakes: 6,         // inputs that may be taken back at a time when a later failure has no way past
@@ -465,6 +467,7 @@ class Planner {
     this.COMFORT = steps(o.comfort);
     this.PAYOFF = steps(o.payoff);
     this.CAP = steps(o.windowCap);
+    this.FAR = Math.max(this.CAP, steps(o.restScan));
     this.TIGHT = steps(o.tight);
     this.GAP = Math.max(1, steps(o.gap), steps(o.tap));
     this.GRACE = steps(0.25);
@@ -482,6 +485,9 @@ class Planner {
     this.accepted = 0;     // bad outcomes up to this step could not be avoided
     this.locked = 0;       // inputs up to this step can no longer be taken back (noise mode)
     this.lastIn = -Infinity; // step of the last input made
+    this.landN = 0;        // step at which the hero last came down on something (he starts on the ground)
+    this.landX = Math.round(game.hero.x); // ...and where
+    this.grounded = true;
     this.vmax = 0;         // fastest the hero has been moving lately, px/s
     this.inputs = [];      // every input made: { n, t, x, action, kind, early, late, ... }
     this.log = [];
@@ -591,6 +597,11 @@ class Planner {
     const x0 = R.g.hero.x;
     tick(R);
     const h = R.g.hero;
+    if (h.ground && !this.grounded) {
+      this.landN = n;
+      this.landX = Math.round(h.x);
+    }
+    this.grounded = !!h.ground;
     if (h.x > x0) this.vmax = Math.max(this.vmax * 0.995, (h.x - x0) / DT);
     if (R.bad) this.log.push(`${badName(R.bad)}@${Math.round(x0)}`);
     // Is the hero where the frontier said he would be? If not, the frontier
@@ -622,6 +633,10 @@ class Planner {
     if (this.holding && a.type === "press") this.nameHold(n);
     const rec = { n, t: +(n * DT).toFixed(2), x: Math.round(h.x), action: a.name, kind: a.type, ...e.win };
     if (this.lastIn > 0) rec.after = ms(n - this.lastIn); // ms since the input before
+    if (this.landN > this.lastIn) {
+      rec.rest = ms(n - this.landN); // ms of running since he came down
+      rec.landX = this.landX;
+    }
     if (e.optional) rec.optional = true;
     if (e.forced) rec.forced = true;
     if (a.type === "down") rec.kind = h.ground ? "slide" : "dive";
@@ -773,6 +788,7 @@ class Planner {
       this.trace.push(`t=${this.time.toFixed(2)} x=${Math.round(R.g.hero.x)} ${what} in ${((tf - R.n) * DT).toFixed(2)}s: clean ${n[CLEAN]} maybe ${n[MAYBE]} fail ${n[FAIL]} -> ${b} (${this.spent()} steps${this.cutShort ? ", CUT SHORT" : ""})`, ...picked);
     }
     if (best) {
+      if (best.win && best.win.later) best.win.far = best.win.later(this.FAR);
       this.commit(best.t, best.act, best.win);
       return FIXED;
     }
@@ -1223,12 +1239,13 @@ class Planner {
     };
     const scan = (deep) => {
       const good = (t) => grade(t, deep) >= (deep ? 1 : 2);
-      // How far from `from` the input stays good in one direction: in half
-      // strides first, then halving the last one to find the edge to the step.
-      const reach = (from, dir) => {
+      // How far from `from` the input stays good in one direction (up to
+      // `cap` steps): in half strides first, then halving the last one to
+      // find the edge to the step.
+      const reach = (from, dir, cap = CAP) => {
         let k = 0;
-        while (k < CAP) {
-          const next = Math.min(CAP, k + HALF);
+        while (k < cap) {
+          const next = Math.min(cap, k + HALF);
           if (good(from + dir * next)) {
             k = next;
             continue;
@@ -1245,8 +1262,8 @@ class Planner {
       };
       // ...and the edge must hold up when looked at closely: if it does
       // not, the edge is the furthest time towards it that does.
-      const edge = (from, dir) => {
-        let k = reach(from, dir);
+      const edge = (from, dir, cap = CAP) => {
+        let k = reach(from, dir, cap);
         if (k > 0 && !firm(from + dir * k)) {
           let lo = 0;
           while (k - lo > 1) {
@@ -1281,7 +1298,11 @@ class Planner {
       }
       // Did the early side end at the floor rather than at a failure?
       const limit = early < CAP && t - early - 1 < floor ? (floor > now ? "input" : "now") : null;
-      return { t, early, late: after, limit };
+      // How much later the input still works, looking past the cap (up to
+      // `cap` steps). Asked only of the input that is made, for the rest
+      // before it (see runBot): it does not change the window or the plan.
+      const later = (cap) => (after < CAP ? after : edge(t, 1, cap));
+      return { t, early, late: after, limit, later };
     };
     if (grade(tc, false) === 2) {
       const win = scan(false);
@@ -1305,6 +1326,7 @@ class Planner {
     if (win) {
       // In ms, as measured: nothing is added for a side that could not be scanned.
       ev.win = { early: ms(win.early), late: ms(win.late) };
+      if (win.far !== undefined) ev.win.far = ms(win.far);
       if (win.limit) ev.win.limit = win.limit;
       if (win.unsure) ev.win.unsure = true;
       ev.lo = t - win.early;
@@ -1608,6 +1630,12 @@ export const lab = { effort: () => work, Sim, Prefix, Planner, Witness, tick, ro
  *                  `cramped` had no room because the input before was close,
  *                  and `seenLate` because the bot saw the failure late
  *   nearest        the least time between two inputs, in ms
+ *   rest, restAt   rule 2: the least time, in ms, from the hero coming down
+ *                  to the next input being due (the middle of its window,
+ *                  or, for an input that can wait past the window scan,
+ *                  `tight` before the last moment it still works), outside
+ *                  the rhythmic rows the level marks; and its x
+ *   rushed         how many inputs were due sooner than `rest` after a landing
  *   unfixed        failures the bot found no clean way past (0 on a fair level)
  *   unsure         inputs made on trust: the search could not prove that they
  *                  lead anywhere (they count as tight, with a window of 0)
@@ -1667,6 +1695,30 @@ export async function runBot(spec, opts = {}) {
       if (i.limit === "now") count.seenLate++;
     }
   }
+  // Rule 2: after he comes down he runs clear for at least o.rest seconds
+  // before the next input is due, except inside a rhythmic row (the level
+  // marks those). An input is due at the middle of its window; if its window
+  // reaches past the scan on either side (it can be made over a long time:
+  // whistles mostly), at the last moment that still leaves the least fair
+  // window (o.tight) of it.
+  const rows = g.level.rows ?? [];
+  const capMs = ms(steps(o.windowCap));
+  let rest = null;
+  let restAt = null;
+  let rushed = 0;
+  for (const i of counted) {
+    if (i.optional || i.unsure || i.rest === undefined || i.early === undefined) continue;
+    if (rows.some(([a, b]) => i.x >= a && i.x <= b)) {
+      i.row = true;
+      continue;
+    }
+    i.due = i.early < capMs && i.late < capMs ? i.rest : i.rest + (i.far ?? i.late) - tightMs;
+    if (rest === null || i.due < rest) {
+      rest = i.due;
+      restAt = i.x;
+    }
+    if (i.due < o.rest * 1000) rushed++;
+  }
   const out = {
     won: res.won,
     stars: res.stars,
@@ -1680,6 +1732,9 @@ export async function runBot(spec, opts = {}) {
     minWindowAt,
     ...count,
     nearest,
+    rest,
+    restAt,
+    rushed,
     inputs: counted.length,
     apm: res.timeSec ? Math.round((counted.length / res.timeSec) * 600) / 10 : 0,
     falls: g.falls,

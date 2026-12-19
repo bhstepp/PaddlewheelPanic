@@ -30,6 +30,7 @@ export const CONFIG = {
   heroHalfWidth: 18,
   heroHeight: 88,
   heroScale: 1.0,
+  heroArtHeight: 200,   // drawn height, cap included, at heroScale 1 (the hint card keeps clear of it)
   strideRate: 1 / 11.5, // run-cycle radians per pixel (the hero art gears its steps to distance)
   pxPerFt: 18,          // distance shown in feet
   respawnLead: 0.6,     // after a fall, respawn this many seconds of running before the last safe spot
@@ -76,9 +77,11 @@ export const CONFIG = {
   balloonVelocity: 1150, // ~180 px high before any hold
   crumbleDelay: 0.42,   // s after landing: a crumbling ledge drops about as he hops off it
   barrelBobFreq: 2.4,   // rad/s of a barrel's bob
+  barrelMaxSpeed: 470,  // px/s: a barrel row is played no faster (past it, barrels are too narrow to hop fairly)
+  balloonGrace: 10,     // px either side of a balloon's body that still catch his feet (his big shoes)
 
   // Instrument power-ups.
-  powerTime: { trombone: 9, drum: 12, tuba: 20, washboard: 2.4 }, // the dash ends on its own chunk's run-out
+  powerTime: { trombone: 5, drum: 12, tuba: 20, washboard: 2.4 }, // the glide and the dash run out on their own chunk's far ledge
   drumUses: 3,
   drumRadius: 640,
   dashMultiplier: 1.35,

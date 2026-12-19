@@ -224,7 +224,9 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = []) 
     if (!p.solid || !overlapsX(h, p)) continue;
     if (h.vy >= 0) {
       const prevTop = p.y - p.dy;
-      if (prevY <= prevTop + 3 && h.y >= p.y) {
+      // The side check above lets feet up to 6 px below a full solid's top
+      // past its corner: they land on it (else he would sink into it).
+      if (prevY <= prevTop + (p.solid === "full" ? 6 : 3) && h.y >= p.y) {
         h.y = p.y;
         h.vy = 0;
         h.ground = p;

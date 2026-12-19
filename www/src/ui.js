@@ -250,35 +250,47 @@ export function drawHUD(ctx, game, safe) {
   ctx.fill();
 }
 
-export function drawHint(ctx, hintState, coarse) {
+// The tutorial card hangs just under the HUD's top row, clear of its left
+// column, and above the hooks (they hang at y 200) and the hero's head on
+// all but the highest jumps. When he does rise into it, it fades so he
+// stays in sight. game: for where the hero is (optional).
+export function drawHint(ctx, hintState, coarse, safe = { top: 0, left: 0, right: 0 }, game = null) {
   if (!hintState) return;
   const t = hintState.t;
-  const a = Math.min(1, t * 5, (3.2 - t) * 4);
+  let a = Math.min(1, t * 5, (3.2 - t) * 4);
   if (a <= 0) return;
   const text = coarse ? hintState.hint.text : hintState.hint.desktop;
   ctx.save();
-  ctx.globalAlpha = a;
-  // Long hints shrink to fit the screen.
-  ctx.font = `bold 30px ${SERIF}`;
-  const full = ctx.measureText(text).width + text.length * 4;
-  const k = Math.min(1, (W - 200) / full);
-  const size = 30 * k;
-  const tw = full * k;
-  const w = tw + 110;
+  // Long hints shrink to fit between the HUD's columns.
+  ctx.font = `bold 26px ${SERIF}`;
+  const full = ctx.measureText(text).width + text.length * 3.5;
+  const side = Math.max(safe.left, safe.right) + 24 + 176 + 16;
+  const k = Math.min(1, (W - 2 * side - 90) / full);
+  const size = 26 * k;
+  const w = full * k + 90;
+  const h = 52;
   const x = W / 2 - w / 2;
-  const y = 120;
-  roundRect(ctx, x, y, w, 76, 10);
+  const y = safe.top + 82;
+  if (game) {
+    const hero = game.hero;
+    const hx = hero.x - game.camX;
+    const top = hero.y - CONFIG.heroArtHeight * CONFIG.heroScale;
+    const into = Math.min(y + h - top, hx + 45 - x, x + w - (hx - 45)); // how far into the card he reaches
+    if (into > 0) a *= 1 - 0.65 * Math.min(1, into / 30);
+  }
+  ctx.globalAlpha = a;
+  roundRect(ctx, x, y, w, h, 10);
   ctx.fillStyle = C.ink;
   ctx.fill();
   ctx.strokeStyle = C.paper;
   ctx.lineWidth = 3;
   ctx.stroke();
-  roundRect(ctx, x + 8, y + 8, w - 16, 60, 6);
+  roundRect(ctx, x + 7, y + 7, w - 14, h - 14, 6);
   ctx.lineWidth = 1.2;
   ctx.stroke();
-  diamond(ctx, x + 30, y + 38, 6);
-  diamond(ctx, x + w - 30, y + 38, 6);
-  spacedText(ctx, text, W / 2, y + 40, size, 4 * k);
+  diamond(ctx, x + 24, y + h / 2, 5);
+  diamond(ctx, x + w - 24, y + h / 2, 5);
+  spacedText(ctx, text, W / 2, y + h / 2 + 2, size, 3.5 * k);
   ctx.restore();
 }
 

@@ -430,13 +430,28 @@ export class Game {
     const p = h.lastSafe;
     const lo = p.x + 30;
     const hi = p.x + p.w - 60;
-    // A little way back, so there is time to get ready for what he missed.
+    // A little way back, so there is time to get ready for what he missed...
     const back = this.level.speedAt(h.safeX) * CONFIG.respawnLead;
     let x = lo > hi ? p.x + p.w / 2 : Math.max(lo, Math.min(h.safeX - back, hi));
-    // Don't respawn inside a crate.
+    // ...but never inside anything standing on this ledge (crates, walls),
+    // nor behind one he had already got past (a wall a springboard threw him
+    // over: from a standing start he might not get over it again). Things
+    // with no room for him between them count as one. Broken crates count
+    // too: they come back below.
     const hw = CONFIG.heroHalfWidth;
-    for (const q of this.level.platforms) {
-      if (q !== p && q.solid === "full" && x + hw + 4 > q.x && x - hw - 4 < q.x + q.w && q.y < p.y) x = q.x - hw - 8;
+    const cols = this.level.platforms
+      .filter((q) => q !== p && (q.solid === "full" || q.breakable) && q.y < p.y && q.x < p.x + p.w && q.x + q.w > p.x)
+      .map((q) => [q.x, q.x + q.w])
+      .sort((a, b) => a[0] - b[0]);
+    const groups = [];
+    for (const [a, e] of cols) {
+      const last = groups[groups.length - 1];
+      if (last && a < last[1] + 2 * hw + 16) last[1] = Math.max(last[1], e);
+      else groups.push([a, e]);
+    }
+    for (const [a, e] of groups) {
+      if (e + hw <= h.safeX + 1) x = Math.max(x, e + hw + 8); // got past it: start past it
+      else if (x + hw + 8 > a && x - hw - 8 < e) x = a - hw - 8; // not yet: start before it
     }
     // Popped barrels, crumbled ledges and balloons come back so the way
     // ahead is always passable.

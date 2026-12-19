@@ -310,10 +310,12 @@ export class Lift {
 export class Balloon {
   constructor(o) {
     this.type = "balloon";
-    this.x = o.x;
+    // The body is 56 px wide at o.x; its feet-catching box is a little wider
+    // (his shoes reach past his body box). Drawn from the middle.
+    this.x = o.x - CONFIG.balloonGrace;
     this.baseY = o.y ?? 420;
     this.y = this.baseY;
-    this.w = 56;
+    this.w = 56 + 2 * CONFIG.balloonGrace;
     this.h = 60;
     this.solid = "top";
     this.safe = false;

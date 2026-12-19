@@ -21,8 +21,9 @@ export function speedProfile(def, zone) {
   return def.boss ? [z[0], z[1] + CONFIG.chaseSpeedBonus] : z;
 }
 
-// Turn a level definition into plain objects, the landing x and the speed
-// breakpoints ({ x, v }: the run speed from x on).
+// Turn a level definition into plain objects, the landing x, the speed
+// breakpoints ({ x, v }: the run speed from x on) and the rhythmic rows
+// ([x0, x1]: stretches meant to be hopped one beat after another).
 // opts: { bpm, speed: [start, end] }.
 export function expandLevel(def, theme, opts = {}) {
   const speed = opts.speed ?? def.speed ?? CONFIG.zoneSpeed.river;
@@ -36,7 +37,7 @@ export function expandLevel(def, theme, opts = {}) {
   for (let i = 0; i < n; i++) {
     breaks.push({ x: (landingX * i) / (n - 1), v: speed[0] + (speed[1] - speed[0]) * smoothstep(i / (n - 1)) });
   }
-  return { objects: def.objects, landingX, breaks };
+  return { objects: def.objects, landingX, breaks, rows: def.rows ?? [] };
 }
 
 // A loaded level: lists of entities plus the run-speed profile.
@@ -65,7 +66,7 @@ export class Level {
 }
 
 export function loadLevel(def, theme, opts = {}) {
-  const { objects, landingX, breaks } = expandLevel(def, theme, opts);
+  const { objects, landingX, breaks, rows } = expandLevel(def, theme, opts);
   const level = Object.assign(new Level(), {
     id: def.id,
     name: def.name,
@@ -79,6 +80,8 @@ export function loadLevel(def, theme, opts = {}) {
       vs: Object.freeze(breaks.map((b) => b.v)),
       blend: CONFIG.speedBlend,
     }),
+    // Rhythmic rows, for tools/level-check.html (frozen too).
+    rows: Object.freeze(rows.map((r) => Object.freeze([r[0], r[1]]))),
     platforms: [],
     critters: [],
     notes: [],

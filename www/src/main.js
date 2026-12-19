@@ -331,7 +331,7 @@ function render(dt) {
     case "paused":
       game.draw(ctx);
       drawIris(ctx, store.getSettings().filter);
-      drawHint(ctx, game.hint, input.coarse);
+      drawHint(ctx, game.hint, input.coarse, safe, game);
       drawHUD(ctx, game, safe);
       if (screen === "paused") drawPause(ctx, store.getSettings().muted);
       break;

@@ -296,7 +296,7 @@ function frame(now) {
     audio.update(dt);
     acc += dt;
     while (acc >= CONFIG.step) {
-      game.step(CONFIG.step, input.held);
+      game.step(CONFIG.step, input.held, input.pressing);
       acc -= CONFIG.step;
     }
     audio.follow(game.musicT);
@@ -350,8 +350,17 @@ for (const ev of ["touchend", "pointerup", "click", "keydown"]) {
   window.addEventListener(ev, () => audio.gesture(), { capture: true, passive: true });
 }
 
+// The page was hidden, or the window lost the keyboard: a key or finger let
+// go elsewhere would stay down for good (a stuck held jump), so forget them,
+// and pause the run.
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) pause();
+  if (!document.hidden) return;
+  input.reset();
+  pause();
+});
+window.addEventListener("blur", () => {
+  input.reset();
+  pause();
 });
 window.addEventListener("resize", resize);
 window.addEventListener("orientationchange", () => setTimeout(resize, 120));

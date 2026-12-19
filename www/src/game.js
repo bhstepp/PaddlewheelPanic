@@ -172,8 +172,11 @@ export class Game {
       dropFromHook(h);
       this.hooks.sfx("dive");
     } else if (h.ground) {
-      if (h.sliding || h.slideCD > 0) return;
-      startSlide(h);
+      // A swipe starts a slide. One during a dive roll or a bonk's slide
+      // starts it again as a swiped one, so that an edge just ahead still
+      // turns it into a dive (E4).
+      if (h.slideCD > 0 || (h.sliding && h.slideSwiped)) return;
+      startSlide(h, {}, true);
       this.slides++;
       this.fx.dust(h.x - 10, h.y);
       this.hooks.sfx("slide");
@@ -369,7 +372,10 @@ export class Game {
     if (this.meter > this.meterPeak) this.meterPeak = this.meter;
   }
 
-  step(dt, held) {
+  // held: the jump input is held. pressing: a finger is down that is not yet
+  // a jump or a swipe (input.js): it counts for a jump's or bounce's hold
+  // only (see stepHero).
+  step(dt, held, pressing = false) {
     if (this.freezeT > 0) {
       this.freezeT = Math.max(0, this.freezeT - dt);
       this.keepTime(dt);
@@ -435,8 +441,9 @@ export class Game {
           },
           // A dive landing rolls into a slide (no new move: not counted).
           slide: () => this.hooks.sfx("slide"),
-          // A slide just begun ran off an edge and became a dive: that
-          // swipe counts as a dive.
+          // A slide a swipe began only just now ran off an edge and became
+          // a dive (E4; a dive roll or a bonk's slide never does): that
+          // swipe counts as a dive, not a slide.
           dive: () => {
             this.slides = Math.max(0, this.slides - 1);
             this.dives++;
@@ -446,6 +453,7 @@ export class Game {
         },
         L.hooks,
         L.bars,
+        pressing,
       );
 
       // Fell off into the hazard below.
@@ -767,7 +775,7 @@ export class Game {
     h.invuln = CONFIG.invulnerableTime;
     if (h.ground && !h.swing) {
       if (!h.sliding) startSlide(h);
-    } else h.hurtT = Math.max(h.hurtT, 0.3);
+    } else h.hurtT = Math.max(h.hurtT, CONFIG.bonkHurtTime);
     this.addMeter(CONFIG.meterHit);
     this.heroPop("BONK!");
     this.hooks.sfx("bonk");
@@ -783,7 +791,7 @@ export class Game {
     this.hits++;
     this.endCombo("hit");
     h.invuln = CONFIG.invulnerableTime;
-    h.hurtT = 0.45;
+    h.hurtT = CONFIG.hurtTime;
     if (h.swing) h.swing = null;
     if (h.ground && !(h.sliding && !headroom(h, this.level.platforms, this.level.bars))) {
       h.ground = null;
@@ -799,8 +807,8 @@ export class Game {
 
   respawn(saved = false) {
     const h = this.hero;
-    const p = h.lastSafe;
-    const lo = p.x + 30;
+    const p = h.lastSafe; // long enough for the whole run-in (respawnRoom, see loadLevel)
+    const lo = p.x + CONFIG.respawnInset;
     const hi = p.x + p.w - 60;
     // A little way back, so there is time to get ready for what he missed...
     const back = this.level.speedAt(h.safeX) * CONFIG.respawnLead;
@@ -851,11 +859,20 @@ export class Game {
     h.boost = 0;
     h.swing = null;
     h.sliding = false;
+    h.slideSwiped = false;
     h.diving = false;
+    // Nothing from before the fall carries over: a press made just before it
+    // must not jump him off the ledge on his first step.
+    h.buffer = 0;
+    h.springPress = false;
+    h.coyote = 0;
+    h.holding = false;
+    h.holdOn = false;
+    h.holdForce = false;
     h.ground = p;
     h.state = "run";
     h.stateT = 0;
-    h.invuln = 1.5;
+    h.invuln = CONFIG.respawnInvuln;
     h.squash = 0.7;
     if (saved) this.fx.bubble(h.x, h.y - 50);
   }

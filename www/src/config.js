@@ -34,7 +34,9 @@ export const CONFIG = {
   strideRate: 1 / 11.5, // run-cycle radians per pixel (the hero art gears its steps to distance)
   pxPerFt: 18,          // distance shown in feet
   respawnLead: 0.8,     // after a fall, respawn this many seconds of running before the last safe spot
+  respawnInset: 30,     // ...at least this far onto the ledge: a ledge shorter than respawnInset + respawnLead x speed is no respawn point
   respawnReset: 2,      // ...and every critter and ghost up to this many screens ahead stands up again
+  respawnInvuln: 1.5,   // s he cannot be hurt after a respawn
   pinFallTime: 0.8,     // s pushed against a full solid in a row: counted as a fall (and a respawn)
   winBrake: 700,        // px/s2: how hard he slows down past the landing flag
 
@@ -47,6 +49,8 @@ export const CONFIG = {
   coyoteTime: 0.09,
   jumpBuffer: 0.12,
   hurtHop: 515,         // upward kick when hurt on the ground (~37 px)
+  hurtTime: 0.45,       // s after a hit before he can stomp again (the hurt pose)
+  bonkHurtTime: 0.3,    // ...after a bonk in the air
 
   // Input. A swipe is a move of at least swipeMinPx within swipeMaxMs, found
   // in a sliding window so a flick also works in the middle of a held touch.
@@ -91,6 +95,7 @@ export const CONFIG = {
   hookPump: 0,
   hookAutoRelease: 0.9, // rad past the vertical: a swing held to the end lets go here, flinging forward
   hookMaxTime: 2.4,
+  hookRegrab: 0.35,     // s after leaving a hook (fling, drop or landing) before he can catch one again
   boostDecay: 0.6,
 
   // Springs, balloons and crumbling ledges.
@@ -113,9 +118,11 @@ export const CONFIG = {
   beatTremble: 0.5,
 
   // Shelves, bars, shallows, levers and practice pieces.
-  shelfSafe: 160,       // a shelf at least this wide is a safe ledge (he can respawn on it)
   barClearance: 54,     // a bar's bottom edge sits this far above the floor unless placed (the slide box is 44)
-  shallowsDepth: 30,    // the sand bar under shallows lies this far under the water line
+  // The sand bar under shallows lies this far under the water line: a tap
+  // (a 104 px hop) from it clears the 520 dock top, 95 px up, by 9 px. Each
+  // Shallows carries it as `depth`: skins draw the sand's top there.
+  shallowsDepth: 15,
   puffTime: 0.6,        // s a practice piece (soft: true) shows its puff after a touch
   leverRangeAhead: 550, // a lever answers a whistle from this far before it (and whistleRangeBehind past it)
   leverRaised: 40,      // a lever this far or more above the floor under it is a raised lever:

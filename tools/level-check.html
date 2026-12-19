@@ -30,6 +30,12 @@ A window is a lower bound: outside it an input may still do no harm.</p>
 //                   one that takes the most notes; reports the share of par it collects
 // ?pin=0            skip the pin test: by default the safe pass (phase 0) is played again with each jump
 //                   press made near a spring or a wall 0.15, 0.25 and 0.35 s early; no run may stay pinned
+// ?rules=0          skip the engine rule probes (tools/rule-probes.js): by default, after the runs, small
+//                   scripted runs check rules the bot never meets on its own (a dive roll ends at an edge
+//                   with its coyote time, the dive buffer, a pure tap climbs out of the shallows, a touch
+//                   counts for a bounce's hold from finger-down), every respawn point on every course
+//                   gives the full respawn run-in and a pure tap climbs out of every sand bar on every
+//                   course; a rule that does not hold fails the check
 // ?static=1         the static checks (report only, never a failure): gesture spacing on required pairs,
 //                   style beacons at most 4 s apart on the greedy line (the safe one without ?greedy=1),
 //                   cards of 6 words or fewer, 5 s apart with power tips, 1.2 s before the first input of
@@ -52,6 +58,7 @@ A window is a lower bound: outside it an input may still do no harm.</p>
 //           ?levels=4-3&daily=0&greedy=1&inputs=1&timeline=1&static=1
 import { DEFAULTS } from "./bot.js";
 import { play, plural, zoneIndex, safeTrouble, greedyTrouble, greedyJob, staticChecks } from "./check-lib.js";
+import { ruleProbes, respawnRunIn, shallowsExits } from "./rule-probes.js";
 import { Game } from "../www/src/game.js";
 import { LEVELS } from "../www/src/levels/index.js";
 import { ZONES } from "../www/src/zones/index.js";
@@ -88,6 +95,8 @@ const greedy = on("greedy");
 const collect = on("collect");
 const pin = q.get("pin") !== "0";
 const statics = on("static");
+const rules = q.get("rules") !== "0";
+let probes = null; // the rule probes' results, once run: [{ rule, ok, text }]
 const timeline = on("timeline");
 const perInput = on("inputs");
 const detail = statics || perInput;
@@ -255,7 +264,7 @@ function report(finished) {
   const lines = [head, ...rows.map(line)];
   if (!finished) return { lines, failed: 0 };
 
-  const failed = rows.filter((row) => trouble(row)).length;
+  const failed = rows.filter((row) => trouble(row)).length + (probes ? probes.filter((p) => !p.ok).length : 0);
   const good = rows.filter((row) => row.safe.every((r) => r && !r.error));
   const all = good.flatMap((row) => row.safe);
   const sum = (list, f) => list.reduce((a, r) => a + (f(r) || 0), 0);
@@ -310,6 +319,7 @@ function report(finished) {
     if (c.length) lines.push(`collector: ${Math.round(Math.min(...c.map((r) => r.share)) * 100)}-${Math.round(Math.max(...c.map((r) => r.share)) * 100)}% of par`);
   }
   if (statics) lines.push(`static checks (report only): ${sum(rows, (row) => (row.statics ? row.statics.length : 0))} findings in ${rows.filter((row) => row.statics && row.statics.length).length} courses`);
+  if (probes) for (const p of probes) lines.push(`rule ${p.ok ? "ok" : "FAILS"}: ${p.rule}: ${p.text}`);
   if (gated) {
     const own = [...gates].filter(([name]) => name !== "").map(([name, v]) => `${v} ms in ${name}`);
     lines.push(`gate: every input needs ${gates.get("") ?? 0} ms${own.length ? ` (${own.join(", ")})` : ""} and ${restMs} ms of running after a landing (300 ms before a whistle; rhythmic rows apart), and a run no falls, hits, bonks or failures without a clean way through, at every phase`);
@@ -335,6 +345,14 @@ let used = 0;
 show();
 const cores = navigator.hardwareConcurrency || 2;
 used = await play(jobs, q.has("workers") ? Math.max(0, Number(q.get("workers")) | 0) : Math.min(8, cores), show);
+if (rules) {
+  try {
+    const courses = rows.map((row) => ({ name: row.name, def: row.def, zone: row.zone }));
+    probes = [...ruleProbes(), respawnRunIn(courses), shallowsExits(courses)];
+  } catch (err) {
+    probes = [{ rule: "rule probes", ok: false, text: `error: ${String((err && err.stack) || err).split("\n")[0]}` }];
+  }
+}
 if (statics) {
   const uses = new Map(); // chunk -> levels it is used in
   for (const def of Object.values(LEVELS)) for (const n of new Set((def.chunks ?? []).map(([c]) => c))) uses.set(n, (uses.get(n) ?? 0) + 1);
@@ -350,6 +368,7 @@ const failed = show(true);
 // safe[i] is the run at phase i/phases; noisy[i] the run with SEEDS[i].
 window.done = {
   failed,
+  rules: probes,
   rows: rows.map((row) => ({ name: row.name, ...row.safe[0], phases: row.safe.map((r) => r && { won: r.won, minWindow: r.minWindow, minWindowAt: r.minWindowAt, rest: r.rest, rushed: r.rushed, falls: r.falls, hits: r.hits }), greedy: row.greedy.map((r) => r && { won: r.won, collected: r.collected, par: r.par, target: r.target, minWindow: r.minWindow, goals: r.goals, reel: r.reel, trouble: greedyTrouble(r, row.zi) }), collect: row.collect && { share: row.collect.share, collected: row.collect.collected }, statics: row.statics, trouble: trouble(row), noisy: row.noisy.map((n) => !!(n && n.won)) })),
 };
 </script>

@@ -1426,6 +1426,15 @@ class Planner {
     // Follow-up inputs that worked for a time already tested: tried first.
     const chains = way && way.evs.length ? [way.evs] : [];
     const via = new Map(); // t -> the follow-ups that time was passed with, as long as their room has not been looked at
+    // The kind of input (its type) the way on that time was passed with
+    // starts with; none for a time that needs no follow-up. The planned way
+    // (the one the search found at tc) starts with `planned`: a time saved
+    // only by a follow-up of another kind (a late tap saved by a dive, say)
+    // is in the window, but is no reason to move the input towards it (see
+    // scan).
+    const how = new Map();
+    const planned = way && way.evs.length ? way.evs[0].a.type : null;
+    const aside = (t) => planned !== null && how.has(t) && how.get(t) !== null && how.get(t) !== planned;
     // A fresh search for a way on from the input at step t.
     const fresh = (t, base) => {
       const keep = this.need;
@@ -1433,6 +1442,7 @@ class Planner {
       const found = this.viable(base, [{ t, a: act }], xf, tf, this.o.depth, end, end);
       this.need = keep;
       if (!found || !found.sure) return false; // a guess is not a window
+      how.set(t, found.evs.length ? found.evs[0].a.type : null);
       if (found.evs.length) {
         chains.unshift(found.evs);
         if (chains.length > 3) chains.pop();
@@ -1446,6 +1456,7 @@ class Planner {
         for (const ch of chains) {
           if (ch[0].t - t < this.GAP || !this.leads(base, { t, a: act }, ch, f, end, end)) continue;
           via.set(t, ch);
+          how.set(t, ch[0].a.type);
           return true;
         }
       }
@@ -1480,7 +1491,10 @@ class Planner {
           // A trial of the search may already say how this time goes.
           const cell = cellAt && t <= dropped ? cellAt(t) : undefined;
           if (cell !== undefined && cell.st !== MAYBE) v = cell.st === CLEAN ? 2 : 0;
-          else if (cell !== undefined && cell.ok === true) v = 1;
+          else if (cell !== undefined && cell.ok === true) {
+            v = 1;
+            how.set(t, cell.chain && cell.chain.length ? cell.chain[0].a.type : null);
+          }
           else if (cell !== undefined) {
             // (Even if the search found no way on with all the room it asks for.)
             v = -1;
@@ -1514,18 +1528,19 @@ class Planner {
       // How far from `from` the input stays good in one direction (up to
       // `cap` steps): in half strides first, then halving the last one to
       // find the edge to the step.
-      const reach = (from, dir, cap = CAP) => {
+      // (`ok`: the test, good unless said otherwise.)
+      const reach = (from, dir, cap = CAP, ok = good) => {
         let k = 0;
         while (k < cap) {
           const next = Math.min(cap, k + HALF);
-          if (good(from + dir * next)) {
+          if (ok(from + dir * next)) {
             k = next;
             continue;
           }
           let hi = next;
           while (hi - k > 1) {
             const mid = (k + hi) >> 1;
-            if (good(from + dir * mid)) k = mid;
+            if (ok(from + dir * mid)) k = mid;
             else hi = mid;
           }
           break;
@@ -1534,39 +1549,54 @@ class Planner {
       };
       // ...and the edge must hold up when looked at closely: if it does
       // not, the edge is the furthest time towards it that does.
-      const edge = (from, dir, cap = CAP) => {
-        let k = reach(from, dir, cap);
+      const edge = (from, dir, cap = CAP, ok = good) => {
+        let k = reach(from, dir, cap, ok);
         if (k > 0 && !firm(from + dir * k)) {
           let lo = 0;
           while (k - lo > 1) {
             const mid = (lo + k) >> 1;
-            if (good(from + dir * mid) && firm(from + dir * mid)) lo = mid;
+            if (ok(from + dir * mid) && firm(from + dir * mid)) lo = mid;
             else k = mid;
           }
           k = lo;
         }
         return k;
       };
+      // The input is put in the middle of the times at which the planned way
+      // on still works. Times that only a follow-up of another kind saves
+      // (aside) count towards its window, but do not pull it towards them:
+      // there it would leave the planned way, and the next input of that
+      // way could be left with too little room.
+      const same = (t) => good(t) && !aside(t);
       let t = tc;
       let early = 0;
       let after = 0;
+      let e2 = 0;
+      let a2 = 0;
       for (let pass = 0; pass < 4; pass++) {
         early = edge(t, -1);
         after = edge(t, 1);
+        e2 = planned === null ? early : edge(t, -1, CAP, same);
+        a2 = planned === null ? after : edge(t, 1, CAP, same);
         // Move towards the middle of what was found, in whole strides so that
         // tests already made stay useful.
-        const shift = Math.trunc((after - early) / 2 / S) * S;
-        if (!shift || !good(t + shift) || !firm(t + shift)) break;
+        const shift = Math.trunc((a2 - e2) / 2 / S) * S;
+        if (!shift || !same(t + shift) || !firm(t + shift)) break;
         t += shift;
       }
-      if (early < CAP && after < CAP) {
+      if (e2 < CAP && a2 < CAP) {
         // Both edges are known: the middle, to the step.
-        const mid = t + ((after - early) >> 1);
-        if (mid !== t && good(mid) && firm(mid)) {
+        const mid = t + ((a2 - e2) >> 1);
+        if (mid !== t && same(mid) && firm(mid)) {
           early += mid - t;
           after -= mid - t;
           t = mid;
         }
+      }
+      if (planned !== null) {
+        // The window itself is every time that works, measured from there.
+        early = edge(t, -1);
+        after = edge(t, 1);
       }
       // Did the early side end at the floor rather than at a failure?
       const limit = early < CAP && t - early - 1 < floor ? (floor > now ? "input" : "now") : null;

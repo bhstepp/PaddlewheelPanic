@@ -9,6 +9,7 @@ import { Note } from "./entities/note.js";
 import { Deco } from "./entities/deco.js";
 import { Spring, Crumble, BeatPlatform, Lift, Balloon, Hook, Power, Reel, Switch, Ghost, Shelf, Bar, Shallows, Sand } from "./entities/mechanics.js";
 import { buildFromChunks, smoothstep } from "./levels/chunks.js";
+import { respawnRoom } from "./physics.js";
 import { rng } from "./art/ink.js";
 
 const PLATFORMS = { dock: Dock, crate: Crate, barrel: Barrel, raft: Raft, spring: Spring, crumble: Crumble, beat: BeatPlatform, lift: Lift, balloon: Balloon, shelf: Shelf };
@@ -178,6 +179,12 @@ export function loadLevel(def, theme, opts = {}) {
     for (const p of level.platforms) {
       if ((p.type === "dock" || p.type === "crate" || p.type === "shelf") && p.x < x1 && p.x + p.w > x0) p.safe = true;
     }
+  }
+  // A respawn point gives the whole run-in (E9): a ledge with no room for
+  // respawnInset + respawnLead x its run speed is none, dock, crate or
+  // shelf alike (a fall respawns him on the last ledge that has the room).
+  for (const p of level.platforms) {
+    if (p.safe && p.w < respawnRoom(Math.max(level.speedAt(p.x), level.speedAt(p.x + p.w)))) p.safe = false;
   }
   for (const [p, o] of crates) {
     p.legs = true; // a raised block: the box is solid, its legs leave a crawl space under it

@@ -22,6 +22,7 @@ export function createHero(x, y) {
     springPress: false, // a grounded press is being kept for the springboard just ahead
     sliding: false, // swiped down on the ground: the low box (slideHeight) for slideTime
     slideT: 0,      // s since the slide began
+    slideSwiped: false, // ...a swipe began it (not a dive roll or a bonk): only then can an edge turn it into a dive
     slideCD: 0,
     diving: false,  // swiped down in the air: falling fast until he lands or bounces
     squash: 1,
@@ -93,18 +94,29 @@ export function startJump(h, events, vy = CONFIG.jumpVelocity, grace = 0) {
   events.jump?.(h);
 }
 
-// Swipe down on the ground: slide with the low box. (A dive that lands rolls
-// into one too.)
-export function startSlide(h, events = {}) {
+// Swipe down on the ground: slide with the low box (swiped: true). A dive
+// that lands rolls into one too, and a bar he bonks knocks him into one
+// (swiped: false): those just end at an edge (E3), only a swiped one can
+// become a dive there (E4).
+export function startSlide(h, events = {}, swiped = false) {
   h.sliding = true;
   h.slideT = 0;
+  h.slideSwiped = swiped;
   h.squash = 1;
   events.slide?.(h);
 }
 
 export function endSlide(h) {
   h.sliding = false;
+  h.slideSwiped = false;
   h.slideCD = CONFIG.slideCooldown;
+}
+
+// The shortest ledge a respawn gets its full run-in on at run speed v
+// (E9): respawnInset onto it, then respawnLead seconds of running before
+// its end. A shorter one is not a respawn point (see loadLevel).
+export function respawnRoom(v) {
+  return CONFIG.respawnInset + CONFIG.respawnLead * v;
 }
 
 // Swipe down in the air: fall fast, with no hold, glide or grab, until he
@@ -125,7 +137,7 @@ export function dropFromHook(h) {
   h.swing = null;
   h.boost = 0;
   h.vy = 0;
-  h.grabCD = 0.35;
+  h.grabCD = CONFIG.hookRegrab;
   h.holding = false;
   h.airT = 0;
 }
@@ -192,7 +204,7 @@ function stepSwing(h, dt, held, platforms, events) {
     h.boost = Math.max(-h.speed * 0.4, v * Math.cos(s.theta) - h.speed);
     h.vy = -v * Math.sin(s.theta);
     h.swing = null;
-    h.grabCD = 0.35;
+    h.grabCD = CONFIG.hookRegrab;
     h.holding = false;
     h.squash = 1.2;
     h.airT = 0;
@@ -209,7 +221,7 @@ function stepSwing(h, dt, held, platforms, events) {
         h.swing = null;
         h.ground = p;
         h.boost = 0;
-        h.grabCD = 0.35;
+        h.grabCD = CONFIG.hookRegrab;
         events.land?.(h, p);
         return;
       }
@@ -226,8 +238,12 @@ function stepSwing(h, dt, held, platforms, events) {
  * events: { jump(h), land(h, p), grab(h, hook), release(h, swing),
  * bump(h, p), slide(h), dive(h) } callbacks (release gets the swing that
  * ended: its t is the time he hung on).
+ * pressing: a finger is down that is not yet a jump or a swipe (a touch
+ * waits tapCommitMs before it is one, see input.js). It counts as held for
+ * the hold of a jump or bounce, and only for that: the bounce hold grace
+ * (E11) runs from the moment the finger goes down, as it does for a key.
  */
-export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE, bars = NONE) {
+export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE, bars = NONE, pressing = false) {
   const c = CONFIG;
   h.squash += (1 - h.squash) * Math.min(1, dt * 11);
   if (h.sliding) {
@@ -304,9 +320,11 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
       h.vy = 0;
       h.airT = 0;
       if (h.sliding) {
-        // Running off an edge ends a slide; a slide that has only just begun
-        // becomes a dive instead (dive buffer), so an early swipe still dives.
-        const young = h.slideT < c.diveBuffer;
+        // Running off an edge ends a slide (E3: a dive roll's, or the one a
+        // bonk forces, keeps its coyote time). A slide a swipe began only
+        // just now becomes a dive instead (E4, the dive buffer), so an early
+        // swipe at a drop still dives.
+        const young = h.slideSwiped && h.slideT < c.diveBuffer;
         endSlide(h);
         if (young) startDive(h, events);
       }
@@ -326,12 +344,13 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
   // Airborne: variable jump height while held. A bounce's hold may begin up
   // to holdGrace after contact: the speed lost since contact is made up at
   // once and the hold then runs to contact + jumpHoldMax, exactly as if the
-  // input had been down from contact. Letting go ends it.
+  // input had been down from contact. Letting go ends it. A finger counts
+  // from the moment it goes down (pressing).
   let gScale = 1;
   if (h.holding) {
     h.holdT += dt;
     const late = h.holdT - dt; // a hold starting now would have started this long after take-off
-    const down = held || h.holdForce;
+    const down = held || pressing || h.holdForce;
     if (h.holdT >= c.jumpHoldMax || h.vy >= 0 || h.diving) h.holding = false;
     else if (down && (h.holdOn || late <= h.holdGrace + 1e-6)) {
       if (!h.holdOn) {

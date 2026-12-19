@@ -28,7 +28,7 @@
 //  5. no stretch of more than ~1.6 s with nothing to do or collect, except
 //     the level's first 2.5 s and the run-out after the landing flag.
 import { CONFIG } from "../config.js";
-import { createHero, stepHero, startJump, startDive } from "../physics.js";
+import { createHero, stepHero, startJump, startDive, respawnRoom } from "../physics.js";
 
 export const LEDGE_Y = 520;
 const HOOK_Y = 200; // hooks hang this high: above his hand at the top of a full jump
@@ -65,8 +65,8 @@ const HOP_GAP = 0.3; // beatSteps' gaps on and off the strokes: wider ones leave
 // The trombone's own card shows this long before the take-off it teaches.
 const HINT_LEAD = 2.0;
 // The pit check: the far side of every pit is at most SAFE_REACH seconds of
-// running past the end of a safe ledge (a respawn point at least
-// CONFIG.shelfSafe long).
+// running past the end of a respawn point (a ledge long enough for the
+// whole respawn run-in, respawnRoom in physics.js).
 const SAFE_REACH = 2.5;
 // The notes of a prize chord stand this far apart, one above the other.
 const PRIZE_STEP = 34;
@@ -665,8 +665,8 @@ export class Builder {
     for (const k of [-1, 0, 1]) this.add({ type: "note", x: Math.round(x), y: Math.round(y + k * PRIZE_STEP), prize: true, chord });
   }
 
-  // A one-way shelf: x its left edge, y its top surface (safe, a respawn
-  // point, when it is CONFIG.shelfSafe wide).
+  // A one-way shelf: x its left edge, y its top surface (a respawn point
+  // when it is at least respawnRoom(v) long, as a dock is).
   shelf(x, y, w) {
     return this.add({ type: "shelf", x: Math.round(x), y: Math.round(y), w: Math.round(w), h: 18 });
   }
@@ -713,8 +713,8 @@ export class Builder {
   }
 
   // Marks [x, x + w] as a respawn ledge: the docks, crates and shelves whose
-  // top lies along it are safe (he respawns on them), and the pit check
-  // counts it.
+  // top lies along it are safe (he respawns on them, and the pit check
+  // counts them) if they are long enough for the run-in (respawnRoom).
   safe(x, w) {
     this.safes.push([Math.round(x), Math.round(x + w)]);
     return this.add({ type: "safe", x: Math.round(x), w: Math.round(w) });
@@ -1344,7 +1344,7 @@ export const CHUNKS = {
     const x0 = b.x;
     let X = x0 + b.sec(1.0);
     X += Math.max(0, land + b.sec(REST) - b.takeoffOnto(X, up, "full"));
-    const w = Math.max(CONFIG.shelfSafe, b.sec(1.1));
+    const w = Math.max(respawnRoom(b.v), b.sec(1.1));
     const hw = CONFIG.heroHalfWidth;
     const touch = X + w + hw + b.sec(fallTime(up)); // off its end, down to the floor
     b.ledge(b.runOut(touch), { dress: false });
@@ -1571,19 +1571,23 @@ function runIn(b, card, rec, from, rows, brk) {
 
 // The pit check (E13): a pit is a stretch with neither dock nor sand under
 // it. The far side of every pit must be at most SAFE_REACH seconds of
-// running past the end of a safe ledge (a respawn point at least
-// CONFIG.shelfSafe long: a dock, a wide shelf, or a stretch marked with
-// b.safe), so a fall never costs a long re-run. Returns the pits that are
-// not: { x, x1, sec, chunk }.
+// running past the end of a respawn point (a dock or a shelf, or a crate on
+// a stretch marked with b.safe, that is long enough for the whole respawn
+// run-in at its run speed: respawnRoom, the rule loadLevel keeps), so a
+// fall never costs a long re-run. Returns the pits that are not:
+// { x, x1, sec, chunk }.
 function pitCheck(objects, safes, chunks) {
   const floor = objects
     .filter((o) => o.type === "dock" || o.type === "shallows")
     .map((o) => [o.x, o.x + o.w])
     .sort((p, q) => p[0] - q[0]);
+  // The run speed at x, at least (the speed only blends between chunks').
+  const vAt = (x) => (chunks.findLast((q) => q.x0 <= x) ?? chunks[0]).v;
+  const marked = (o) => safes.some(([a, z]) => o.x < z && o.x + o.w > a);
   const ledges = objects
-    .filter((o) => (o.type === "dock" || o.type === "shelf") && o.w >= CONFIG.shelfSafe)
-    .map((o) => [o.x, o.x + o.w])
-    .concat(safes.filter(([a, z]) => z - a >= CONFIG.shelfSafe));
+    .filter((o) => o.type === "dock" || o.type === "shelf" || (o.type === "crate" && marked(o)))
+    .filter((o) => o.w >= respawnRoom(Math.max(vAt(o.x), vAt(o.x + o.w))))
+    .map((o) => [o.x, o.x + o.w]);
   const out = [];
   let end = floor.length ? floor[0][1] : 0;
   for (const [a, z] of floor) {

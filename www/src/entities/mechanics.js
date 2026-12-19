@@ -40,6 +40,16 @@ export function drawPuff(ctx, x, y, r, left) {
   ctx.restore();
 }
 
+// A zone skin drawing a practice piece (soft: true): it is drawn at half
+// strength, the same in every zone (the skin need not know about it).
+function drawSkin(ctx, sk, o, g) {
+  if (!o.soft) return sk(ctx, o, g);
+  ctx.save();
+  ctx.globalAlpha *= 0.5;
+  sk(ctx, o, g);
+  ctx.restore();
+}
+
 // ---------------------------------------------------------------- springboard
 
 export class Spring {
@@ -730,13 +740,15 @@ export class Ghost {
   }
 
   draw(ctx, g) {
-    const sk = skin(g, "ghost");
-    if (sk) return sk(ctx, this, g);
     const { x, cy } = this;
+    // A practice ghost just touched goes up in a puff, in every zone; one
+    // not yet touched is pale (drawSkin, or the default below).
     if (this.puff > 0) {
       drawPuff(ctx, x, cy, 46, this.puff);
       return;
     }
+    const sk = skin(g, "ghost");
+    if (sk) return drawSkin(ctx, sk, this, g);
     ctx.save();
     ctx.globalAlpha = this.stun > 0 ? 0.25 : this.soft ? 0.5 : 0.95; // a practice ghost is pale
     ctx.translate(x, cy);
@@ -776,7 +788,8 @@ export class Ghost {
 // ---------------------------------------------------------------- shelf
 
 // A one-way plank in the air: land on it from above, pass through it from
-// below and from the sides. Safe (a respawn point) when it is shelfSafe wide.
+// below and from the sides. A respawn point when it is long enough for the
+// whole respawn run-in (respawnRoom, see loadLevel), as a dock is.
 // x: left edge, y: top surface, h: 18.
 export class Shelf {
   constructor(o) {
@@ -786,7 +799,7 @@ export class Shelf {
     this.w = o.w ?? 200;
     this.h = o.h ?? 18;
     this.solid = "top";
-    this.safe = this.w >= CONFIG.shelfSafe;
+    this.safe = true;
     this.dx = 0;
     this.dy = 0;
   }
@@ -848,11 +861,16 @@ export class Bar {
   }
 
   draw(ctx, g) {
+    const { x, y, w } = this;
     const sk = skin(g, "bar");
-    if (sk) return sk(ctx, this, g);
+    if (sk) {
+      // A practice bar is pale and puffs when touched, in every zone.
+      drawSkin(ctx, sk, this, g);
+      drawPuff(ctx, x + w / 2, y - 22, Math.max(40, w * 0.5), this.puff);
+      return;
+    }
     // A heavy beam on two chains, its bottom edge striped ink and paper so
     // it reads as "duck!".
-    const { x, y, w } = this;
     const top = y - 44;
     stroke(ctx, C.ink, 2.2);
     for (const cx of [x + 14, x + w - 14]) {
@@ -893,15 +911,18 @@ export class Bar {
 
 // ---------------------------------------------------------------- shallows
 
-// Shallow water: y is the water line; a sand bar lies shallowsDepth under it
-// (a Sand platform, made with it by level.js), so a miss wades instead of
-// falling in. Floats over it stay top-solid: he wades past under them.
+// Shallow water: y is the water line; a sand bar lies `depth` under it
+// (CONFIG.shallowsDepth; a Sand platform, made with it by level.js), so a
+// miss wades instead of falling in, and a tap climbs out onto the ledge.
+// Floats over it stay top-solid: he wades past under them. Skins draw the
+// sand's top at y + depth, where he stands.
 export class Shallows {
   constructor(o) {
     this.type = "shallows";
     this.x = o.x;
     this.w = o.w;
     this.y = o.y ?? CONFIG.waterY;
+    this.depth = CONFIG.shallowsDepth;
   }
 
   draw(ctx, g) {
@@ -910,7 +931,7 @@ export class Shallows {
     // Wet sand under clear water: a low mound of sand, the water line ruled
     // across it.
     const { x, w, y } = this;
-    const sand = y + CONFIG.shallowsDepth;
+    const sand = y + this.depth;
     const p = new Path2D();
     p.moveTo(x - 10, CONFIG.height + 10);
     p.lineTo(x - 10, sand + 14);

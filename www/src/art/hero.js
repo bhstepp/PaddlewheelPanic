@@ -15,6 +15,7 @@ import { alpha, cel } from "./ink.js";
 
 const TAU = Math.PI * 2;
 const PI = Math.PI;
+const FACES = new Set(["grin", "smile", "shock"]);
 
 // Line weights in hero units (pixels at scale 1).
 const OUT = 4;      // outline of the paper parts: face, shorts, shoes, cap
@@ -61,6 +62,8 @@ function gaitOf(s) {
  *               CONFIG.strideRate radians per pixel
  *   gait        optional run-cycle angle (PI per step) that overrides the
  *               one worked out from `phase`; for previews
+ *   face        optional "grin" | "smile" | "shock": overrides the pose's
+ *               expression; for previews
  *   squash      vertical scale (>1 stretch, <1 squash)
  *   whistle     0..1, puckered whistle mouth while > 0
  *   scale       overall scale
@@ -83,6 +86,7 @@ function paint(ctx, s) {
   const scale = s.scale ?? 1;
   const pose = Object.prototype.hasOwnProperty.call(POSES, s.pose) ? s.pose : "run";
   const rig = finish(POSES[pose](s, s.t ?? 0, gaitOf(s), s.beat ?? 0));
+  if (FACES.has(s.face)) rig.face = s.face;
   const sq = (s.squash ?? 1) * rig.sq;
   const sx = scale / Math.sqrt(sq);
   const sy = scale * sq;
@@ -213,15 +217,19 @@ function rigBase() {
   };
 }
 
-// Face features in head space: eyes [x, y, rx, ry] and the nose.
-const EYE_A = [8.4, -7.4, 4.6, 8.6];  // the near eye
-const EYE_B = [18.8, -8.4, 4.2, 8.1]; // the far eye
-const NOSE = { x: 46, y: -13.5, rx: 12, ry: 6.8, a: -0.32 };
+// Face features in head space: eyes [x, y, rx, ry] and the nose. After the
+// 1928 frame, the face sits forward of the round black head: the eyes are
+// high on its front, under the visor, with the nose just ahead of them.
+const EYE_A = [29.8, -7.4, 4.6, 8.6]; // the near eye
+const EYE_B = [39.1, -9.2, 4.2, 8.1]; // the far eye
+// Big black bean on the end of the short snout, tipped well up: its centre,
+// half length and half thickness, and its angle (negative: tip up).
+const NOSE = { x: 56.2, y: -7.8, rx: 11.2, ry: 6.9, a: -0.8 };
 const EAR_A = { x: -27, y: -7 };  // at the back of the head
 const EAR_B = { x: -36.5, y: -44 }; // the far ear: up behind the back of the cap
 const CAP_AT = { x: -5, y: -19 }; // where the cap sits on the head
 const CAP_ROT = -0.6;             // the cap is worn tipped well back
-const VISOR = { x: 8.1, y: -1, a: 0.3 }; // root and angle of the visor, in cap space
+const VISOR = { x: 8.1, y: -1, a: 0.42 }; // root and angle of the visor, in cap space
 const TORSO_BASE = -24;           // the torso's flat base, in pelvis space
 const WAIST = { x: 0, y: TORSO_BASE };
 
@@ -338,7 +346,7 @@ function elbow(sh, hand) {
 // of one of them. Puts the hand `out` beyond that gap, the forearm turned a
 // little more upright, and bows the hose so it passes through the gap
 // (call after finish).
-const BROW_GAP = { x: 34.5, y: -27.5 }; // in head space, before HEAD_K
+const BROW_GAP = { x: 38.5, y: -28.5 }; // in head space, before HEAD_K
 function armUp(r, out, turn = -0.3) {
   const c = Math.cos(r.tilt);
   const s = Math.sin(r.tilt);
@@ -701,6 +709,8 @@ let PARTS = null;
 function parts() {
   if (PARTS) return PARTS;
   const P = {};
+  // Points given along an axis through (x0, y0) at angle a, in head space.
+  const at = (x0, y0, a, pts) => pts.map(([u, v]) => [x0 + u * Math.cos(a) - v * Math.sin(a), y0 + u * Math.sin(a) + v * Math.cos(a)]);
 
   // Big round shoe. Origin: the sole under the ankle; the toe points +x.
   const shoe = new Path2D();
@@ -750,21 +760,30 @@ function parts() {
   }
   P.buttons = buttons;
 
-  // Face mask in 3/4 view. Origin: the centre of the head, a circle of
-  // radius 26; the white face fills its front half and only the snout and
-  // the cheek break the silhouette.
+  // Face mask in 3/4 view. Origin: the centre of the round black head, a
+  // circle of radius 26. As in the 1928 frame the face is one big rounded
+  // shape that sits forward of the head: a high forehead that meets the
+  // visor, the eyes on its front, a short deep snout under the nose, a big
+  // round lower jaw and a round cheek that bulges out at the lower back.
   const mask = new Path2D();
-  mask.moveTo(4, 27);                                        // chin
-  mask.bezierCurveTo(-4, 26.5, -10, 19.5, -10, 9);           // back of the jaw
-  mask.bezierCurveTo(-10, 2, -9, -4, -7.5, -8);              // round cheek
-  mask.bezierCurveTo(-5, -15, 1, -20, 8, -20);               // up over the near eye
-  mask.bezierCurveTo(12, -20, 13.8, -17.5, 14.6, -15.5);     // dip between the eyes
-  mask.bezierCurveTo(16.5, -20.5, 22.5, -20.5, 24.4, -15.5); // over the far eye
-  mask.bezierCurveTo(28.5, -14, 33.5, -13.5, 38.5, -15);     // the snout, turned up
-  mask.bezierCurveTo(45, -17, 49.5, -9, 44, -6.2);           // its end, under the nose
-  mask.bezierCurveTo(40.5, -4.8, 38, -3.6, 37, -2);          // underside of the snout
-  mask.bezierCurveTo(35.5, 10.5, 27.5, 24.5, 15, 26.5);      // big round lower jaw
-  mask.bezierCurveTo(11, 27.5, 7, 27.6, 4, 27);              // chin
+  mask.moveTo(14, 28.2);                                      // chin
+  mask.bezierCurveTo(6.5, 28.6, -1.5, 27.8, -6.2, 25);        // under the cheek
+  mask.bezierCurveTo(-11.8, 21.6, -14.8, 15.6, -14.3, 9.6);   // back of the round cheek
+  mask.bezierCurveTo(-13.8, 3.6, -8.8, -1.6, -2.8, -1.9);     // its top, under the head
+  mask.bezierCurveTo(-0.4, -2, 1.8, -2.4, 2.8, -3.8);         // into the corner
+  mask.bezierCurveTo(3.8, -8.5, 1.6, -12.5, 2, -16.2);        // back edge of the face
+  mask.bezierCurveTo(2.4, -19.4, 4.8, -20.6, 8.5, -20.9);
+  mask.bezierCurveTo(13.5, -21.3, 19, -22.4, 23.8, -22.4);    // forehead, under the visor
+  mask.bezierCurveTo(26.8, -22.4, 28.4, -20.4, 30.2, -20.3);  // over the near eye
+  mask.bezierCurveTo(32.2, -20.2, 33.6, -19.2, 34.7, -18.4);  // dip between the eyes
+  mask.bezierCurveTo(35.7, -19.6, 37.3, -19.6, 39.1, -19.5);  // over the far eye, close round it
+  mask.bezierCurveTo(42.1, -19.4, 45, -16.6, 45.6, -12.6);    // down its front, into the nose
+  mask.bezierCurveTo(46.2, -8.6, 48.6, -2, 53, 0);            // (under the nose)
+  mask.bezierCurveTo(54.8, 1, 56.2, 1.8, 55.8, 4.2);          // round tip of the snout
+  mask.bezierCurveTo(55.2, 7.8, 50.8, 11, 45, 13.2);          // its deep underside: the top lip
+  mask.bezierCurveTo(41.5, 14.4, 38.6, 15, 37, 15.8);         // into the corner of the mouth
+  mask.bezierCurveTo(37.6, 18, 37.4, 22.5, 35.2, 25);         // big round lower jaw
+  mask.bezierCurveTo(32.5, 28, 25, 28.4, 14, 28.2);           // chin
   mask.closePath();
   P.mask = mask;
 
@@ -780,22 +799,35 @@ function parts() {
   P.eyeA = pie(EYE_A);
   P.eyeB = pie(EYE_B);
 
-  // The big open grin from the 1928 film: a deep mouth with a tongue, under
-  // a smile line that curls up into the round cheek.
+  // The big open grin from the 1928 film: a wide mouth under the snout with
+  // a tongue in it, over a thick white lower lip, its top edge the smile
+  // line that curls up into the round cheek. At the front it opens right to
+  // the outline, in the corner between the snout and the jaw.
   const grin = new Path2D();
-  // At the front it opens right to the outline, and the white lower jaw
-  // starts a little way back with a blunt end.
-  grin.moveTo(37, -2);
-  grin.bezierCurveTo(37.2, 4, 36.4, 8.5, 34.6, 11.6);
-  grin.bezierCurveTo(30, 12, 25.5, 18.4, 18, 18.6);
-  grin.bezierCurveTo(11.5, 18.6, 8, 13.5, 8.5, 6.5);
-  grin.bezierCurveTo(18.5, 8, 30.5, 5, 37, -2);
+  grin.moveTo(37, 15.8);
+  grin.bezierCurveTo(29, 17.2, 15, 15.4, 6.6, 8.6);           // top lip, back to the cheek
+  grin.bezierCurveTo(8.2, 16.5, 12.5, 22.2, 19.5, 22.2);      // deep round back of the mouth
+  grin.bezierCurveTo(26.5, 22.2, 32.5, 19.6, 37.6, 17.8);     // lower lip, rising to the front
   grin.closePath();
   P.grin = grin;
 
-  // Big black oval nose on the end of the snout, tipped up with it.
+  // Big black bean of a nose, tipped well up, built along its own axis:
+  // fuller at the tip, with a slight waist underneath.
+  const [n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15] = at(NOSE.x, NOSE.y, NOSE.a, [
+    [-NOSE.rx, 0.3], [-NOSE.rx, -4.4], [-5, -NOSE.ry], [0.6, -NOSE.ry],
+    [6.6, -NOSE.ry], [NOSE.rx, -4.6], [NOSE.rx, -0.2],
+    [NOSE.rx, 4.4], [6.8, 6.4], [2, 5.6],
+    [-1.2, 5.1], [-3.5, 4.4], [-6.2, 4.6],
+    [-8.8, 4.8], [-NOSE.rx + 0.1, 3.2], [-NOSE.rx, 0.3],
+  ]);
   const nose = new Path2D();
-  nose.ellipse(NOSE.x, NOSE.y, NOSE.rx, NOSE.ry, NOSE.a, 0, TAU);
+  nose.moveTo(...n0);
+  nose.bezierCurveTo(...n1, ...n2, ...n3);
+  nose.bezierCurveTo(...n4, ...n5, ...n6);
+  nose.bezierCurveTo(...n7, ...n8, ...n9);
+  nose.bezierCurveTo(...n10, ...n11, ...n12);
+  nose.bezierCurveTo(...n13, ...n14, ...n15);
+  nose.closePath();
   P.nose = nose;
 
   // Tall white pilot's cap, worn tipped well back (drawCap turns it).
@@ -826,7 +858,6 @@ function parts() {
   // The visor: a slim white bill with a round tip, built along its own axis.
   // It comes out from under the dome, lies along the top of the face and
   // points forward and a little up.
-  const at = (x0, y0, a, pts) => pts.map(([u, v]) => [x0 + u * Math.cos(a) - v * Math.sin(a), y0 + u * Math.sin(a) + v * Math.cos(a)]);
   const [v0, v1, v2, v3, v4, v5, v6, v7, v8, v9] = at(VISOR.x, VISOR.y, VISOR.a, [
     [-2, -4.2], [4, -5.1], [10.5, -5.2], [16.5, -4.4],
     [22, -3.2], [22.5, 5.3], [16.5, 5.1], [10.5, 5.1], [4, 5.2], [-1, 4.6],
@@ -1127,52 +1158,52 @@ function drawHead(ctx, r, s, t, halo) {
       ctx.fill();
     }
   } else if (((t * 0.7 + 1.3) % 3.1) < 0.09) {
-    // Blink.
+    // Blink: each eye shut to a smiling curve across its lower half.
     ctx.lineWidth = DETAIL * lw;
     ctx.beginPath();
-    ctx.moveTo(4, -6.5);
-    ctx.quadraticCurveTo(8.4, -2, 12.8, -6.5);
-    ctx.moveTo(14.8, -7.5);
-    ctx.quadraticCurveTo(18.8, -3, 22.8, -7.5);
+    for (const [ex, ey, rx] of [EYE_A, EYE_B]) {
+      ctx.moveTo(ex - rx + 0.2, ey + 0.9);
+      ctx.quadraticCurveTo(ex, ey + 5.4, ex + rx - 0.2, ey + 0.9);
+    }
     ctx.stroke();
   } else {
     ctx.fill(P.eyeA);
     ctx.fill(P.eyeB);
   }
 
-  // Mouth and cheek. The smile ends in a short upturned hook at the back
-  // corner of the mouth, which suggests the round cheek.
+  // Mouth and cheek. The smile line ends in a short upturned hook at the
+  // back corner of the mouth, curling up into the round cheek.
   ctx.lineWidth = DETAIL * lw;
   const cheek = () => {
     ctx.beginPath();
-    ctx.moveTo(8.5, 6.5);
-    ctx.quadraticCurveTo(2.6, 6, 3.2, 0.2);
+    ctx.moveTo(6.6, 8.6);
+    ctx.quadraticCurveTo(2.2, 7.8, 3.2, 2.2);
     ctx.stroke();
   };
   if (whistle > 0) {
     // Puckered lips pushed out under the snout, and the crease of a
     // puffed-out cheek behind them.
     ctx.beginPath();
-    ctx.ellipse(37, 3, 6, 5.4, -0.2, 0, TAU);
+    ctx.ellipse(39.5, 16.5, 6, 5.4, -0.2, 0, TAU);
     ctx.fill();
     ctx.fillStyle = C.paper;
     ctx.beginPath();
-    ctx.ellipse(38.7, 3.3, 2.3, 2, -0.2, 0, TAU);
+    ctx.ellipse(41.2, 16.8, 2.3, 2, -0.2, 0, TAU);
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(24.5, -1.5);
-    ctx.quadraticCurveTo(19.5, 5, 24, 11.5);
+    ctx.moveTo(28, 7.5);
+    ctx.quadraticCurveTo(23, 14, 27.5, 20.5);
     ctx.stroke();
   } else if (shock) {
-    // A round "oh!" in the middle of the cheek.
+    // A round "oh!" in the middle of the lower face.
     ctx.beginPath();
-    ctx.ellipse(21, 10.5, 5.4, 6.8, 0.1, 0, TAU);
+    ctx.ellipse(23, 16.5, 5.4, 6.8, 0.1, 0, TAU);
     ctx.fill();
   } else if (r.face === "smile") {
-    // Closed, easy smile.
+    // Closed, easy smile along the line of the open grin's top lip.
     ctx.beginPath();
-    ctx.moveTo(37, -2);
-    ctx.bezierCurveTo(32.5, 10.5, 18, 13, 8.5, 6.5);
+    ctx.moveTo(37, 15.6);
+    ctx.bezierCurveTo(30, 18.8, 15.5, 17.6, 6.6, 8.6);
     ctx.stroke();
     cheek();
   } else {
@@ -1181,8 +1212,9 @@ function drawHead(ctx, r, s, t, halo) {
     ctx.clip(P.grin);
     ctx.fillStyle = C.ash;
     ctx.beginPath();
-    // Its ends meet the lip steeply: no thin wedge of tongue along the lip.
-    ctx.ellipse(21.5, 18.2, 6.8, 4.8, 0.05, 0, TAU);
+    // The tongue, in the bottom of the mouth. Its ends meet the lip
+    // steeply: no thin wedge of tongue along the lip.
+    ctx.ellipse(20.5, 22, 7.6, 4.8, 0.05, 0, TAU);
     ctx.fill();
     ctx.restore();
     ctx.stroke(P.grin);
@@ -1191,10 +1223,12 @@ function drawHead(ctx, r, s, t, halo) {
 
   ctx.fillStyle = C.ink;
   ctx.fill(P.nose);
-  // One small highlight on its upper left.
+  // One small highlight on its upper left, along the bean.
+  const hc = Math.cos(NOSE.a);
+  const hs = Math.sin(NOSE.a);
   ctx.fillStyle = C.paper;
   ctx.beginPath();
-  ctx.ellipse(NOSE.x - 3.4, NOSE.y - 4.2, 3.2, 1.7, NOSE.a, 0, TAU);
+  ctx.ellipse(NOSE.x + 1.5 * hc + 3.6 * hs, NOSE.y + 1.5 * hs - 3.6 * hc, 3.4, 1.8, NOSE.a, 0, TAU);
   ctx.fill();
 
   // A cap that has tipped back over his head keeps its paper rim there, so

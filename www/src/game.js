@@ -1,7 +1,7 @@
 // One run of a level: world state, rules, and world rendering.
 import { CONFIG } from "./config.js";
 import { loadLevel, speedProfile } from "./level.js";
-import { createHero, stepHero, heroRect, startJump } from "./physics.js";
+import { createHero, stepHero, heroRect, startJump, startSlide, startDive, dropFromHook, headroom } from "./physics.js";
 import { createChaser } from "./entities/chasers.js";
 import { POWER_NAMES, POWER_TIPS, instrument } from "./entities/mechanics.js";
 import { FX } from "./fx.js";
@@ -13,7 +13,8 @@ import { SONGS } from "./music/songs.js";
 
 const W = CONFIG.width;
 
-export const POSES = ["run", "jump", "fall", "swing", "hurt", "dance", "caught", "stand"];
+// Ghost recordings store a pose's index here: only ever append.
+export const POSES = ["run", "jump", "fall", "swing", "hurt", "dance", "caught", "stand", "slide", "dive"];
 
 export class Game {
   constructor(hooks) {
@@ -52,6 +53,8 @@ export class Game {
     this.totalNotes = this.level.notes.length;
     this.falls = 0;
     this.hits = 0;
+    this.bonks = 0; // bumped a low bar standing up
+    this.stomps = 0; // critters squashed by landing on them
     this.reel = false;
     this.time = 0;
     this.runTime = 0;
@@ -98,6 +101,34 @@ export class Game {
     if (this.state === "play" && this.hero.state === "run") this.hero.buffer = CONFIG.jumpBuffer;
   }
 
+  // Swipe down: a slide on the ground, a dive in the air; on a hook it just
+  // lets go (a straight drop).
+  down() {
+    const h = this.hero;
+    if (this.state !== "play" || h.state !== "run") return;
+    if (h.swing) {
+      dropFromHook(h);
+      this.hooks.sfx("dive");
+    } else if (h.ground) {
+      if (h.sliding || h.slideCD > 0) return;
+      startSlide(h);
+      this.fx.dust(h.x - 10, h.y);
+      this.hooks.sfx("slide");
+    } else if (!h.diving) {
+      startDive(h);
+      this.hooks.sfx("dive");
+    }
+  }
+
+  // A word about the hero, drawn behind his back so it never covers him: its
+  // right end just behind him, its middle at chest height. (He only ever
+  // runs right, so it can never cover him later either.)
+  heroPop(text) {
+    const h = this.hero;
+    const k = CONFIG.heroScale;
+    this.fx.pop(h.x - (h.power ? 124 : 84) * k, h.y - 140 * k, text, "right");
+  }
+
   // Swipe up: a whistle, or a BOOM while carrying the bass drum.
   whistle() {
     const h = this.hero;
@@ -136,7 +167,7 @@ export class Game {
     this.hooks.haptic("heavy");
     if (!h.ground && !h.swing) h.vy = Math.max(h.vy, 900);
     this.fx.shockwave(h.x, h.y - 20);
-    this.fx.pop(h.x, h.y - 130, "BOOM!");
+    this.heroPop("BOOM!");
     const R = CONFIG.drumRadius;
     for (const c of this.level.critters) if (Math.abs(c.x - h.x) < R) c.whistled();
     for (const p of this.level.platforms) {
@@ -162,13 +193,57 @@ export class Game {
     this.fx.pop(s.x, s.y - 110, "CRASH! TAKE THAT, CAPTAIN!");
   }
 
-  // Launch the hero upward. Balloons give a fixed arc (no hold extension).
+  // Launch the hero upward off a springboard or a balloon. Holding rides it
+  // higher; the hold may begin up to holdGraceSpring after contact. A press
+  // kept for this springboard (spring catch) gets the full hold.
   bounce(v, x, y, text, allowHold = true) {
-    startJump(this.hero, {}, v);
-    this.hero.holding = allowHold;
+    const h = this.hero;
+    const caught = h.springPress;
+    startJump(h, {}, v, CONFIG.holdGraceSpring);
+    h.holding = allowHold;
+    h.holdForce = allowHold && caught;
     this.hooks.sfx("bounce");
     this.hooks.haptic("light");
     this.fx.pop(x, y - 40, text);
+  }
+
+  // He came down on critter c (falling, feet above its middle). Awake, it is
+  // squashed flat (STOMP!); stunned, it gives the super bounce (BOING!). At
+  // the end of a dive either bounce is slamBoost harder (SLAM!). Holding
+  // rides it higher, as a jump, and the hold may begin up to holdGraceStomp
+  // after contact.
+  stomp(c) {
+    const h = this.hero;
+    const slam = h.diving;
+    const boing = c.stun > 0;
+    let v = CONFIG.stompVelocity;
+    let word = "STOMP!";
+    if (boing) {
+      v = CONFIG.critterBounceVelocity;
+      word = "BOING!";
+      c.squish = 1;
+    } else {
+      c.stomped();
+      this.stomps++;
+    }
+    if (slam) {
+      v *= CONFIG.slamBoost;
+      word = "SLAM!";
+    }
+    startJump(h, {}, v, CONFIG.holdGraceStomp);
+    this.hooks.sfx(slam ? "slam" : boing ? "bounce" : "stomp");
+    this.hooks.haptic(slam ? "medium" : "light");
+    this.fx.dust(c.x, c.cy - c.r * 0.5);
+    this.style(word);
+  }
+
+  // A style event (on-beat landing, stomp, SLAM, BOING): the combo climbs,
+  // and its level is added to the bonus.
+  style(word) {
+    this.combo = Math.min(CONFIG.comboMax, this.combo + 1);
+    this.bestCombo = Math.max(this.bestCombo, this.combo);
+    this.bonus += this.combo;
+    this.heroPop(this.combo > 1 ? `${word} ×${this.combo}` : word);
   }
 
   addMeter(v) {
@@ -226,13 +301,17 @@ export class Game {
           },
           land: (hero, p) => {
             hero.squash = 0.72;
-            this.fx.dust(hero.x, hero.y);
+            // A landing from a dive raises a bigger cloud (and rolls into a slide).
+            this.fx.dust(hero.x, hero.y, hero.diving ? 2.2 : 1);
             this.hooks.sfx("land");
             if (!wasGround && this.state === "play" && airT > 0.2) this.landedOnBeat(hero);
             p.onLand?.(hero, this);
           },
+          slide: () => this.hooks.sfx("slide"),
+          dive: () => this.hooks.sfx("dive"),
         },
         L.hooks,
+        L.bars,
       );
 
       // Fell off into the hazard below.
@@ -310,10 +389,7 @@ export class Game {
 
   landedOnBeat(hero) {
     if (this.onBeat()) {
-      this.combo = Math.min(CONFIG.comboMax, this.combo + 1);
-      this.bestCombo = Math.max(this.bestCombo, this.combo);
-      this.bonus += this.combo;
-      this.fx.pop(hero.x, hero.y - 110, this.combo > 1 ? `♪ ON BEAT ×${this.combo}` : "♪ ON BEAT");
+      this.style("♪ ON BEAT");
       this.hooks.sfx("beat");
       this.hooks.haptic("medium");
     } else {
@@ -323,11 +399,13 @@ export class Game {
 
   fell() {
     const h = this.hero;
+    // Fall words keep their height near the water, behind his back.
+    const fallWordX = h.x - (h.power ? 124 : 84) * CONFIG.heroScale;
     // The tuba blows a bubble that floats you back to safety, once.
     if (h.power?.kind === "tuba") {
       h.power = null;
       this.hooks.sfx("bubble");
-      this.fx.pop(h.x, CONFIG.waterY - 120, "SAVED BY THE TUBA!");
+      this.fx.pop(fallWordX, CONFIG.waterY - 120, "SAVED BY THE TUBA!", "right");
       this.respawn(true);
       return;
     }
@@ -336,13 +414,15 @@ export class Game {
     h.vy = 0;
     h.ground = null;
     h.swing = null;
+    h.sliding = false;
+    h.diving = false;
     this.falls++;
     this.breakCombo();
     this.addMeter(CONFIG.meterFall);
     const fall = this.theme.fall;
     if (fall.fx === "splash") this.fx.splash(h.x, 1.2);
     else this.fx.dust(h.x, CONFIG.waterY);
-    this.fx.pop(h.x, CONFIG.waterY - 120, fall.text);
+    this.fx.pop(fallWordX, CONFIG.waterY - 120, fall.text, "right");
     this.hooks.sfx(fall.fx === "splash" ? "splash" : "hit");
     this.hooks.haptic("heavy");
     this.boat.toot();
@@ -384,8 +464,12 @@ export class Game {
       this.fx.sparkle(k.x, k.y);
       this.fx.pop(k.x, k.y - 50, "FILM REEL!");
     }
-    // Critters and ghosts.
+    // Critters and ghosts. Coming down on a critter (falling, feet no lower
+    // than stompReach below its middle, and not in the hop of a hurt) is a
+    // stomp; any other touch of an awake one hurts. Squashed and stunned ones
+    // never hurt.
     for (const c of this.level.critters) {
+      if (c.squashed > 0) continue; // flat: harmless, and not stomped again until it pops up
       const cx = Math.max(r.x, Math.min(c.x, r.x + r.w));
       const cy = Math.max(r.y, Math.min(c.cy, r.y + r.h));
       const d = Math.hypot(cx - c.x, cy - c.cy);
@@ -396,33 +480,33 @@ export class Game {
         this.hooks.sfx("hit");
         continue;
       }
-      if (c.stun > 0) {
-        if (c.type !== "ghost" && h.vy > 0 && h.y < c.cy + 4) {
-          // Bounce off a flipped critter for a higher jump.
-          startJump(h, {}, CONFIG.critterBounceVelocity);
-          c.squish = 1;
-          this.hooks.sfx("bounce");
-          this.hooks.haptic("light");
-          this.fx.pop(c.x, c.cy - 50, "BOING!");
-        }
-      } else if (h.invuln <= 0) {
-        this.hits++;
-        this.breakCombo();
-        h.invuln = CONFIG.invulnerableTime;
-        h.hurtT = 0.45;
-        if (h.swing) h.swing = null;
-        if (h.ground) {
-          h.ground = null;
-          h.vy = -CONFIG.hurtHop;
-        }
-        this.addMeter(CONFIG.meterHit);
-        this.fx.pop(h.x, h.y - 120, "OUCH!");
-        this.hooks.sfx("hit");
-        this.hooks.haptic("heavy");
-        this.boat.toot();
-        this.hooks.sfx("toot");
+      if (c.type !== "ghost" && !h.ground && !h.swing && h.vy > 0 && h.hurtT <= 0 && h.y <= c.cy + CONFIG.stompReach) {
+        this.stomp(c);
+        continue;
       }
+      if (c.stun <= 0 && h.invuln <= 0) this.hurt();
     }
+  }
+
+  // Touched an awake critter or ghost: knocked up (unless a slide is keeping
+  // him under something solid), the Captain gains.
+  hurt() {
+    const h = this.hero;
+    this.hits++;
+    this.breakCombo();
+    h.invuln = CONFIG.invulnerableTime;
+    h.hurtT = 0.45;
+    if (h.swing) h.swing = null;
+    if (h.ground && !(h.sliding && !headroom(h, this.level.platforms, this.level.bars))) {
+      h.ground = null;
+      h.vy = -CONFIG.hurtHop;
+    }
+    this.addMeter(CONFIG.meterHit);
+    this.heroPop("OUCH!");
+    this.hooks.sfx("hit");
+    this.hooks.haptic("heavy");
+    this.boat.toot();
+    this.hooks.sfx("toot");
   }
 
   respawn(saved = false) {
@@ -467,6 +551,8 @@ export class Game {
     h.vy = 0;
     h.boost = 0;
     h.swing = null;
+    h.sliding = false;
+    h.diving = false;
     h.ground = p;
     h.state = "run";
     h.stateT = 0;
@@ -478,7 +564,8 @@ export class Game {
   result() {
     const won = this.state === "won" || (this.state === "done" && this.hero.state === "won");
     const ratio = this.totalNotes ? this.notes / this.totalNotes : 1;
-    const stars = won ? 1 + (ratio >= 0.8 ? 1 : 0) + (this.falls === 0 && this.hits === 0 ? 1 : 0) : 0;
+    const clean = this.falls === 0 && this.hits === 0 && this.bonks === 0;
+    const stars = won ? 1 + (ratio >= 0.8 ? 1 : 0) + (clean ? 1 : 0) : 0;
     return {
       won,
       stars,
@@ -486,9 +573,11 @@ export class Game {
       collected: this.notes,
       bonus: this.bonus,
       bestCombo: this.bestCombo,
+      stomps: this.stomps,
+      bonks: this.bonks,
       totalNotes: this.totalNotes,
       ratio,
-      clean: this.falls === 0 && this.hits === 0,
+      clean,
       reel: this.reel,
       distanceFt: this.distanceFt,
       progress: Math.min(1, this.hero.x / this.level.landing.x),
@@ -501,10 +590,12 @@ export class Game {
     const h = this.hero;
     if (h.state === "caught") return "caught";
     if (h.state === "won") return h.speed > 20 ? "run" : "dance";
+    if (h.sliding) return "slide"; // even when hurt: he is still under whatever kept him low
     if (h.hurtT > 0) return "hurt";
     if (h.state === "splash") return "fall";
     if (h.swing) return "swing";
     if (h.ground) return "run";
+    if (h.diving) return "dive";
     return h.vy < 0 ? "jump" : "fall";
   }
 
@@ -560,6 +651,7 @@ export class Game {
         if (!blink) instrument(ctx, h.power.kind, h.x - 78, h.y - 150 + Math.sin(this.time * 6) * 4, 0.85);
         if (h.gliding) this.fx.glideTrail(h.x, h.y - 100);
       }
+      if (h.sliding && h.state === "run") this.fx.slideTrail(h.x - 40, h.y);
     }
     this.fx.draw(ctx);
     ctx.restore();

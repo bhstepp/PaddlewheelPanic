@@ -287,6 +287,7 @@ function frame(now) {
     } else if (screen === "play") {
       if (ev === "jump") game.press();
       else if (ev === "whistle") game.whistle();
+      else if (ev === "down") game.down();
     }
   }
 

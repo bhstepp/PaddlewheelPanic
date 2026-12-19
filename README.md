@@ -1,6 +1,6 @@
 # Paddlewheel Panic
 
-A side-scrolling auto-runner set in 1928. Our deckhand hero has jumped ship, and the steamboat Captain is chasing him on a journey through five zones. Tap to jump, swipe up to whistle, and reach each landing before the Captain catches up.
+A side-scrolling auto-runner set in 1928. Our deckhand hero has jumped ship, and the steamboat Captain is chasing him on a journey through five zones. Tap to jump, swipe up to whistle, swipe down to slide or dive, and reach each landing before the Captain catches up.
 
 ## The journey
 
@@ -22,8 +22,10 @@ Fifteen levels in five zones. Each zone has its own hand-drawn scenery, an origi
 | Higher jump | Hold the tap | Hold Space |
 | Grab a hook, rope or trapeze | Keep holding as you jump past it; let go to fling, or hold on and the swing lets go at the top | Hold Space |
 | Whistle (stuns critters and ghosts, pops barrels, pulls levers) | Swipe up | W or Up arrow |
+| Slide (on the ground) or dive (in the air); let go of a hook | Swipe down | S or Down arrow |
 | Pause | Pause button, top right | Escape or P |
 
+- **Critters.** Land on one to squash it flat and bounce off (hold for a bigger bounce); dive onto one for a SLAM. Touching one from the side hurts.
 - **The Captain meter** (top right) rises when a critter hits you (25%) or you fall (35%), and drains slowly while you run cleanly. At 100% the Captain catches you. In chase levels it keeps rising; whistle at levers to send cargo crashing into him.
 - **Rhythm.** Land on the beat for bonus notes. Chain on-beat landings for a combo of up to ×8. Paint steps tremble, then blink out for the last quarter beat of each bar, so be in the air then.
 - **Instruments.** Pick one up for a power: the trombone lets you hold to glide, the bass drum booms walls apart (swipe up), the tuba bubble saves you from one fall, and the washboard is a dash that nothing can stop.
@@ -66,7 +68,7 @@ www/                    everything that ships (also Capacitor's future webDir)
     config.js           every tunable number
     game.js             one run: rules, meter, combos, power-ups, rendering
     physics.js          running, jumping, swinging, collisions
-    input.js            tap / hold / swipe-up from one pointer, plus keys
+    input.js            tap / hold / swipe up / swipe down from one pointer, plus keys
     level.js            turns level data into entities
     levels/             one file per level (plain data) and chunks.js, the
                         building blocks that chunk-list levels are made from

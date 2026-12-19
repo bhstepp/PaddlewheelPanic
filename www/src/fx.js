@@ -61,10 +61,21 @@ export class FX {
     if (Math.random() < 0.3) this.parts.push({ kind: "dust", x: x - 20, y, vx: -60, vy: 20, r: 3, life: 0, max: 0.5, g: 0 });
   }
 
-  dust(x, y) {
-    for (let i = 0; i < 6; i++) {
+  // Dust kicked up behind a slide (called once a frame while he slides).
+  slideTrail(x, y) {
+    if (Math.random() < 0.45) {
       this.parts.push({
-        kind: "dust", x: x + (Math.random() - 0.5) * 30, y: y - 4, vx: (Math.random() - 0.5) * 140, vy: -30 - Math.random() * 50,
+        kind: "dust", x: x + (Math.random() - 0.5) * 16, y: y - 6, vx: -90 - Math.random() * 60, vy: -20 - Math.random() * 40,
+        r: 3 + Math.random() * 3, life: 0, max: 0.35, g: 0,
+      });
+    }
+  }
+
+  // A puff of dust; size scales the cloud (a landing from a dive is bigger).
+  dust(x, y, size = 1) {
+    for (let i = 0; i < 6 * size; i++) {
+      this.parts.push({
+        kind: "dust", x: x + (Math.random() - 0.5) * 30 * size, y: y - 4, vx: (Math.random() - 0.5) * 140 * size, vy: -30 - Math.random() * 50 * size,
         r: 4 + Math.random() * 4, life: 0, max: 0.4, g: 0,
       });
     }
@@ -84,8 +95,10 @@ export class FX {
     }
   }
 
-  pop(x, y, text) {
-    this.pops.push({ x, y, text, life: 0, max: 0.9 });
+  // A rising word. align "right" puts its right end at x (words about the
+  // hero go behind his back; see Game.heroPop).
+  pop(x, y, text, align = "center") {
+    this.pops.push({ x, y, text, align, life: 0, max: 0.9 });
   }
 
   update(dt) {
@@ -201,7 +214,7 @@ export class FX {
       ctx.globalAlpha = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
       const y = p.y - k * 50;
       ctx.font = `bold 26px ${SERIF}`;
-      ctx.textAlign = "center";
+      ctx.textAlign = p.align;
       ctx.textBaseline = "middle";
       ctx.lineWidth = 6;
       ctx.lineJoin = "round";

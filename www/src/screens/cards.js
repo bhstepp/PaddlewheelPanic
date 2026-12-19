@@ -96,7 +96,7 @@ export function drawResultCard(ctx, r, best, isNewBest, t, hasNext) {
 
   spacedText(ctx, `NOTES  ${r.collected} OF ${r.totalNotes}`, W / 2, 350, 24, 4);
   const extras = [];
-  if (r.bonus > 0) extras.push(`+${r.bonus} ON THE BEAT`);
+  if (r.bonus > 0) extras.push(`+${r.bonus} STYLE`);
   if (r.bestCombo > 1) extras.push(`BEST COMBO ×${r.bestCombo}`);
   extras.push(`TIME ${r.timeSec.toFixed(1)} S`);
   spacedText(ctx, extras.join("  ·  "), W / 2, 388, 18, 3, { color: C.silver, weight: "normal" });

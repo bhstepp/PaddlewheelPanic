@@ -13,7 +13,8 @@
 // "what happens in the simulation if I press now?".
 //
 // The bot only ever uses what a player has: game.press(), the held flag of
-// game.step(dt, held), game.whistle() and, once the game has it, game.down().
+// game.step(dt, held), game.whistle() and game.down() (a swipe down, with or
+// without the finger staying down).
 //
 // Where to plug things in:
 //   a new move          one entry in actionList() and one line in ACT
@@ -87,7 +88,12 @@ function actionList(o) {
     { name: "hold", type: "press", hold: Infinity },
     { name: "release", type: "release", when: (s) => s.held },
     { name: "whistle", type: "whistle", world: true, when: whistleCanMatter },
-    { name: "down", type: "down", when: (s) => typeof s.g.down === "function" },
+    // Swipe down (a slide, a dive, or letting go of a hook), the finger
+    // coming up with the flick...
+    { name: "down", type: "down", when: downCanMatter },
+    // ...or a held flick in the air: the finger stays down, so the bounce the
+    // dive ends on is held (let go as a long hold is).
+    { name: "down+hold", type: "down", keep: true, when: (s) => downCanMatter(s) && !s.g.hero.ground && !s.g.hero.swing },
   );
   return list;
 }
@@ -122,12 +128,27 @@ const ACT = {
   whistle(s) {
     call(s, "whistle");
   },
-  down(s) {
+  down(s, a) {
     call(s, "down");
-    s.held = false; // a flick down ends a hold
     s.again = 0;
+    if (a.keep) {
+      s.held = true;
+      s.holdEnd = Infinity;
+      s.landed = 0;
+    } else s.held = false; // the finger comes up with the flick
   },
 };
+
+// A swipe down does something: on a hook (let go), on the ground with no
+// slide going (slide), in the air and not yet diving (dive).
+function downCanMatter(s) {
+  const g = s.g;
+  const h = g.hero;
+  if (typeof g.down !== "function" || g.state !== "play" || h.state !== "run") return false;
+  if (h.swing) return true;
+  if (h.ground) return !h.sliding && !(h.slideCD > 0);
+  return !h.diving;
+}
 
 // A whistle (or a drum BOOM) can only matter while something that reacts to
 // one is in range. Only a short-cut: a pointless whistle would fail its trial.
@@ -639,7 +660,7 @@ class Planner {
     }
     if (e.optional) rec.optional = true;
     if (e.forced) rec.forced = true;
-    if (a.type === "down") rec.kind = h.ground ? "slide" : "dive";
+    if (a.type === "down") rec.kind = h.swing ? "drop" : h.ground ? "slide" : "dive";
     this.inputs.push(rec);
     this.lastIn = n;
     if (a.type === "press") this.holding = { rec, start: n, swung: false, glided: false };

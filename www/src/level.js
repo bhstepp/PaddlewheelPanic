@@ -91,6 +91,7 @@ export function loadLevel(def, theme, opts = {}) {
     powers: [],
     reels: [],
     switches: [],
+    bars: [], // low hanging bars to slide under ({ x, w, y }: y is the bottom edge)
   });
   for (const o of objects) {
     if (PLATFORMS[o.type]) {

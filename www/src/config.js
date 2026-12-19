@@ -46,19 +46,37 @@ export const CONFIG = {
   jumpBuffer: 0.12,
   hurtHop: 515,         // upward kick when hurt on the ground (~37 px)
 
-  // Input.
+  // Input. A swipe is a move of at least swipeMinPx within swipeMaxMs, found
+  // in a sliding window so a flick also works in the middle of a held touch.
   swipeMinPx: 60,
   swipeMaxMs: 250,
   tapCommitMs: 65,      // a touch becomes a jump after this long unless it looks like a swipe
-  swipeSuspectPx: 16,
+  swipeSuspectPx: 16,   // ...it looks like one once it has moved this far up or down
+  swipeSuspectMaxMs: 120, // ...and then still becomes a jump after this long at most
+
+  // Swipe down: a slide on the ground, a dive in the air.
+  slideTime: 0.55,      // s of sliding with the low box (longer while anything solid is overhead)
+  slideHeight: 44,      // the hero's box while sliding (px tall)
+  slideCooldown: 0.1,   // s after a slide ends before the next can start
+  diveVelocity: 1500,   // px/s down, at least, when he dives
+  diveBuffer: 0.15,     // a slide younger than this that runs off an edge becomes a dive
+  springCatch: 0.15,    // s: a grounded press this close to a run-onto spring is kept for it, not jumped
 
   // Whistle and critters.
   whistleCooldown: 1.5,
   whistleRangeAhead: 430,
   whistleRangeBehind: 80,
   critterStun: 2,
-  critterBounceVelocity: 1200, // ~195 px high before any hold
+  critterBounceVelocity: 1200, // ~195 px high before any hold: a stunned critter's super bounce (BOING)
   critterRadius: 24,
+  critterSquashTime: 3, // s a stomped critter lies flat (harmless) before it pops back up
+  stompVelocity: 960,   // ~124 px high before any hold
+  stompReach: 8,        // a stomp: falling, feet at most this far below the critter's centre on contact
+  slamBoost: 1.15,      // a stomp at the end of a dive bounces this much harder (SLAM)
+  // A bounce gets the full hold if the jump input goes down within this long
+  // after contact (the speed lost meanwhile is made up at once).
+  holdGraceSpring: 0.15, // springs and balloons
+  holdGraceStomp: 0.1,   // stomps, SLAMs and BOINGs
 
   // Swinging from hooks (hold to grab, release to fling).
   hookGrip: 69,         // the raised hand's height above the feet, at heroScale 1
@@ -88,7 +106,7 @@ export const CONFIG = {
   glideGravity: 0.11,   // x gravity: about the old glide's 384 px/s2
   glideMaxFall: 130,
 
-  // Rhythm combo: chained on-beat landings.
+  // Style combo: chained on-beat landings, stomps, SLAMs and BOINGs.
   comboMax: 8,
 
   // Boss chase levels: the Captain gains steadily; switches knock him back.

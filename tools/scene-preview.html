@@ -5,7 +5,10 @@
 //   ?level=1-2&x=8200&meter=60&t=1.5
 //   ?chunks=[["start"],["hookSwing"]]&zone=mountains&x=900
 // Options: jump=1 (jump shortly before the capture), whistle=1, hold=1
-// (keep the jump held, e.g. to grab a hook), power=drum (give a power-up).
+// (keep the jump held, e.g. to grab a hook), power=drum (give a power-up),
+// slide=1 (swipe down on the ground slideAt steps before the capture, 20 by
+// default), dive=1 (jump, then swipe down diveAt steps before it, 12 by
+// default; with jump=1 it dives out of that jump instead).
 import { Game } from "../www/src/game.js";
 import { CONFIG } from "../www/src/config.js";
 import { drawHUD, drawHint } from "../www/src/ui.js";
@@ -24,9 +27,13 @@ g.hero.x = Math.min(x, p.x + p.w - 20); g.hero.y = p.y; g.hero.ground = p; g.cam
 g.meter = +(q.get("meter") || 20);
 if (q.get("power")) g.hero.power = { kind: q.get("power"), t: 9, uses: 3 };
 const steps = Math.round(+(q.get("t") || 0.6) * 120);
+const diveAt = +q.get("diveAt") || 12;
 for (let i = 0; i < steps; i++) {
   g.setMusicTime(i / 120);
   if (q.get("jump") && i === Math.max(0, steps - (+q.get("jumpAt") || 30))) g.press();
+  if (q.get("dive") && !q.get("jump") && i === Math.max(0, steps - diveAt - 30)) g.press();
+  if (q.get("slide") && i === Math.max(0, steps - (+q.get("slideAt") || 20))) g.down();
+  if (q.get("dive") && i === Math.max(0, steps - diveAt)) g.down();
   if (q.get("whistle") && i === steps - 40) g.whistle();
   g.step(1 / 120, !!q.get("hold"));
 }

@@ -38,6 +38,13 @@ const SPRING_W = 64; // a springboard's width (entities/mechanics.js)
 // opens with a jump from that ledge).
 const REST = 0.6;
 const EXIT = 0.8;
+// Any descent onto a critter is a stomp, so the take-off window of a jump
+// over critters reaches earlier than the clear jump's, and a held stomp
+// comes down later than the jump over. The critter chunks stand their
+// critters STOMP_LEAD further on, to keep that window's middle REST after
+// the landing before it, and run on EXIT past where a held stomp off the
+// last critter comes down (b.stompLand).
+const STOMP_LEAD = 0.15;
 // A tutorial card shows this long before the chunk that it teaches.
 const HINT_LEAD = 2.0;
 // Chunks that are only fair up to a run speed: they are played no faster.
@@ -310,6 +317,23 @@ export class Builder {
     return Math.max(Math.round(min), Math.round(land - this.x) + this.sec(EXIT));
   }
 
+  // Where he comes down at the latest after a stomp on a critter standing at
+  // x, `up` px above the ledge he comes down to, holding the bounce all the
+  // way: the furthest touch (on its top, or on its side as he passes) plus
+  // that flight. Its beat hop counts at full height.
+  stompLand(x, up = 0) {
+    const hw = CONFIG.heroHalfWidth;
+    const r = CONFIG.critterRadius;
+    let last = x;
+    for (let dx = 0; dx <= hw + r - 2; dx += 2) {
+      const side = Math.max(0, dx - hw);
+      const feet = up + r + 6 + Math.sqrt(Math.max(0, (r - 2) ** 2 - side * side)); // above the ledge
+      const f = this.flight("full", { vy: CONFIG.stompVelocity, drop: Math.round(feet) });
+      last = Math.max(last, x + dx + f.dist);
+    }
+    return Math.round(last);
+  }
+
   // Marks [x0, x1] as a rhythmic row: hops one beat after another, which
   // rule 2 lets come straight after a landing. Take-offs in it are held to
   // the cadence instead of the rest (tools/level-check.html reads it).
@@ -526,8 +550,9 @@ export const CHUNKS = {
     b.ledge(b.runOut(land, b.sec(1.1)));
   },
 
-  // A critter on the dock (two side by side when harder): jump high over
-  // or whistle. A full jump over them takes off REST after the landing.
+  // A critter on the dock (two side by side when harder): jump high over,
+  // stomp or whistle. A full jump over them takes off REST (and the stomp
+  // lead) after the landing.
   critterDock(b, d) {
     const g = b.jumpGap(d * 0.7);
     const land = b.arcOver(g);
@@ -536,25 +561,25 @@ export const CHUNKS = {
     const sp = two ? b.sec(0.24) : 0;
     const half = Math.round(b.leap / 2);
     const x0 = b.x;
-    const mid = Math.max(x0 + b.sec(1.0) + sp / 2, land + b.sec(REST) + half); // the middle of the pair
+    const mid = Math.max(x0 + b.sec(1.0) + sp / 2, land + b.sec(REST + STOMP_LEAD) + half); // the middle of the pair
     const cx = Math.round(mid - sp / 2);
-    b.ledge(b.runOut(mid + half));
+    b.ledge(b.runOut(Math.max(mid + half, b.stompLand(cx + sp))));
     b.add({ type: "critter", x: cx, y: LEDGE_Y });
     if (two) b.add({ type: "critter", x: cx + sp, y: LEDGE_Y });
     b.notesJump(Math.round(mid - half), "full", { count: 3, from: 0.3, to: 0.7 });
   },
 
-  // A critter on a crate, then one on the ground: a full jump over each,
-  // the second REST after the first comes down.
+  // A critter on a crate, then one on the ground: a full jump over each (or
+  // a stomp), the second REST after the first comes down.
   critterCrate(b, d) {
     const g = b.jumpGap(d * 0.7);
     const land = b.arcOver(g);
     b.gap(g);
     const half = Math.round(b.leap / 2);
     const x0 = b.x;
-    const c1 = Math.max(x0 + b.sec(1.0) + CW / 2, land + b.sec(REST) + half); // the crate's middle
-    const c2 = c1 + 2 * half + b.sec(REST);
-    b.ledge(b.runOut(c2 + half));
+    const c1 = Math.max(x0 + b.sec(1.0) + CW / 2, land + b.sec(REST + STOMP_LEAD) + half); // the crate's middle
+    const c2 = Math.max(c1 + half, b.stompLand(c1, 80)) + b.sec(REST + STOMP_LEAD) + half;
+    b.ledge(b.runOut(Math.max(c2 + half, b.stompLand(c2))));
     const X = Math.round(c1 - CW / 2);
     b.crate(X, 80);
     b.add({ type: "critter", x: X + CW / 2, y: LEDGE_Y - 80 });

@@ -371,6 +371,25 @@ class Audio {
       case "bounce":
         this.tone(bus, "triangle", 300, t, 0.2, 0.4, 3000, 900);
         break;
+      case "stomp": // a squash and a springy rebound
+        this.hit(bus, t, 0.07, 0.35, 700, "lowpass");
+        this.tone(bus, "triangle", 220, t, 0.16, 0.4, 2500, 660);
+        break;
+      case "slam": // a heavier squash, a bigger rebound
+        this.tone(bus, "sine", 120, t, 0.18, 0.6, 600, 50);
+        this.hit(bus, t, 0.12, 0.45, 900, "lowpass");
+        this.tone(bus, "triangle", 260, t + 0.03, 0.22, 0.4, 3000, 1040);
+        break;
+      case "slide": // a scuff along the boards
+        this.hit(bus, t, 0.3, 0.18, 2200, "bandpass", 700);
+        break;
+      case "dive": // slide whistle down
+        this.tone(bus, "sine", 1100, t, 0.18, 0.3, 5000, 380);
+        break;
+      case "bonk": // head on the beam
+        this.tone(bus, "square", 260, t, 0.18, 0.25, 1400, 120);
+        this.hit(bus, t, 0.05, 0.35, 1800, "bandpass");
+        break;
       case "creak": // a ledge giving way
         this.tone(bus, "sawtooth", 140, t, 0.35, 0.08, 700, 90);
         this.hit(bus, t, 0.3, 0.12, 500, "bandpass");

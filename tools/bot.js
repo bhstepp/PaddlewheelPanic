@@ -13,7 +13,8 @@
 // "what happens in the simulation if I press now?".
 //
 // The bot only ever uses what a player has: game.press(), the held flag of
-// game.step(dt, held), game.whistle() and, once the game has it, game.down().
+// game.step(dt, held), game.whistle() and game.down() (a swipe down, with or
+// without the finger staying down).
 //
 // Where to plug things in:
 //   a new move          one entry in actionList() and one line in ACT
@@ -58,6 +59,7 @@ export const DEFAULTS = {
   windowCap: 0.25,    // ...scanning this far either way, down to one physics step (8 ms)
   tight: 0.13,        // windows narrower than this are counted as tight
   rest: 0.45,         // rule 2: after he comes down, the next input is due no sooner than this (rhythmic rows apart)
+  restFirst: true,    // ...and the safe pass takes an input that keeps to it over a wider one that does not (if its window is at least `tight`)
   restScan: 0.6,      // ...to tell, an input whose window reaches past windowCap is scanned this far later
   noise: 0,           // human-like sloppiness: every input lands up to this many ms early or late
   seed: 1,            // seed for that sloppiness
@@ -65,6 +67,18 @@ export const DEFAULTS = {
   budget: 3000000,    // simulated steps one search may spend; past that it is cut short, and the result counts it
   verify: true,       // check on every run that the copies of the game it looks ahead on can be trusted (see Witness)
   maxTime: 240,       // give up after this much game time
+  // Which line it plays (E19):
+  //   "safe"     the widest windows, and off the critters' heads wherever anything else will do (a
+  //              stomp is the greedy line's move); notes break ties
+  //   "collect"  the safe line, but among inputs whose window is at least `tight`, the one that
+  //              takes the most notes
+  //   "greedy"   collect, with style counted too, steered by the level's goal markers: passing a
+  //              wanted goal without taking it counts as bad, like a fall
+  mode: "safe",
+  rich: true,         // the collector and the greedy pass move each input within its window to where it takes the most
+                      // (see richest); false leaves it where the search put it (the level check's second try)
+  phase: 0,           // where in a bar of the song the music clock starts, as a fraction of a bar (opts.musicOffset, in s, overrides it)
+  pin: false,         // also run the pin test (see pinTest)
 };
 
 // ---------------------------------------------------------------- inputs
@@ -87,7 +101,12 @@ function actionList(o) {
     { name: "hold", type: "press", hold: Infinity },
     { name: "release", type: "release", when: (s) => s.held },
     { name: "whistle", type: "whistle", world: true, when: whistleCanMatter },
-    { name: "down", type: "down", when: (s) => typeof s.g.down === "function" },
+    // Swipe down (a slide, a dive, or letting go of a hook), the finger
+    // coming up with the flick...
+    { name: "down", type: "down", when: downCanMatter },
+    // ...or a held flick in the air: the finger stays down, so the bounce the
+    // dive ends on is held (let go as a long hold is).
+    { name: "down+hold", type: "down", keep: true, when: (s) => downCanMatter(s) && !s.g.hero.ground && !s.g.hero.swing },
   );
   return list;
 }
@@ -122,12 +141,27 @@ const ACT = {
   whistle(s) {
     call(s, "whistle");
   },
-  down(s) {
+  down(s, a) {
     call(s, "down");
-    s.held = false; // a flick down ends a hold
     s.again = 0;
+    if (a.keep) {
+      s.held = true;
+      s.holdEnd = Infinity;
+      s.landed = 0;
+    } else s.held = false; // the finger comes up with the flick
   },
 };
+
+// A swipe down does something: on a hook (let go), on the ground (a slide;
+// during one it starts its time again, and just after one it is kept for the
+// next), in the air and not yet diving (dive).
+function downCanMatter(s) {
+  const g = s.g;
+  const h = g.hero;
+  if (typeof g.down !== "function" || g.state !== "play" || h.state !== "run") return false;
+  if (h.swing || h.ground) return true;
+  return !h.diving;
+}
 
 // A whistle (or a drum BOOM) can only matter while something that reacts to
 // one is in range. Only a short-cut: a pointless whistle would fail its trial.
@@ -154,27 +188,83 @@ function leverInRange(s) {
   if (!list || !list.length || h.state !== "run" || h.whistleCD > 0) return false;
   const lo = h.x - (CONFIG.whistleRangeBehind ?? 0) - 60;
   const hi = h.x + (CONFIG.whistleRangeAhead ?? 0) + 180;
-  for (const sw of list) if (!sw.used && sw.x > lo && sw.x < hi) return true;
+  for (const sw of list) {
+    if (sw.used || !(sw.x > lo && sw.x < hi)) continue;
+    // A raised lever only answers a hero standing by its base.
+    if (!sw.raised || (h.ground && Math.abs(h.y - sw.y) <= (CONFIG.leverReach ?? Infinity))) return true;
+  }
   return false;
 }
 
 // ---------------------------------------------------------------- bad outcomes
 
 // Counters on the game that mean something went wrong whenever they go up.
-// Ones the game does not have (yet) are skipped.
-const BAD_COUNTERS = ["falls", "hits", "bonks"];
-const BAD_NAMES = ["fall", "hit", "bonk"];
+// Ones the game does not have (yet) are skipped. (A practice touch, oops,
+// costs nothing but the combo, but it is still a miss to be avoided.)
+const BAD_COUNTERS = ["falls", "hits", "bonks", "oops"];
+const BAD_NAMES = ["fall", "hit", "bonk", "oops"];
 const BLOCKED = 1 << 8; // pushed against a wall for too long
 const SAVED = 1 << 9;   // put back on the last safe ledge without a fall being counted
 const CAUGHT = 1 << 10; // the Captain meter filled up
+const MISSED = 1 << 11; // the greedy pass went by a goal it wanted without taking it
 const FATAL = 1 | SAVED | CAUGHT;
+const SLIPS = 0b0111;   // a fall, a hit or a bonk (for the rhythm strip)
 const RESPAWN_JUMP = 60; // px the hero never moves back in one step unless he was put back
 
 function badName(bad) {
   for (let i = 0; i < BAD_NAMES.length; i++) if (bad & (1 << i)) return BAD_NAMES[i];
   if (bad & CAUGHT) return "caught";
   if (bad & SAVED) return "saved";
+  if (bad & MISSED) return "missed";
   return bad & BLOCKED ? "stuck" : "bad";
+}
+
+// ---------------------------------------------------------------- goals
+
+// The greedy pass's goal markers (E26), as checks: { at, x, kind, taken(g) }
+// in the order he reaches them. A goal is judged once, when his x passes
+// `at`: just past it (PAST_GOAL px past the last note or the reel), so that
+// what he runs into next counts as a failure further on.
+//   reel   the reel has been picked up
+//   chord  every note of the prize chord at the marker is collected
+//   notes  the note at the marker is collected
+//   lever  the lever at the marker has been pulled
+//   shelf  he is up there: his feet no lower than 30 px under the marker
+// Goals on a branch the pass does not pick (wanted false) are left out.
+const PAST_GOAL = 12;
+function goalChecks(level) {
+  const notes = level.notes;
+  const near = (list, x, y) => {
+    let best = null;
+    let d = Infinity;
+    for (const q of list) {
+      const e = Math.hypot(q.x - x, (q.y ?? y) - y);
+      if (e < d) {
+        d = e;
+        best = q;
+      }
+    }
+    return best;
+  };
+  const out = [];
+  for (const goal of level.goals ?? []) {
+    if (!goal.wanted) continue;
+    const { x, y, kind } = goal;
+    if (kind === "reel") out.push({ at: x + PAST_GOAL, x, kind, taken: (g) => !!g.reel });
+    else if (kind === "chord") {
+      const n = near(notes.filter((q) => q.prize), x, y);
+      const chord = n ? n.chord : -1;
+      const at = (n ? Math.max(...notes.filter((q) => q.chord === chord).map((q) => q.x)) : x) + PAST_GOAL;
+      out.push({ at, x, kind, taken: (g) => g.level.notes.every((q) => q.chord !== chord || q.collected) });
+    } else if (kind === "notes") {
+      const n = near(notes, x, y);
+      const [nx, ny] = n ? [n.x, n.y] : [x, y];
+      out.push({ at: nx + PAST_GOAL, x, kind, taken: (g) => g.level.notes.some((q) => q.x === nx && q.y === ny && q.collected) });
+    } else if (kind === "lever") {
+      out.push({ at: x + (CONFIG.whistleRangeBehind ?? 80) + 20, x, kind, taken: (g) => (g.level.switches ?? []).some((q) => Math.abs(q.x - x) < 60 && q.used) });
+    } else if (kind === "shelf") out.push({ at: x, x, kind, taken: (g) => g.hero.y <= y + 30 });
+  }
+  return out.sort((p, q) => p.at - q.at);
 }
 
 // ---------------------------------------------------------------- simulation
@@ -210,8 +300,12 @@ class Sim {
       this.hist = from.hist === null ? null : from.hist.slice();
       this.mute = from.mute;
       this.o = from.o;
+      this.goals = from.goals;
+      this.gi = from.gi;
+      this.landN = from.landN;
+      this.inN = from.inN;
     } else {
-      this.n = 0;          // steps taken; the music clock is n * DT
+      this.n = 0;          // steps taken (the game keeps its own music clock)
       this.plan = NONE;    // timed inputs, in time order
       this.pi = 0;         // next entry of the plan
       this.held = false;   // is the jump input held
@@ -230,6 +324,10 @@ class Sim {
       this.hist = null;      // inputs made since the copy was cut from the real game (culled copies only)
       this.mute = 0;         // bad outcomes up to this step are already accepted
       this.o = null;         // { stuckMax, letGo, repress } in steps, and `witness` if one is watching
+      this.goals = null;     // the greedy pass's goal checks (see goalChecks), or null
+      this.gi = 0;           // ...the next one to judge
+      this.landN = 0;        // step at which the hero last came down on something (he starts on the ground)
+      this.inN = -Infinity;  // step of the last input of the plan made
     }
     this.bad = 0;          // what went wrong on the last step, if anything
     this.bx = 0;           // ...and where the hero was when it did
@@ -251,7 +349,6 @@ function tick(s) {
   const g = s.g;
   const n = ++s.n;
   const x0 = g.hero.x;
-  g.setMusicTime(n * DT);
   if (s.again !== 0 && n >= s.again) {
     s.again = 0;
     ACT.press(s, s.againA);
@@ -261,15 +358,18 @@ function tick(s) {
     const e = plan[s.pi++];
     if (e.t === n) {
       ACT[e.a.type](s, e.a);
+      s.inN = n;
       if (s.hist !== null) s.hist.push(e);
     }
   }
   if (s.held && n >= s.holdEnd) s.held = false;
   if (s.tape !== null) s.tape.held.push(s.held ? 1 : 0);
+  const wasGround = !!g.hero.ground;
   g.step(DT, s.held);
   work++;
 
   const h = g.hero;
+  if (h.ground && !wasGround) s.landN = n;
   let bad = 0;
   const keys = s.keys;
   const counts = s.counts;
@@ -283,6 +383,13 @@ function tick(s) {
   if (h.blocked === true && !h.swing && h.state === "run") {
     if (++s.stuck === s.o.stuckMax + 1) bad |= BLOCKED;
   } else s.stuck = 0;
+  const goals = s.goals;
+  if (goals !== null) {
+    while (s.gi < goals.length && h.x > goals[s.gi].at) {
+      if (h.state === "run" && !goals[s.gi].taken(g)) bad |= MISSED;
+      s.gi++;
+    }
+  }
   if (h.x < x0 - RESPAWN_JUMP && !s.splash) bad |= SAVED;
   s.splash = h.state === "splash";
   if (!s.over && g.state !== "play") {
@@ -425,9 +532,21 @@ class Prefix {
   }
 }
 
-// Notes and style count as "more notes" when candidates are otherwise equal.
-function reward(g) {
-  return g.notes + (g.bonus ?? 0) + (g.stomps ?? 0) + (g.reel ? 10 : 0);
+// What a run has gained so far, to tell apart candidates that are otherwise
+// equal: notes and the reel; the safe pass also likes style (on-beat
+// landings) but stays off critters' heads where anything else will do, the
+// collector takes no style, and the greedy pass takes all it can: notes and
+// the reel first (a note is worth NOTE_FIRST points of style, so the style
+// of a line, an on-beat landing or a stomp, only decides between lines that
+// take as many notes: its pass rule counts notes).
+const STOMP_COST = 100;
+const NOTE_FIRST = 100;
+// A whistle after a landing needs this much running first (plan 0.7: tap -> whistle).
+const WHISTLE_REST = 0.3;
+function scorer(mode) {
+  if (mode === "greedy") return (g) => NOTE_FIRST * (g.notes + (g.reel ? 10 : 0)) + (g.bonus ?? 0) + (g.stomps ?? 0);
+  if (mode === "collect") return (g) => g.notes + (g.reel ? 10 : 0) - STOMP_COST * (g.stomps ?? 0);
+  return (g) => g.notes + (g.bonus ?? 0) + (g.reel ? 10 : 0) - STOMP_COST * (g.stomps ?? 0);
 }
 
 const FAIL = 0;
@@ -464,11 +583,17 @@ class Planner {
     this.SETTLE = steps(o.settle);
     this.LOOKBACK = steps(o.lookback);
     this.STRIDE = Math.max(1, o.stride | 0);
-    this.COMFORT = steps(o.comfort);
+    // The collector and the greedy pass take any fair window (from `tight` up) as good enough, and
+    // then go by what they gain.
+    this.COMFORT = steps(o.mode === "safe" ? o.comfort : Math.min(o.comfort, o.tight));
+    this.reward = scorer(o.mode);
     this.PAYOFF = steps(o.payoff);
     this.CAP = steps(o.windowCap);
     this.FAR = Math.max(this.CAP, steps(o.restScan));
     this.TIGHT = steps(o.tight);
+    this.REST = steps(o.rest);
+    this.WREST = steps(WHISTLE_REST);
+    this.restFirst = o.mode === "safe" && o.restFirst !== false;
     this.GAP = Math.max(1, steps(o.gap), steps(o.tap));
     this.GRACE = steps(0.25);
     // How far past the hero a culled copy must reach: his travel over the
@@ -480,6 +605,7 @@ class Planner {
     this.real = new Sim(game);
     this.real.o = { stuckMax: steps(o.blockMax), letGo: steps(o.letGo), repress: Math.max(1, steps(o.repress)), witness: null };
     this.real.tape = { calls: [], held: [] }; // calls: step, name, step, name...; held: the flag of every step
+    if (o.mode === "greedy") this.real.goals = goalChecks(game.level);
     this.plan = NONE;      // inputs still to come
     this.front = null;     // the plan played ahead of the real game
     this.accepted = 0;     // bad outcomes up to this step could not be avoided
@@ -503,6 +629,15 @@ class Planner {
     this.cutShort = false; // has the search in hand run out of budget
     this.witness = null;   // a Witness, if one is watching: told before and after every search
     this.noise = o.noise > 0 ? rng(o.seed) : null;
+    // What the real run did, for the report: marks for the rhythm strip
+    // (step, character), style events and cards (t, x), the time each chunk
+    // was reached, the goals missed.
+    this.marks = [];
+    this.styleAt = [];
+    this.cards = [];
+    this.chunkAt = [];
+    this.missed = [];
+    this.was = { notes: game.notes, bounces: game.bounces ?? 0, style: game.styleEvents ?? 0, hint: game.hint };
     // What the frontier predicted, to check the real game against.
     this.tx = new Float64Array(1024);
     this.ty = new Float64Array(1024);
@@ -604,6 +739,7 @@ class Planner {
     this.grounded = !!h.ground;
     if (h.x > x0) this.vmax = Math.max(this.vmax * 0.995, (h.x - x0) / DT);
     if (R.bad) this.log.push(`${badName(R.bad)}@${Math.round(x0)}`);
+    this.record(n, x0);
     // Is the hero where the frontier said he would be? If not, the frontier
     // starts again from the real game. (This only keeps the plan usable. It
     // compares positions over the short stretch the frontier has played, so
@@ -617,11 +753,36 @@ class Planner {
     const hold = this.holding;
     if (hold) {
       if (h.swing) hold.swung = true;
+      else if (hold.swung && hold.rec.left === undefined) hold.rec.left = n; // the step he left the hook
       if (h.gliding) hold.glided = true;
       if (!R.held && !R.again) this.nameHold(n);
     }
     if (this.plan.length && this.plan[0].t <= n) this.plan = this.real.plan = this.plan.filter((e) => e.t > n);
     this.real.pi = 0;
+  }
+
+  // Notes what happened on real step n (the hero was at x0 before it).
+  record(n, x0) {
+    const R = this.real;
+    const g = R.g;
+    const h = g.hero;
+    const was = this.was;
+    if (g.notes > was.notes) this.marks.push(n, "n");
+    if ((g.bounces ?? 0) > was.bounces) this.marks.push(n, "b");
+    if (R.bad & SLIPS) this.marks.push(n, "!");
+    if (R.bad & MISSED) this.missed.push(Math.round(x0));
+    if (h.swing) this.marks.push(n, "h");
+    if ((g.styleEvents ?? 0) > was.style) this.styleAt.push([+(n * DT).toFixed(2), Math.round(h.x)]);
+    if (g.hint && g.hint !== was.hint) {
+      const c = g.hint.hint;
+      this.cards.push({ t: +(n * DT).toFixed(2), x: Math.round(h.x), text: c.text, desktop: c.desktop ?? c.text });
+    }
+    was.notes = g.notes;
+    was.bounces = g.bounces ?? 0;
+    was.style = g.styleEvents ?? 0;
+    was.hint = g.hint;
+    const chunks = g.level.chunks ?? NONE;
+    while (this.chunkAt.length < chunks.length && h.x >= chunks[this.chunkAt.length].x0) this.chunkAt.push(+(n * DT).toFixed(2));
   }
 
   // An input is being made on the real game right now.
@@ -631,7 +792,7 @@ class Planner {
     const a = e.a;
     const n = R.n + 1;
     if (this.holding && a.type === "press") this.nameHold(n);
-    const rec = { n, t: +(n * DT).toFixed(2), x: Math.round(h.x), action: a.name, kind: a.type, ...e.win };
+    const rec = { n, t: +(n * DT).toFixed(2), x: Math.round(h.x), y: Math.round(h.y), v: Math.round(h.speed || 0), action: a.name, kind: a.type, vy: Math.round(h.vy), ground: !!h.ground, ...e.win };
     if (this.lastIn > 0) rec.after = ms(n - this.lastIn); // ms since the input before
     if (this.landN > this.lastIn) {
       rec.rest = ms(n - this.landN); // ms of running since he came down
@@ -639,7 +800,7 @@ class Planner {
     }
     if (e.optional) rec.optional = true;
     if (e.forced) rec.forced = true;
-    if (a.type === "down") rec.kind = h.ground ? "slide" : "dive";
+    if (a.type === "down") rec.kind = h.swing ? "drop" : h.ground ? "slide" : "dive";
     this.inputs.push(rec);
     this.lastIn = n;
     if (a.type === "press") this.holding = { rec, start: n, swung: false, glided: false };
@@ -665,6 +826,7 @@ class Planner {
     this.holding = null;
     const len = (n - hold.start) * DT;
     hold.rec.kind = hold.swung ? "hook" : hold.glided ? "glide" : len < 0.07 ? "tap" : "hold";
+    hold.rec.end = n; // the step it was let go (a hook: the release)
   }
 
   // ---- keeping the plan verified ahead
@@ -789,6 +951,7 @@ class Planner {
     }
     if (best) {
       if (best.win && best.win.later) best.win.far = best.win.later(this.FAR);
+      if (this.o.mode !== "safe" && this.o.rich !== false && best.win && !best.win.unsure) this.richest(pre, best, tf);
       this.commit(best.t, best.act, best.win);
       return FIXED;
     }
@@ -814,7 +977,7 @@ class Planner {
     const end = tf + this.CHECK;
     const ref = act.world ? null : pre;
     let r = roll(s, sample, 0, ref, cmpFrom);
-    const got = reward(s.g);
+    const got = this.reward(s.g);
     const x = s.g.hero.x;
     if (r === OK) r = roll(s, end, end + this.SETTLE, ref, cmpFrom);
     if (r === SAME) return { a, t, st: FAIL, reward: got, x: 0, xb: xf, tb: tf, ok: undefined };
@@ -845,7 +1008,16 @@ class Planner {
       for (const d of run) used.add(d);
       const mid = run[run.length >> 1];
       // rank: 2 stays clean, 1 fails clearly further on, 0 only a little further on.
-      picks.push({ cell: mid, width: run.length * S, rank: mid.st === CLEAN ? 2 : mid.xb - xf >= far ? 1 : 0 });
+      picks.push({ cell: mid, width: run.length * S, rank: mid.st === CLEAN ? 2 : mid.xb - xf >= far ? 1 : 0, lo: run[0].t, hi: run[run.length - 1].t, rushed: 0 });
+    }
+    // The safe pass (o.restFirst): runs whose input would be due too soon
+    // after a landing (rule 2, its window guessed from the run itself) are
+    // measured after the others.
+    if (this.restFirst) {
+      for (const p of picks) {
+        const t = p.cell.t;
+        p.rushed = this.rushed(pre, { t, early: t - p.lo, late: p.hi - t, later: (cap) => Math.min(cap, p.hi - t) }, this.actions[p.cell.a]) ? 1 : 0;
+      }
     }
     // Runs that get clearly past the failure come first, the widest (up to
     // comfortable) before the rest, and clean ones before ones that need a
@@ -854,7 +1026,7 @@ class Planner {
     const cap = (w) => Math.min(w, this.COMFORT);
     const tier = (p) => (p.rank > 0 ? 1 : 0);
     const ask = (p) => (this.actions[p.cell.a].type === "release" ? 0 : 1);
-    picks.sort((p, q) => tier(q) - tier(p) || cap(q.width) - cap(p.width) || q.rank - p.rank || q.cell.reward - p.cell.reward || q.cell.x - p.cell.x || q.width - p.width || ask(p) - ask(q) || p.cell.a - q.cell.a || p.cell.t - q.cell.t);
+    picks.sort((p, q) => tier(q) - tier(p) || p.rushed - q.rushed || cap(q.width) - cap(p.width) || q.rank - p.rank || q.cell.reward - p.cell.reward || q.cell.x - p.cell.x || q.width - p.width || ask(p) - ask(q) || p.cell.a - q.cell.a || p.cell.t - q.cell.t);
 
     if (this.trace && o.trace > 2) this.picked.push(`    (${picks.length} runs: ${picks.slice(0, 14).map((p) => `${this.actions[p.cell.a].name}@${((p.cell.t - this.real.n) * DT).toFixed(2)}/w${ms(p.width)}/r${p.rank}/n${p.cell.reward}`).join(" ")})`);
     let best = null;
@@ -883,15 +1055,19 @@ class Planner {
       const win = o.windows ? this.measure(pre, cell.t, act, way, tf, xf, (t) => byKey.get(cell.a * 1e7 + t)) : null;
       const t = win ? win.t : cell.t;
       const width = win ? win.early + win.late : 0;
-      const cand = { t, act, win, score: cap(width), reward: cell.reward, x: cell.x };
-      if (!best || cand.score > best.score || (cand.score === best.score && (cand.reward > best.reward || (cand.reward === best.reward && cand.x > best.x)))) best = cand;
+      const cand = { t, act, win, score: cap(width), reward: cell.reward, x: cell.x, rushed: false };
+      if (this.restFirst && win && !win.unsure) cand.rushed = this.rushed(pre, win, act);
+      // A fair window that keeps rule 2 first, then a fair one that does not, then the rest;
+      // within each, the widest (up to comfortable), then the notes, then the furthest.
+      const rank = (c) => (c.score < this.TIGHT ? 0 : c.rushed ? 1 : 2);
+      if (!best || rank(cand) > rank(best) || (rank(cand) === rank(best) && (cand.score > best.score || (cand.score === best.score && (cand.reward > best.reward || (cand.reward === best.reward && cand.x > best.x)))))) best = cand;
       return true;
     };
     // First ask that any follow-up input a candidate needs has room for
     // error too; only if nothing passes, take a follow-up that just works.
     // Enough candidates have been measured once one is comfortable; a few
     // will do if the best is not tight, and more are tried while it is.
-    const enough = () => best && (!o.windows || best.score >= this.COMFORT || tried >= o.picks * (best.score < this.TIGHT ? 3 : 1));
+    const enough = () => best && (!o.windows || (best.score >= this.COMFORT && !best.rushed) || tried >= o.picks * (best.score < this.TIGHT || best.rushed ? 3 : 1));
     for (this.need = Math.max(1, o.room | 0); ; this.need = 1) {
       for (const p of picks) {
         if (enough() || this.spentOut(2)) break;
@@ -915,6 +1091,102 @@ class Planner {
       best = { t: trust.t, act, win: o.windows ? { t: trust.t, early: 0, late: 0, limit: null, unsure: true } : null, score: 0, reward: trust.reward, x: trust.x };
     }
     return best;
+  }
+
+  // Rule 2 as runBot judges it, for an input about to be chosen (the safe
+  // pass, o.restFirst): would one with this window be due sooner after the
+  // landing before it than o.rest (WHISTLE_REST for a whistle)? Slides are
+  // due at the end of their window, dives and drops never count, nor does
+  // an input in a rhythmic row or one with no landing since the input
+  // before it.
+  rushed(pre, win, act) {
+    const s = pre.at(win.t - 1);
+    if (!s || !(s.landN > s.inN)) return false;
+    const h = s.g.hero;
+    let kind = act.type;
+    if (kind === "down") {
+      if (!h.ground) return false;
+      kind = "slide";
+    }
+    if ((s.g.level.rows ?? NONE).some(([a, b]) => h.x >= a && h.x <= b)) return false;
+    const rest = win.t - s.landN;
+    const need = kind === "whistle" ? this.WREST : this.REST;
+    const capped = win.early >= this.CAP || win.late >= this.CAP;
+    if (kind === "slide") return rest + win.late < need && (win.late < this.CAP || rest + win.later(this.FAR) < need);
+    if (!capped) return rest < need;
+    if (rest + win.late - this.TIGHT >= need) return false;
+    return win.late < this.CAP || rest + win.later(this.FAR) - this.TIGHT < need;
+  }
+
+  // The collector and the greedy pass: the input is made at the moment of
+  // its window that takes the most (notes, style), the middle if none takes
+  // more. Only where in the window the input falls changes, not its width.
+  // A window measured to its cap (windowCap) may reach further: on that
+  // side the scan goes on, up to restScan from where the search put the
+  // input, for as long as the input alone still gets cleanly past the
+  // failure (so a greedy take-off a long way before a one-way shelf is
+  // found as well as the one under it).
+  richest(pre, best, tf) {
+    const w = best.win;
+    const sample = tf + this.PAYOFF;
+    const end = tf + this.CHECK;
+    const play = (t, clean) => {
+      const s = pre.at(t - 1);
+      if (!s) return -Infinity;
+      s.plan = [{ t, a: best.act }];
+      s.pi = 0;
+      let r = roll(s, sample, 0);
+      if (clean && r === OK) r = roll(s, end, end + this.SETTLE);
+      if (clean && r !== OK && r !== OVER) return -Infinity;
+      return this.reward(s.g);
+    };
+    let top = best.t;
+    let most = play(best.t, false);
+    const take = (t, v) => {
+      if (v > most || (v === most && Math.abs(t - best.t) < Math.abs(top - best.t))) {
+        most = v;
+        top = t;
+      }
+    };
+    for (let t = best.t - w.early; t <= best.t + w.late; t += 2) {
+      if (t === best.t || t > pre.to + 1) continue;
+      take(t, play(t, false));
+    }
+    // Past a capped side: lo/hi end up as the first time found not to work
+    // (or stay infinite if the scan ran out first).
+    const reach = steps(this.o.restScan);
+    let lo = -Infinity;
+    let hi = Infinity;
+    if (w.early >= this.CAP) {
+      let prev = Math.max(this.lastIn, this.locked);
+      for (const e of this.plan) if (e.t < best.t) prev = Math.max(prev, e.t);
+      const floor = Math.max(pre.n0 + 1, prev + this.GAP);
+      for (let t = best.t - w.early - 2; t >= best.t - reach; t -= 2) {
+        const v = t < floor ? -Infinity : play(t, true);
+        if (v === -Infinity) {
+          lo = t;
+          break;
+        }
+        take(t, v);
+      }
+    }
+    if (w.late >= this.CAP) {
+      for (let t = best.t + w.late + 2; t <= best.t + reach; t += 2) {
+        const v = t > Math.min(pre.to + 1, tf - 1) ? -Infinity : play(t, true);
+        if (v === -Infinity) {
+          hi = t;
+          break;
+        }
+        take(t, v);
+      }
+    }
+    if (top === best.t) return;
+    const a = w.early >= this.CAP ? lo + 2 : best.t - w.early;
+    const b = w.late >= this.CAP ? hi - 2 : best.t + w.late;
+    w.early = Math.min(this.CAP, top - a);
+    w.late = Math.min(this.CAP, b - top);
+    w.t = top;
+    best.t = top;
   }
 
   spent() {
@@ -1154,6 +1426,15 @@ class Planner {
     // Follow-up inputs that worked for a time already tested: tried first.
     const chains = way && way.evs.length ? [way.evs] : [];
     const via = new Map(); // t -> the follow-ups that time was passed with, as long as their room has not been looked at
+    // The kind of input (its type) the way on that time was passed with
+    // starts with; none for a time that needs no follow-up. The planned way
+    // (the one the search found at tc) starts with `planned`: a time saved
+    // only by a follow-up of another kind (a late tap saved by a dive, say)
+    // is in the window, but is no reason to move the input towards it (see
+    // scan).
+    const how = new Map();
+    const planned = way && way.evs.length ? way.evs[0].a.type : null;
+    const aside = (t) => planned !== null && how.has(t) && how.get(t) !== null && how.get(t) !== planned;
     // A fresh search for a way on from the input at step t.
     const fresh = (t, base) => {
       const keep = this.need;
@@ -1161,6 +1442,7 @@ class Planner {
       const found = this.viable(base, [{ t, a: act }], xf, tf, this.o.depth, end, end);
       this.need = keep;
       if (!found || !found.sure) return false; // a guess is not a window
+      how.set(t, found.evs.length ? found.evs[0].a.type : null);
       if (found.evs.length) {
         chains.unshift(found.evs);
         if (chains.length > 3) chains.pop();
@@ -1174,6 +1456,7 @@ class Planner {
         for (const ch of chains) {
           if (ch[0].t - t < this.GAP || !this.leads(base, { t, a: act }, ch, f, end, end)) continue;
           via.set(t, ch);
+          how.set(t, ch[0].a.type);
           return true;
         }
       }
@@ -1208,7 +1491,10 @@ class Planner {
           // A trial of the search may already say how this time goes.
           const cell = cellAt && t <= dropped ? cellAt(t) : undefined;
           if (cell !== undefined && cell.st !== MAYBE) v = cell.st === CLEAN ? 2 : 0;
-          else if (cell !== undefined && cell.ok === true) v = 1;
+          else if (cell !== undefined && cell.ok === true) {
+            v = 1;
+            how.set(t, cell.chain && cell.chain.length ? cell.chain[0].a.type : null);
+          }
           else if (cell !== undefined) {
             // (Even if the search found no way on with all the room it asks for.)
             v = -1;
@@ -1242,18 +1528,19 @@ class Planner {
       // How far from `from` the input stays good in one direction (up to
       // `cap` steps): in half strides first, then halving the last one to
       // find the edge to the step.
-      const reach = (from, dir, cap = CAP) => {
+      // (`ok`: the test, good unless said otherwise.)
+      const reach = (from, dir, cap = CAP, ok = good) => {
         let k = 0;
         while (k < cap) {
           const next = Math.min(cap, k + HALF);
-          if (good(from + dir * next)) {
+          if (ok(from + dir * next)) {
             k = next;
             continue;
           }
           let hi = next;
           while (hi - k > 1) {
             const mid = (k + hi) >> 1;
-            if (good(from + dir * mid)) k = mid;
+            if (ok(from + dir * mid)) k = mid;
             else hi = mid;
           }
           break;
@@ -1262,39 +1549,54 @@ class Planner {
       };
       // ...and the edge must hold up when looked at closely: if it does
       // not, the edge is the furthest time towards it that does.
-      const edge = (from, dir, cap = CAP) => {
-        let k = reach(from, dir, cap);
+      const edge = (from, dir, cap = CAP, ok = good) => {
+        let k = reach(from, dir, cap, ok);
         if (k > 0 && !firm(from + dir * k)) {
           let lo = 0;
           while (k - lo > 1) {
             const mid = (lo + k) >> 1;
-            if (good(from + dir * mid) && firm(from + dir * mid)) lo = mid;
+            if (ok(from + dir * mid) && firm(from + dir * mid)) lo = mid;
             else k = mid;
           }
           k = lo;
         }
         return k;
       };
+      // The input is put in the middle of the times at which the planned way
+      // on still works. Times that only a follow-up of another kind saves
+      // (aside) count towards its window, but do not pull it towards them:
+      // there it would leave the planned way, and the next input of that
+      // way could be left with too little room.
+      const same = (t) => good(t) && !aside(t);
       let t = tc;
       let early = 0;
       let after = 0;
+      let e2 = 0;
+      let a2 = 0;
       for (let pass = 0; pass < 4; pass++) {
         early = edge(t, -1);
         after = edge(t, 1);
+        e2 = planned === null ? early : edge(t, -1, CAP, same);
+        a2 = planned === null ? after : edge(t, 1, CAP, same);
         // Move towards the middle of what was found, in whole strides so that
         // tests already made stay useful.
-        const shift = Math.trunc((after - early) / 2 / S) * S;
-        if (!shift || !good(t + shift) || !firm(t + shift)) break;
+        const shift = Math.trunc((a2 - e2) / 2 / S) * S;
+        if (!shift || !same(t + shift) || !firm(t + shift)) break;
         t += shift;
       }
-      if (early < CAP && after < CAP) {
+      if (e2 < CAP && a2 < CAP) {
         // Both edges are known: the middle, to the step.
-        const mid = t + ((after - early) >> 1);
-        if (mid !== t && good(mid) && firm(mid)) {
+        const mid = t + ((a2 - e2) >> 1);
+        if (mid !== t && same(mid) && firm(mid)) {
           early += mid - t;
           after -= mid - t;
           t = mid;
         }
+      }
+      if (planned !== null) {
+        // The window itself is every time that works, measured from there.
+        early = edge(t, -1);
+        after = edge(t, 1);
       }
       // Did the early side end at the floor rather than at a failure?
       const limit = early < CAP && t - early - 1 < floor ? (floor > now ? "input" : "now") : null;
@@ -1449,9 +1751,11 @@ class Planner {
 
 // ---------------------------------------------------------------- the witness
 
-function newGame(def, zone, done) {
-  const g = new Game({ sfx() {}, haptic() {}, musicTime() { return 0; }, win: done, lose: done });
-  g.load(def, zone ? { zone } : {});
+// A fresh game of level def (zone: a zone for a daily course), its music
+// clock starting at musicOffset s.
+function newGame(def, zone, done, musicOffset = 0) {
+  const g = new Game({ sfx() {}, haptic() {}, win: done, lose: done });
+  g.load(def, { ...(zone ? { zone } : {}), musicOffset });
   return g;
 }
 
@@ -1467,6 +1771,7 @@ const FACTS = [
   ["falls", (g) => g.falls],
   ["hits", (g) => g.hits],
   ["bonks", (g) => g.bonks],
+  ["oops", (g) => g.oops],
   ["stomps", (g) => g.stomps],
   ["state", (g) => g.state],
 ];
@@ -1562,7 +1867,6 @@ class Witness {
     const calls = R.tape.calls;
     const c = this.copy;
     if (c) {
-      c.g.setMusicTime(n * DT);
       for (; this.ci < calls.length; this.ci += 2) c.g[calls[this.ci + 1]]();
       c.g.step(DT, R.tape.held[n - 1] === 1);
       if (R.g.hero.x > c.limit) this.copy = null; // the hero has left its stretch of level
@@ -1584,11 +1888,10 @@ class Witness {
     if (this.problem) return;
     const tape = this.bot.real.tape;
     let res = null;
-    const g = newGame(def, zone, (r) => (res = r));
+    const g = newGame(def, zone, (r) => (res = r), this.bot.real.g.musicOffset);
     const calls = tape.calls;
     let d = "";
     for (let n = 1, c = 0; n <= tape.held.length && !d; n++) {
-      g.setMusicTime(n * DT);
       for (; c < calls.length && calls[c] === n; c += 2) g[calls[c + 1]]();
       g.step(DT, tape.held[n - 1] === 1);
       if (n % MARK === 0) {
@@ -1656,7 +1959,12 @@ export async function runBot(spec, opts = {}) {
   const def = typeof spec === "string" ? levelDef(spec) : spec;
   const zone = opts.zone ? ZONES.find((z) => z.id === opts.zone) : undefined;
   let res = null;
-  const g = newGame(def, zone, (r) => (res = r));
+  let offset = o.musicOffset;
+  if (offset === undefined) {
+    const probe = newGame(def, zone, null);
+    offset = (o.phase || 0) * ((probe.beatsPerBar * 60) / probe.bpm);
+  }
+  const g = newGame(def, zone, (r) => (res = r), offset);
   const t0 = performance.now();
   const w0 = work;
   const bot = new Planner(g, o);
@@ -1701,18 +2009,34 @@ export async function runBot(spec, opts = {}) {
   // reaches past the scan on either side (it can be made over a long time:
   // whistles mostly), at the last moment that still leaves the least fair
   // window (o.tight) of it.
+  // The plan's spacing table (its section 0.7) says how this goes for the
+  // other inputs: a slide's window must stay open `rest` after the landing
+  // (it is due at its end), and a whistle needs only WHISTLE_REST; a dive
+  // comes in the air, after the jump it ends.
   const rows = g.level.rows ?? [];
   const capMs = ms(steps(o.windowCap));
   let rest = null;
   let restAt = null;
+  let restW = null;
+  let restWAt = null;
   let rushed = 0;
   for (const i of counted) {
     if (i.optional || i.unsure || i.rest === undefined || i.early === undefined) continue;
+    if (i.kind === "dive" || i.kind === "drop") continue;
     if (rows.some(([a, b]) => i.x >= a && i.x <= b)) {
       i.row = true;
       continue;
     }
-    i.due = i.early < capMs && i.late < capMs ? i.rest : i.rest + (i.far ?? i.late) - tightMs;
+    if (i.kind === "slide") i.due = i.rest + (i.late < capMs ? i.late : (i.far ?? i.late));
+    else i.due = i.early < capMs && i.late < capMs ? i.rest : i.rest + (i.far ?? i.late) - tightMs;
+    if (i.kind === "whistle") {
+      if (restW === null || i.due < restW) {
+        restW = i.due;
+        restWAt = i.x;
+      }
+      if (i.due < WHISTLE_REST * 1000) rushed++;
+      continue;
+    }
     if (rest === null || i.due < rest) {
       rest = i.due;
       restAt = i.x;
@@ -1722,11 +2046,12 @@ export async function runBot(spec, opts = {}) {
   const out = {
     won: res.won,
     stars: res.stars,
-    notes: `${res.collected}/${res.totalNotes}+${res.bonus}`,
+    notes: `${res.collected}/${res.par ?? res.totalNotes}+${res.bonus}`,
     reel: res.reel,
     ft: res.distanceFt,
     time: res.timeSec,
     meter: Math.round(g.meter),
+    peak: typeof g.meterPeak === "number" ? Math.round(g.meterPeak) : undefined,
     log,
     minWindow,
     minWindowAt,
@@ -1734,6 +2059,8 @@ export async function runBot(spec, opts = {}) {
     nearest,
     rest,
     restAt,
+    restW,
+    restWAt,
     rushed,
     inputs: counted.length,
     apm: res.timeSec ? Math.round((counted.length / res.timeSec) * 600) / 10 : 0,
@@ -1749,8 +2076,134 @@ export async function runBot(spec, opts = {}) {
     work: work - w0,
     ms: Math.round(performance.now() - t0),
   };
-  for (const k of ["bonks", "stomps"]) if (typeof g[k] === "number") out[k] = g[k];
+  for (const k of ["bonks", "oops", "stomps", "slides", "dives", "styleEvents", "encoresTaken", "encoresOffered", "bounces", "pins"]) if (typeof g[k] === "number") out[k] = g[k];
+  out.mode = o.mode;
+  out.musicOffset = +offset.toFixed(4);
+  // Notes against par; the share of par taken (at most 1).
+  out.collected = res.collected;
+  out.par = res.par ?? res.totalNotes;
+  out.share = out.par ? Math.round((Math.min(res.collected, out.par) / out.par) * 1000) / 1000 : 1;
+  // The greedy pass's targets: the reel, if the level has one, and 90% of
+  // par less the par notes on the branches it does not pick.
+  const offPick = g.level.notes.filter((n) => n.offPick && !n.alt).length;
+  out.target = Math.ceil(0.9 * (out.par - offPick));
+  out.hasReel = (g.level.reels ?? []).length > 0;
+  const goals = goalChecks(g.level);
+  out.goals = { wanted: goals.length, missed: bot.missed };
+  // When style events came, and the cards shown (power tips too): the
+  // level check's static checks read them.
+  out.styleAt = bot.styleAt;
+  out.cards = bot.cards;
+  out.chunks = (g.level.chunks ?? []).map((c, k) => ({ name: c.name, d: c.d, act: c.act, t: bot.chunkAt[k] ?? null, x0: c.x0, firstInputAt: c.firstInputAt, card: c.card }));
+  out.timeline = strip(bot, inputs);
+  // The different kinds of input the run used: tap, hold (a held jump or
+  // glide), whistle, slide, dive (or a drop from a hook), hook (hold on a hook).
+  const KIND = { tap: "tap", hold: "hold", glide: "hold", whistle: "whistle", slide: "slide", dive: "dive", drop: "dive", hook: "hook" };
+  out.kindCount = new Set(Object.keys(kinds).map((k) => KIND[k]).filter(Boolean)).size;
   if (opts.detail) out.detail = inputs;
   if (opts.trace) out.trace = bot.trace;
+  if (o.pin) out.pin = pinTest(def, zone, offset, bot.real.tape, inputs);
   return out;
+}
+
+// The rhythm strip: one character for every quarter second of the run,
+// the one that matters most of what happened in it: ! a hit, bonk or fall,
+// w whistle, s slide, d dive (or a drop from a hook), h on a hook, J a held
+// jump (or glide), j a tap, b a bounce or stomp, n notes only, . nothing.
+const STRIP = ".nbjJhdsw!";
+function strip(bot, inputs) {
+  const slot = steps(0.25);
+  const n = bot.real.n;
+  const best = new Uint8Array(Math.ceil(n / slot) + 1);
+  const put = (step, ch) => {
+    const k = Math.floor((step - 1) / slot);
+    const v = STRIP.indexOf(ch);
+    if (v > best[k]) best[k] = v;
+  };
+  for (let i = 0; i < bot.marks.length; i += 2) put(bot.marks[i], bot.marks[i + 1]);
+  const CH = { tap: "j", hold: "J", glide: "J", hook: "h", whistle: "w", slide: "s", dive: "d", drop: "d" };
+  for (const i of inputs) if (CH[i.kind]) put(i.n, CH[i.kind]);
+  return Array.from(best.subarray(0, Math.ceil(n / slot)), (v) => STRIP[v]).join("");
+}
+
+// The pin test (E19): every jump press of the run made with a spring or a
+// wall (a solid face higher than his feet) less than `reach` s of running
+// ahead is made again 0.15, 0.25 and 0.35 s early, held as long, on a copy
+// of the game as it was then, with no input after it. No such run may stay
+// pinned: pushed against a wall on his feet longer than the game's own
+// pin-fall (CONFIG.pinFallTime, E23: a climb along the face in the air holds
+// that count, getting past resets it) and a little, blocked at all for
+// longer than that and the longest flight, or standing still on the ground
+// for STILL s. Returns { tried, falls (pins the game turned into a fall),
+// stuck: [{ x, early, why }] }.
+const PIN_SHIFTS = [0.15, 0.25, 0.35];
+const PIN_REACH = 0.6;
+const PIN_RUN = 3;
+const STILL = 1.5;
+const PIN_FLIGHT = 1.4; // s: longer than any one flight up a wall's face and back down (a held spring bounce is 1.03)
+function pinTest(def, zone, offset, tape, inputs) {
+  const out = { tried: 0, falls: 0, stuck: [] };
+  const g = newGame(def, zone, () => {}, offset);
+  const plat = g.level.platforms;
+  const ahead = (i) => {
+    const far = i.x + Math.max(i.v, 100) * PIN_REACH;
+    return plat.some((p) => p.x > i.x && p.x < far && (p.type === "spring" || (p.type !== "shelf" && p.type !== "sand" && p.type !== "balloon" && p.y < i.y - 10)));
+  };
+  // Step -> the presses to be tried from there: { hold (steps), x, early (s) }.
+  const at = new Map();
+  for (const i of inputs) {
+    if (i.kind !== "tap" && i.kind !== "hold" && i.kind !== "glide") continue;
+    if (!i.ground || !ahead(i)) continue;
+    let hold = 0;
+    while (i.n - 1 + hold < tape.held.length && tape.held[i.n - 1 + hold] === 1) hold++;
+    for (const early of PIN_SHIFTS) {
+      const n = i.n - steps(early);
+      if (n < 1) continue;
+      if (!at.has(n)) at.set(n, []);
+      at.get(n).push({ hold, x: i.x, early });
+    }
+  }
+  const calls = tape.calls;
+  for (let n = 1, c = 0; n <= tape.held.length && at.size; n++) {
+    // The game as it is just before step n: try the presses moved here.
+    for (const t of at.get(n) ?? NONE) {
+      out.tried++;
+      const why = pinRun(cloneGame(g), t.hold);
+      if (why === "fell") out.falls++;
+      else if (why) out.stuck.push({ x: t.x, early: t.early, why });
+    }
+    at.delete(n);
+    for (; c < calls.length && calls[c] === n; c += 2) g[calls[c + 1]]();
+    g.step(DT, tape.held[n - 1] === 1);
+    if (g.state !== "play") break;
+  }
+  return out;
+}
+
+// One run of the pin test: press now, hold `hold` steps, then nothing.
+// Returns "" if he gets on, "fell" if the game's pin-fall put him back, or
+// why he stayed pinned.
+function pinRun(g, hold) {
+  const pins = g.pins ?? 0;
+  const falls = g.falls ?? 0;
+  g.press();
+  let pushed = 0; // steps pushed against a wall on his feet, the game's way (see game.step)
+  let blocked = 0; // steps blocked at all, in the air too
+  let still = 0;
+  const pin = CONFIG.pinFallTime ?? 0.8;
+  for (let k = 0; k < steps(PIN_RUN); k++) {
+    const x = g.hero.x;
+    g.step(DT, k < hold);
+    if (g.state !== "play") return "";
+    const h = g.hero;
+    if ((g.pins ?? 0) > pins) return "fell";
+    if ((g.falls ?? 0) > falls) return "";
+    const on = h.blocked && h.state === "run";
+    blocked = on ? blocked + 1 : 0;
+    pushed = !on ? 0 : h.ground ? pushed + 1 : pushed;
+    still = h.ground && h.state === "run" && Math.abs(h.x - x) < 0.5 ? still + 1 : 0;
+    if (pushed > steps(pin + 0.2) || blocked > steps(pin + PIN_FLIGHT)) return "blocked";
+    if (still > steps(STILL)) return "still";
+  }
+  return "";
 }

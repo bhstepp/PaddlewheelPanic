@@ -1,6 +1,7 @@
 // Rafts drift slowly up and down the river current.
 import { PALETTE as C } from "../art/palette.js";
 import { LINE, cached, shape, shapeCel, ink, inkBehind, rope } from "../art/ink.js";
+import { CONFIG } from "../config.js";
 
 export class Raft {
   constructor(o) {
@@ -12,8 +13,10 @@ export class Raft {
     this.w = o.w ?? 170;
     this.h = 40;
     this.drift = o.drift ?? 36;
-    this.phase = o.phase ?? 0;
-    this.speed = o.speed ?? 0.9;
+    // It drifts there and back once every periodBeats beats of the music
+    // clock, from phaseBeats, and rocks twice as often.
+    this.periodBeats = o.periodBeats ?? CONFIG.moverBeats.raft;
+    this.phaseBeats = o.phaseBeats ?? 0;
     this.solid = "top";
     this.safe = false;
     this.dx = 0;
@@ -21,8 +24,9 @@ export class Raft {
   }
 
   update(dt, g) {
-    const nx = this.baseX + Math.sin(g.time * this.speed + this.phase) * this.drift;
-    const ny = this.baseY + Math.sin(g.time * 2.1 + this.phase) * 2.5;
+    const k = (Math.PI * 2 * (g.beatCount + this.phaseBeats)) / this.periodBeats;
+    const nx = this.baseX + Math.sin(k) * this.drift;
+    const ny = this.baseY + Math.sin(2 * k) * 2.5;
     this.dx = nx - this.x;
     this.dy = ny - this.y;
     this.x = nx;

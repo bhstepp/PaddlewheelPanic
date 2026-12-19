@@ -1,6 +1,7 @@
 // Barrels float and bob on a sine wave. Solid on top. A whistle pops them.
 import { PALETTE as C } from "../art/palette.js";
 import { LINE, cached, shape, cel, shapeCel, ink } from "../art/ink.js";
+import { CONFIG } from "../config.js";
 
 export class Barrel {
   constructor(o) {
@@ -14,6 +15,10 @@ export class Barrel {
     this.bob = o.bob ?? 12;
     this.phase = o.phase ?? (o.x * 0.013) % (Math.PI * 2);
     this.freq = o.freq ?? 2.4;
+    // The bob keeps time with the song: one cycle every periodBeats beats of
+    // the music clock, from phaseBeats.
+    this.periodBeats = o.periodBeats ?? CONFIG.moverBeats.barrel;
+    this.phaseBeats = o.phaseBeats ?? 0;
     this.solid = "top";
     this.safe = false;
     this.popped = false;
@@ -23,7 +28,7 @@ export class Barrel {
 
   update(dt, g) {
     if (this.popped) return;
-    const ny = this.baseY + Math.sin(g.time * this.freq + this.phase) * this.bob;
+    const ny = this.baseY + Math.sin((Math.PI * 2 * (g.beatCount + this.phaseBeats)) / this.periodBeats) * this.bob;
     this.dy = ny - this.y;
     this.y = ny;
   }

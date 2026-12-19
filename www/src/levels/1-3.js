@@ -4,6 +4,7 @@ export default {
   name: "Paddlewheel Pursuit",
   seed: 103,
   boss: true,
+  lever: 40, // each lever pulls 40 off the meter here (35 in the other chases)
   chunks: [
     ["start"],
     ["hint", 0, { text: "SWIPE UP AT LEVERS TO SLOW THE CAPTAIN", desktop: "PRESS W AT LEVERS TO SLOW THE CAPTAIN" }],

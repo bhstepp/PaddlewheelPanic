@@ -119,7 +119,7 @@ export function drawIntro(ctx, def, zone, rec, t, opts = {}) {
   if (opts.lines) {
     opts.lines.forEach((l) => lines.push(textRow(ctx, l, 20, 3, { color: C.silver, weight: "normal" }, 14)));
   } else if (rec?.done) {
-    lines.push(textRow(ctx, `BEST  ${starText(rec.stars)}  ·  ${rec.notes} NOTES  ·  ${rec.timeSec.toFixed(1)} S`, 20, 3, { color: C.silver, weight: "normal" }, 14));
+    lines.push(textRow(ctx, `BEST  ${starText(rec.stars)}  ·  SCORE ${rec.score ?? rec.notes}  ·  ${rec.timeSec.toFixed(1)} S`, 20, 3, { color: C.silver, weight: "normal" }, 14));
     lines.push(textRow(ctx, rec.reel ? "FILM REEL FOUND" : "A FILM REEL IS HIDDEN HERE", 18, 3, { color: C.silver, weight: "normal" }, 14));
   } else {
     lines.push(textRow(ctx, "A FILM REEL IS HIDDEN HERE", 18, 3, { color: C.silver, weight: "normal" }, 14));
@@ -186,7 +186,7 @@ export function drawResultCard(ctx, r, best, isNewBest, t, hasNext) {
   const rows = [titleRow(ctx, title, 56, 0), ruleRow(ctx, 220, 16)];
 
   if (r.won) {
-    const earned = [true, r.ratio >= 0.8, r.clean];
+    const earned = [true, r.noteStar ?? r.ratio >= 0.8, r.clean];
     const labels = ["Reached the landing", "80% of the notes", "No spills, no bumps"];
     // The three stars, each over its label; a star pops in when earned.
     const look = labels.map((_, i) => ({ italic: true, weight: earned[i] ? "bold" : "normal", color: earned[i] ? C.paper : C.silver }));
@@ -209,9 +209,11 @@ export function drawResultCard(ctx, r, best, isNewBest, t, hasNext) {
     rows.push(textRow(ctx, line, 22, 1, { italic: true, weight: "normal", color: C.silver }, 12));
   }
 
-  rows.push(textRow(ctx, `NOTES  ${r.collected} OF ${r.totalNotes}`, 24, 4, { color: C.paper }, 30));
+  // Par: the notes that count toward the star (alt notes count as collected).
+  const par = r.par ?? r.totalNotes;
+  rows.push(textRow(ctx, `NOTES  ${Math.min(r.collected, par)} OF ${par}`, 24, 4, { color: C.paper }, 30));
   const extras = [];
-  if (r.bonus > 0) extras.push(`+${r.bonus} ON THE BEAT`);
+  if (r.bonus > 0) extras.push(`+${r.bonus} STYLE`);
   if (r.bestCombo > 1) extras.push(`BEST COMBO ×${r.bestCombo}`);
   extras.push(`TIME ${r.timeSec.toFixed(1)} S`);
   rows.push(textRow(ctx, extras.join("  ·  "), 18, 3, { color: C.silver, weight: "normal" }, 12));
@@ -220,7 +222,7 @@ export function drawResultCard(ctx, r, best, isNewBest, t, hasNext) {
   if (best && best.done) {
     const label = isNewBest ? "NEW BEST!" : "BEST";
     rows.push(
-      textRow(ctx, `${label}  ${starText(best.stars)}  ·  ${best.notes} NOTES  ·  ${best.timeSec.toFixed(1)} S`, 19, 3, {
+      textRow(ctx, `${label}  ${starText(best.stars)}  ·  SCORE ${best.score ?? best.notes}  ·  ${best.timeSec.toFixed(1)} S`, 19, 3, {
         color: isNewBest ? C.paper : C.silver,
         weight: isNewBest ? "bold" : "normal",
       }, 26),

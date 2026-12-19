@@ -6,8 +6,13 @@
 // Chunks are authored in time, not pixels. Every chunk runs at one speed
 // (b.v, px/s): the level's speed profile ramps across the chunk list, and
 // horizontal distances come from that speed and from jumps simulated with
-// the game's own physics (b.sec, b.hop, b.leap, b.beat, b.cadence...), so a
-// chunk plays the same at any speed. Vertical sizes stay in pixels.
+// the game's own physics (b.sec, b.hop, b.leap, b.beat, b.pulse...), so a
+// chunk plays the same at any speed. Vertical sizes stay in pixels. The
+// zone's song sets the beat: b.beats(n) and b.pulse(min) keep rhythmic
+// spacings on whole or half beats, b.notesJump puts the notes of a move
+// half a beat apart on its real path, and every beat floor of a chunk
+// shares one beat clock (b.beatClock), so a chunk plays the same at any
+// music phase too.
 //
 // Fairness rules every chunk keeps at its own speed (tools/level-check.html
 // measures them):
@@ -15,15 +20,15 @@
 //     zone 1 and in any chunk at difficulty < 0.3);
 //  2. after a required landing there is at least 0.45 s of clear running
 //     before the next required input, except inside a rhythmic row, where
-//     the cadence is one input per 0.45-0.6 s (b.row marks those; REST and
-//     EXIT below are this rule in numbers);
+//     the cadence is one input per pulse, at least 0.45 s (b.row marks
+//     those; REST and EXIT below are this rule in numbers);
 //  3. a plain gap between ledges is 0.4-0.75 x b.leap wide (b.jumpGap); only
 //     difficulty >= 0.7 uses the top third;
 //  4. a chunk starts just after a safe ledge and ends on one;
 //  5. no stretch of more than ~1.6 s with nothing to do or collect, except
 //     the level's first 2.5 s and the run-out after the landing flag.
 import { CONFIG } from "../config.js";
-import { createHero, stepHero, startJump } from "../physics.js";
+import { createHero, stepHero, startJump, startDive, respawnRoom } from "../physics.js";
 
 export const LEDGE_Y = 520;
 const HOOK_Y = 200; // hooks hang this high: above his hand at the top of a full jump
@@ -38,8 +43,33 @@ const SPRING_W = 64; // a springboard's width (entities/mechanics.js)
 // opens with a jump from that ledge).
 const REST = 0.6;
 const EXIT = 0.8;
-// A tutorial card shows this long before the chunk that it teaches.
+// Any descent onto a critter is a stomp, so the take-off window of a jump
+// over critters reaches earlier than the clear jump's, and a held stomp
+// comes down later than the jump over. The critter chunks stand their
+// critters STOMP_LEAD further on, to keep that window's middle REST after
+// the landing before it, and run on EXIT past where a held stomp off the
+// last critter comes down (b.stompLand).
+const STOMP_LEAD = 0.15;
+// A rhythmic spacing is never shorter than this (rule 2's 0.45 s); b.pulse
+// rounds it up to a whole or half beat.
+const PULSE_MIN = 0.45;
+// Tutorial cards (E17): a card shows where he last comes down before the
+// chunk it introduces, and that chunk's first input comes at least
+// CARD_LEAD after it; the chunk's run-in is stretched by up to RUNIN_MAX
+// for that.
+const CARD_LEAD = 1.2;
+const RUNIN_MAX = 0.5;
+// The gap between two beat-floor strokes (beatSteps), in seconds.
+const STROKE_GAP = 0.18;
+const HOP_GAP = 0.3; // beatSteps' gaps on and off the strokes: wider ones leave a blink at some phases
+// The trombone's own card shows this long before the take-off it teaches.
 const HINT_LEAD = 2.0;
+// The pit check: the far side of every pit is at most SAFE_REACH seconds of
+// running past the end of a respawn point (a ledge long enough for the
+// whole respawn run-in, respawnRoom in physics.js).
+const SAFE_REACH = 2.5;
+// The notes of a prize chord stand this far apart, one above the other.
+const PRIZE_STEP = 34;
 // Chunks that are only fair up to a run speed: they are played no faster.
 const MAX_SPEED = { barrelRun: CONFIG.barrelMaxSpeed };
 
@@ -180,19 +210,105 @@ function swingRun(v, hooks, at, keepPath = false) {
   return s;
 }
 
+// The flights b.notesJump knows by name: [how the input is held, the speed
+// it is launched at (0: a jump pressed on the ground)].
+const MOVES = {
+  tap: ["tap", 0],
+  hop: ["tap", 0],
+  full: ["full", 0],
+  leap: ["full", 0],
+  S: ["tap", "stomp"],
+  L: ["full", "stomp"],
+  BOING: ["tap", "boing"],
+  SLAM: ["tap", "slam"],
+  spring: ["tap", "spring"],
+  springHeld: ["full", "spring"],
+  balloon: ["tap", "balloon"],
+  balloonHeld: ["full", "balloon"],
+};
+
+function moveOf(kind) {
+  if (typeof kind === "number") return [kind, 0];
+  const m = MOVES[kind];
+  if (!m) throw new Error(`notesJump: unknown move "${kind}"`);
+  const c = CONFIG;
+  const vy = { stomp: c.stompVelocity, boing: c.critterBounceVelocity, slam: c.stompVelocity * c.slamBoost, spring: c.springVelocity, balloon: c.balloonVelocity }[m[1]] ?? 0;
+  return [m[0], vy];
+}
+
+// When a fling lets go: "bottom" as he passes under the hook, "sweet" 45
+// degrees up the far side, "auto" never (the hook throws him).
+const RELEASE = { bottom: 0, sweet: Math.PI / 4, auto: Infinity };
+
+/**
+ * A swing at one hook (hx, hy) past the end of a ledge (top LEDGE_Y, ending
+ * at x 0), run at v px/s: the jump is pressed at feet-x `at` and held until
+ * the swing reaches the release angle (RELEASE). Returns { path: feet [x, y]
+ * after every step from the press on, rel: the step he let go at, land: x
+ * where his feet come back down to LEDGE_Y, mid: x where they come down
+ * through y = midY (null if he never gets above it), top: [x, y] of the
+ * highest point after letting go }, or null if he never caught the hook.
+ */
+function flingRun(v, hx, hy, at, release, midY) {
+  const ledge = { type: "dock", x: -1e5, y: LEDGE_Y, w: 1e5, h: 200, solid: "full", safe: true, dx: 0, dy: 0 };
+  const ks = [{ x: hx, y: hy, grabbed: 0 }];
+  const h = createHero(Math.min(at, 0) - 40, LEDGE_Y);
+  h.ground = ledge;
+  const stop = RELEASE[release] ?? Infinity;
+  const path = [];
+  let pressed = false;
+  let caught = false;
+  let rel = null;
+  let mid = null;
+  let land = null;
+  let top = null;
+  for (let n = 0; n < 1200; n++) {
+    if (!pressed && h.x >= at) {
+      pressed = true;
+      h.buffer = CONFIG.jumpBuffer;
+    }
+    const held = pressed && rel === null && !(h.swing && h.swing.theta >= stop);
+    const prevY = h.y;
+    stepHero(h, DT, held, [ledge], v, {}, ks);
+    if (pressed) path.push([h.x, h.y]);
+    if (h.swing) caught = true;
+    if (!caught && pressed && h.ground) break; // came back down without catching it
+    if (caught && !h.swing && rel === null) rel = path.length - 1;
+    if (rel !== null) {
+      if (top === null || h.y < top[1]) top = [h.x, h.y];
+      if (mid === null && h.vy > 0 && prevY < midY && h.y >= midY) mid = h.x;
+      if (h.vy > 0 && prevY < LEDGE_Y && h.y >= LEDGE_Y) {
+        land = h.x;
+        break;
+      }
+    }
+    if (h.y > LEDGE_Y + 200) break;
+  }
+  if (rel === null) return null;
+  const r = (q) => Math.round(q);
+  return { path, rel, land: land === null ? null : r(land), mid: mid === null ? null : r(mid), top: top && [r(top[0]), r(top[1])] };
+}
+
 // ---------------------------------------------------------------- builder
 
 export class Builder {
-  constructor(rng, theme, bpm = 120) {
+  constructor(rng, theme, bpm = 120, meter = 4) {
     this.r = rng;
     this.x = 0;
     this.objects = [];
     this.decoKinds = theme?.decoKinds ?? ["lamp", "lifering", "coil"];
     this.perch = theme?.perch ?? "gull";
     this.bpm = bpm; // the zone song's tempo
+    this.meter = meter; // ...and beats in a bar of it
     this.v = 400; // this chunk's run speed, px/s (set for each chunk)
+    this.firstInput = null; // x of the first required input of the chunk being built (b.input)
+    this.safes = []; // stretches marked as respawn ledges with b.safe: [x0, x1]
     this.rows = []; // rhythmic rows: [x0, x1]
     this.lastLand = null; // where he last comes down in the chunk just built (on its last ledge)
+    this.chords = 0; // prize chords placed so far
+    this.chunk = 0; // the number of the chunk being built
+    this.pick = undefined; // its `pick` option: the branch the level check's greedy pass takes
+    this.firstPick = new Map(); // goal group -> the first branch named in it
   }
 
   // ---- time-based measures, at this chunk's speed
@@ -217,21 +333,60 @@ export class Builder {
     return (this.v * 60) / this.bpm;
   }
 
-  // px for a rhythmic spacing: a whole number of beats in [minSec, maxSec]
-  // (the one nearest the middle), else a whole number of half beats, else
-  // minSec.
-  cadence(minSec, maxSec) {
-    const beat = 60 / this.bpm;
-    const mid = (minSec + maxSec) / 2;
-    let best = null;
-    for (const unit of [beat, beat / 2]) {
-      for (let k = Math.ceil(minSec / unit - 1e-9); k * unit <= maxSec + 1e-9; k++) {
-        const t = k * unit;
-        if (best === null || Math.abs(t - mid) < Math.abs(best - mid)) best = t;
-      }
-      if (best !== null) break;
-    }
-    return this.sec(best ?? minSec);
+  // px for n beats of the zone's song.
+  beats(n) {
+    return Math.round(n * this.beat);
+  }
+
+  // Seconds of the smallest whole or half beat that is at least
+  // max(min, PULSE_MIN).
+  pulseSec(min = 0) {
+    const half = 30 / this.bpm;
+    return Math.ceil(Math.max(min, PULSE_MIN) / half - 1e-9) * half;
+  }
+
+  // ...in px: the spacing of a rhythmic row (barrels, treads, critters,
+  // bars in sequence), so a row crossed one input a pulse keeps every input
+  // on the beat grid.
+  pulse(min = 0) {
+    return this.sec(this.pulseSec(min));
+  }
+
+  // The old name of pulse (its upper bound is no longer used).
+  cadence(minSec) {
+    return this.pulse(minSec);
+  }
+
+  // The tiers over the floor: MID, which a full jump reaches (two thirds of
+  // its rise), and HIGH, which it never does (a step or a held bounce gets
+  // there).
+  get MID() {
+    return Math.round(0.66 * flight("full").apex);
+  }
+
+  get HIGH() {
+    return Math.round(flight("full").apex) + 32;
+  }
+
+  // The beat clock every beat floor of a chunk shares (E14): gone for the
+  // last CONFIG.beatGap beats of every bar, the gap centred on the middle of
+  // a tap hop taken on the bar's last beat.
+  beatClock() {
+    const hop = flight("tap").t / (60 / this.bpm); // in beats
+    return { period: this.meter, on: this.meter - CONFIG.beatGap, offset: +(1 - CONFIG.beatGap / 2 - hop / 2).toFixed(3) };
+  }
+
+  // Where he last comes down in the chunk just built, on its last ledge (a
+  // card introducing the next chunk shows there).
+  get lastLandX() {
+    return this.lastLand;
+  }
+
+  // A required input made with the feet at x: the first one of a chunk is
+  // its firstInputAt. (arcOver records its take-off; chunks that open with
+  // something else say so.)
+  input(x) {
+    if (this.firstInput === null || x < this.firstInput) this.firstInput = Math.round(x);
   }
 
   // A jump at this speed: flight() plus `dist`, the px it covers.
@@ -262,14 +417,15 @@ export class Builder {
   }
 
   /**
-   * Notes along the real path of a jump of `kind` ("tap", "full" or seconds
-   * held) taken at x0 at this speed, so they show the arc to fly.
-   * o: { y: take-off surface, drop: how much lower the landing is, vy: a
-   * bounce instead of a press, count, from/to: the part of the flight to
-   * cover (fractions), lift: px above the feet (default: mid-body) }.
-   * Returns the x where that jump lands.
+   * Notes spread evenly over the real path of a jump of `kind` ("tap",
+   * "full" or seconds held) taken at x0 at this speed, so they show the arc
+   * to fly. o: { y: take-off surface, drop: how much lower the landing is,
+   * vy: a bounce instead of a press, count, from/to: the part of the flight
+   * to cover (fractions), lift: px above the feet (default: mid-body) }.
+   * Returns the x where that jump lands. (The older chunks place their arcs
+   * this way; notesJump puts them on the beat.)
    */
-  notesJump(x0, kind = "full", o = {}) {
+  notesSpread(x0, kind = "full", o = {}) {
     const { y = LEDGE_Y, drop = 0, vy = 0, count = 4, from = 0.15, to = 0.85, lift = CONFIG.heroHeight / 2 } = o;
     const f = flight(kind, { vy, drop });
     const n = f.path.length;
@@ -279,6 +435,89 @@ export class Builder {
       this.add({ type: "note", x: Math.round(x0 + this.v * (k + 1) * DT), y: Math.round(y - f.path[k] - lift) });
     }
     return Math.round(x0 + this.v * f.t);
+  }
+
+  /**
+   * Notes on the real path of a move made with the feet at x0, half a beat
+   * apart in time (o.every beats) and centred on the flight, so they draw
+   * the line to fly and their pickups fall on eighth notes. kind: "tap",
+   * "full" (or seconds held), "S" and "L" (a stomp, finger up or held),
+   * "BOING", "SLAM", "spring", "springHeld", "balloon", "balloonHeld", or
+   * "fling" (o.fling: what b.fling returned; x0 is then the end of the
+   * ledge it starts from). o: { y: the surface it starts from (a bounce:
+   * the top of what it bounces off), drop: how much lower it comes down
+   * (negative: higher), count (default: as many as fit), every (beats),
+   * lift: px above the feet (default: mid-body) }. Returns the x where it
+   * comes down.
+   */
+  notesJump(x0, kind = "full", o = {}) {
+    const { y = LEDGE_Y, drop = 0, every = 0.5, lift = CONFIG.heroHeight / 2 } = o;
+    let pts; // feet [x, y] at the end of every step of the flight
+    if (kind === "fling") {
+      const f = o.fling;
+      pts = f.path.slice(f.rel).map(([px, py]) => [x0 + px, py]);
+    } else {
+      const [k, vy] = moveOf(kind);
+      const f = flight(k, { vy, drop });
+      pts = f.path.map((up, i) => [x0 + this.v * (i + 1) * DT, y - up]);
+    }
+    const T = pts.length * DT;
+    const step = (every * 60) / this.bpm;
+    const count = o.count ?? Math.floor(T / step + 1e-9) + 1;
+    const t0 = (T - (count - 1) * step) / 2;
+    for (let i = 0; i < count; i++) {
+      const j = Math.min(pts.length - 1, Math.max(0, Math.round((t0 + i * step) / DT) - 1));
+      this.add({ type: "note", x: Math.round(pts[j][0]), y: Math.round(pts[j][1] - lift) });
+    }
+    const last = pts[pts.length - 1];
+    return Math.round(kind === "fling" ? last[0] : x0 + this.v * T);
+  }
+
+  /**
+   * A column of notes down the path of a drop off an edge (o.dive: a dive)
+   * that starts with the feet at (x, y), a quarter beat apart in time
+   * (o.every beats), at mid-body height, while he is above the floor he
+   * comes down on (o.drop px under y; default the floor). Returns the x
+   * where he comes down.
+   */
+  column(x, y, count = 3, o = {}) {
+    const { drop = LEDGE_Y - y, dive = false, every = 0.25, lift = CONFIG.heroHeight / 2 } = o;
+    const h = createHero(0, 0);
+    if (dive) startDive(h);
+    const step = (every * 60) / this.bpm;
+    let placed = 0;
+    let n = 0;
+    while (n < 2000) {
+      stepHero(h, DT, false, [], 0, {});
+      n++;
+      if (h.y >= drop) break;
+      if (placed < count && n * DT >= (placed + 1) * step - 1e-9) {
+        this.add({ type: "note", x: Math.round(x + this.v * n * DT), y: Math.round(y + h.y - lift) });
+        placed++;
+      }
+    }
+    return Math.round(x + this.v * n * DT);
+  }
+
+  /**
+   * A swing at one hook hung o.hx px past the end of a ledge (default
+   * 0.45 s of running) at height o.hy, the jump pressed in the middle of the
+   * take-offs that catch it (see swing) and held until the release:
+   * "bottom" (as he passes under the hook), "sweet" (45 degrees up the far
+   * side) or "auto" (held on until the hook throws him). Returns { at, hook:
+   * [hx, hy], release, path: feet [x, y] after every step from the press
+   * on, rel: the step he let go at, land: where his feet come back down to
+   * the ledge's height, mid: where they come down through MID (null if the
+   * fling never gets that high), top: the highest point after letting go,
+   * t: seconds from letting go to landing }, every x from the ledge's end;
+   * null if no take-off catches the hook.
+   */
+  fling(release = "auto", { hx = this.sec(0.45), hy = HOOK_Y } = {}) {
+    const s = this.swing([[hx, hy]]);
+    if (!s) return null;
+    const r = flingRun(this.v, hx, hy, s.at, release, LEDGE_Y - this.MID);
+    if (!r) return null;
+    return { ...r, at: s.at, hook: [hx, hy], release, t: (r.path.length - 1 - r.rel) * DT };
   }
 
   // The jump that crosses a plain gap of width g (drop: how much lower the
@@ -299,7 +538,9 @@ export class Builder {
     const { drop = 0, y = LEDGE_Y, count = 4 } = o;
     const kind = this.arcKind(g, drop);
     const span = this.flight(kind, { drop }).dist;
-    return this.notesJump(Math.round(this.x + g / 2 - span / 2), kind, { y, drop, count });
+    const x0 = Math.round(this.x + g / 2 - span / 2);
+    this.input(x0);
+    return this.notesSpread(x0, kind, { y, drop, count });
   }
 
   // The length of a chunk's last ledge, starting here, that runs on EXIT
@@ -308,6 +549,23 @@ export class Builder {
   runOut(land, min = 0) {
     this.lastLand = Math.round(land);
     return Math.max(Math.round(min), Math.round(land - this.x) + this.sec(EXIT));
+  }
+
+  // Where he comes down at the latest after a stomp on a critter standing at
+  // x, `up` px above the ledge he comes down to, holding the bounce all the
+  // way: the furthest touch (on its top, or on its side as he passes) plus
+  // that flight. Its beat hop counts at full height.
+  stompLand(x, up = 0) {
+    const hw = CONFIG.heroHalfWidth;
+    const r = CONFIG.critterRadius;
+    let last = x;
+    for (let dx = 0; dx <= hw + r - 2; dx += 2) {
+      const side = Math.max(0, dx - hw);
+      const feet = up + r + 6 + Math.sqrt(Math.max(0, (r - 2) ** 2 - side * side)); // above the ledge
+      const f = this.flight("full", { vy: CONFIG.stompVelocity, drop: Math.round(feet) });
+      last = Math.max(last, x + dx + f.dist);
+    }
+    return Math.round(last);
   }
 
   // Marks [x0, x1] as a rhythmic row: hops one beat after another, which
@@ -385,6 +643,81 @@ export class Builder {
 
   notesRow(x, y, w, count) {
     this.add({ type: "notes", x, y, w, h: 0, count });
+  }
+
+  // Runs fn() and marks every note it placed as alt: the safe branch of a
+  // fork, collected like any other but not part of par. Returns what fn
+  // returns.
+  alt(fn) {
+    const k = this.objects.length;
+    const out = fn();
+    for (let i = k; i < this.objects.length; i++) {
+      const o = this.objects[i];
+      if (o.type === "note" || o.type === "notes") o.alt = true;
+    }
+    return out;
+  }
+
+  // A prize chord: three notes PRIZE_STEP apart, one above the other,
+  // centred on (x, y). Taking all three is an ENCORE.
+  prize(x, y) {
+    const chord = this.chords++;
+    for (const k of [-1, 0, 1]) this.add({ type: "note", x: Math.round(x), y: Math.round(y + k * PRIZE_STEP), prize: true, chord });
+  }
+
+  // A one-way shelf: x its left edge, y its top surface (a respawn point
+  // when it is at least respawnRoom(v) long, as a dock is).
+  shelf(x, y, w) {
+    return this.add({ type: "shelf", x: Math.round(x), y: Math.round(y), w: Math.round(w), h: 18 });
+  }
+
+  // A low bar to slide under: x its left edge, w 50-140 px, y its bottom
+  // edge (left out: CONFIG.barClearance over the floor under it).
+  bar(x, w, y) {
+    const o = { type: "bar", x: Math.round(x), w: Math.round(w) };
+    if (y !== undefined) o.y = Math.round(y);
+    return this.add(o);
+  }
+
+  /**
+   * A goal marker for the level check's greedy pass (never drawn; the game
+   * ignores it): { x, y, kind, group, pick }, kind one of reel, shelf, notes,
+   * chord, lever. Goals in one `group` are exclusive branches, `pick` naming
+   * the branch each belongs to; the chunk option `pick` says which branch
+   * the greedy pass takes (by default the first one named). `wanted` says
+   * whether the greedy pass goes for this one.
+   */
+  goal({ x, y, kind, group, pick }, fn = null) {
+    let wanted = true;
+    let g = undefined;
+    if (group !== undefined) {
+      g = `${this.chunk}:${group}`;
+      if (!this.firstPick.has(g)) this.firstPick.set(g, pick);
+      wanted = (this.pick ?? this.firstPick.get(g)) === pick;
+    }
+    const o = this.add({ type: "goal", x: Math.round(x), y: Math.round(y), kind, group: g, pick, wanted });
+    // fn() places the notes of this branch: they are tagged with it, and
+    // the ones on a branch the greedy pass does not take (offPick) are left
+    // out of its note target.
+    if (fn) {
+      const k = this.objects.length;
+      fn();
+      for (let i = k; i < this.objects.length; i++) {
+        const q = this.objects[i];
+        if (q.type !== "note" && q.type !== "notes") continue;
+        q.branch = g ?? `${this.chunk}:${kind}`;
+        if (!wanted) q.offPick = true;
+      }
+    }
+    return o;
+  }
+
+  // Marks [x, x + w] as a respawn ledge: the docks, crates and shelves whose
+  // top lies along it are safe (he respawns on them, and the pit check
+  // counts them) if they are long enough for the run-in (respawnRoom).
+  safe(x, w) {
+    this.safes.push([Math.round(x), Math.round(x + w)]);
+    return this.add({ type: "safe", x: Math.round(x), w: Math.round(w) });
   }
 
   notesArc(x, y, w, h, count) {
@@ -485,15 +818,16 @@ export const CHUNKS = {
     b.crate(X + 2 * cw, 70, LEDGE_Y, cw);
     b.crate(X + 2 * cw, 70, LEDGE_Y - 70, cw);
     if (down) b.crate(X + 3 * cw, 70, LEDGE_Y, cw);
-    b.notesJump(b.takeoffOnto(X, 70), "tap", { drop: -70, count: 3 });
-    b.notesJump(b.takeoffOnto(X + 2 * cw, 70), "tap", { y: LEDGE_Y - 70, drop: -70, count: 3 });
+    b.notesSpread(b.takeoffOnto(X, 70), "tap", { drop: -70, count: 3 });
+    b.notesSpread(b.takeoffOnto(X + 2 * cw, 70), "tap", { y: LEDGE_Y - 70, drop: -70, count: 3 });
   },
 
   // Bobbing barrels over the water, one jump each: tap hops a beat apart,
   // or (o.leap) full jumps a beat and a half apart, to teach the hold.
-  // They bob in a swell that travels with the hero: each barrel is one
-  // jump's time behind the one before, so every barrel he lands on is at
-  // the height the one he left was at, whenever he comes.
+  // They bob on the music clock in a swell that travels with the hero: each
+  // barrel is one jump's time (in beats) behind the one before, so every
+  // barrel he lands on is at the height the one he left was at, whenever he
+  // comes.
   // Barrels are narrow (76-84 px), so a row is only fair up to
   // CONFIG.barrelMaxSpeed: the level runs no faster over it (MAX_SPEED), and
   // the pitch never drops under one hop and a moment on the barrel.
@@ -503,20 +837,21 @@ export const CHUNKS = {
     const w = Math.round(lerp(84, 76, d));
     const by = 540; // barrel tops bob around this
     const bob = Math.round(lerp(10, 18, d));
-    const freq = CONFIG.barrelBobFreq;
-    const phase0 = b.r() * Math.PI * 2;
+    const period = CONFIG.moverBeats.barrel; // beats
+    const phase0 = b.r() * period;
     const hang = flight(kind).t + 0.02;
     const pitch = Math.max(o.leap ? b.cadence(0.7, 0.8) : b.cadence(0.45, 0.6), b.sec(hang));
     const on = b.flight(kind, { drop: by - LEDGE_Y }).dist;
     const off = b.flight(kind, { drop: LEDGE_Y - by }).dist;
     // Take off just before the ledge's end to land mid-barrel.
     let x = b.x + on - w / 2 - b.sec(0.05);
-    b.notesJump(x + w / 2 - on, kind, { drop: by - LEDGE_Y, count: 3 });
+    b.input(x + w / 2 - on);
+    b.notesSpread(x + w / 2 - on, kind, { drop: by - LEDGE_Y, count: 3 });
     b.row(x, x + (n - 1) * pitch + w + CONFIG.heroHalfWidth);
     for (let i = 0; i < n; i++) {
-      const phase = (((phase0 - (freq * i * pitch) / b.v) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      b.add({ type: "barrel", x: Math.round(x), y: by, w, bob, freq, phase });
-      b.notesJump(x + w / 2, kind, { y: by, drop: i < n - 1 ? 0 : LEDGE_Y - by, count: 3 });
+      const phaseBeats = (((phase0 - (i * pitch) / b.beat) % period) + period) % period;
+      b.add({ type: "barrel", x: Math.round(x), y: by, w, bob, phaseBeats: +phaseBeats.toFixed(3) });
+      b.notesSpread(x + w / 2, kind, { y: by, drop: i < n - 1 ? 0 : LEDGE_Y - by, count: 3 });
       if (i < n - 1) x += pitch;
     }
     // The ledge starts where a jump from the last barrel's middle comes down
@@ -526,8 +861,9 @@ export const CHUNKS = {
     b.ledge(b.runOut(land, b.sec(1.1)));
   },
 
-  // A critter on the dock (two side by side when harder): jump high over
-  // or whistle. A full jump over them takes off REST after the landing.
+  // A critter on the dock (two side by side when harder): jump high over,
+  // stomp or whistle. A full jump over them takes off REST (and the stomp
+  // lead) after the landing.
   critterDock(b, d) {
     const g = b.jumpGap(d * 0.7);
     const land = b.arcOver(g);
@@ -536,30 +872,30 @@ export const CHUNKS = {
     const sp = two ? b.sec(0.24) : 0;
     const half = Math.round(b.leap / 2);
     const x0 = b.x;
-    const mid = Math.max(x0 + b.sec(1.0) + sp / 2, land + b.sec(REST) + half); // the middle of the pair
+    const mid = Math.max(x0 + b.sec(1.0) + sp / 2, land + b.sec(REST + STOMP_LEAD) + half); // the middle of the pair
     const cx = Math.round(mid - sp / 2);
-    b.ledge(b.runOut(mid + half));
+    b.ledge(b.runOut(Math.max(mid + half, b.stompLand(cx + sp))));
     b.add({ type: "critter", x: cx, y: LEDGE_Y });
     if (two) b.add({ type: "critter", x: cx + sp, y: LEDGE_Y });
-    b.notesJump(Math.round(mid - half), "full", { count: 3, from: 0.3, to: 0.7 });
+    b.notesSpread(Math.round(mid - half), "full", { count: 3, from: 0.3, to: 0.7 });
   },
 
-  // A critter on a crate, then one on the ground: a full jump over each,
-  // the second REST after the first comes down.
+  // A critter on a crate, then one on the ground: a full jump over each (or
+  // a stomp), the second REST after the first comes down.
   critterCrate(b, d) {
     const g = b.jumpGap(d * 0.7);
     const land = b.arcOver(g);
     b.gap(g);
     const half = Math.round(b.leap / 2);
     const x0 = b.x;
-    const c1 = Math.max(x0 + b.sec(1.0) + CW / 2, land + b.sec(REST) + half); // the crate's middle
-    const c2 = c1 + 2 * half + b.sec(REST);
-    b.ledge(b.runOut(c2 + half));
+    const c1 = Math.max(x0 + b.sec(1.0) + CW / 2, land + b.sec(REST + STOMP_LEAD) + half); // the crate's middle
+    const c2 = Math.max(c1 + half, b.stompLand(c1, 80)) + b.sec(REST + STOMP_LEAD) + half;
+    b.ledge(b.runOut(Math.max(c2 + half, b.stompLand(c2))));
     const X = Math.round(c1 - CW / 2);
     b.crate(X, 80);
     b.add({ type: "critter", x: X + CW / 2, y: LEDGE_Y - 80 });
     b.add({ type: "critter", x: Math.round(c2), y: LEDGE_Y });
-    b.notesJump(Math.round(c1 - half), "full", { count: 4, from: 0.25, to: 0.75 });
+    b.notesSpread(Math.round(c1 - half), "full", { count: 4, from: 0.25, to: 0.75 });
   },
 
   // Two drifting rafts between ledges. Each is long enough to come down on
@@ -573,7 +909,8 @@ export const CHUNKS = {
       b.gap(g);
       const out = b.arcLead(g, i === 0 ? 0 : LEDGE_Y - ry); // the take-off off this raft
       const rw = Math.max(170, Math.round(land - b.x) + b.sec(REST) + out + 2 * drift);
-      b.add({ type: "raft", x: b.x, y: ry, w: rw, drift, phase: i * 2.1 + b.r() });
+      const phaseBeats = (((i * 2.1 + b.r()) / TAU) * CONFIG.moverBeats.raft) % CONFIG.moverBeats.raft;
+      b.add({ type: "raft", x: b.x, y: ry, w: rw, drift, phaseBeats: +phaseBeats.toFixed(3) });
       b.x += rw;
     }
     const land = b.arcOver(g, { y: ry, drop: LEDGE_Y - ry, count: 3 });
@@ -600,7 +937,7 @@ export const CHUNKS = {
     b.crate(X + CW, 80);
     b.crate(X + CW, 80, LEDGE_Y - 80);
     b.crate(X + 2 * CW, 80);
-    b.notesJump(b.takeoffOnto(X + CW, 160, "full"), "full", { drop: -160, count: 3, from: 0.3, to: 0.8 });
+    b.notesSpread(b.takeoffOnto(X + CW, 160, "full"), "full", { drop: -160, count: 3, from: 0.3, to: 0.8 });
   },
 
   // ---- Instrument set pieces.
@@ -657,8 +994,8 @@ export const CHUNKS = {
     const w = springWallAt(b, sx, 0.1);
     b.ledge(b.runOut(w.high, w.wall + CW + b.sec(1.0) - x0), { dress: false });
     w.place();
-    b.notesJump(sx + 8, "tap", { vy, count: 4, from: 0.1, to: 0.6 });
-    b.add({ type: "reel", x: sx + 8 + b.sec(high.tApex), y: Math.round(LEDGE_Y - (low.apex + high.apex) / 2 - 20) });
+    b.notesSpread(sx + 8, "tap", { vy, count: 4, from: 0.1, to: 0.6 });
+    b.goal({ ...b.add({ type: "reel", x: sx + 8 + b.sec(high.tApex), y: Math.round(LEDGE_Y - (low.apex + high.apex) / 2 - 20) }), kind: "reel" });
   },
 
   // A critter to flip with a whistle and bounce off; the reel floats at the
@@ -677,32 +1014,21 @@ export const CHUNKS = {
     b.ledge(b.runOut(cx + Math.max(half, bounce), cx - x0 + b.sec(1.2)));
     b.add({ type: "critter", x: cx, y: LEDGE_Y });
     const f = flight("tap", { vy });
-    b.add({ type: "reel", x: cx + b.sec(f.tApex), y: Math.round(feet - f.apex - 24) });
+    b.goal({ ...b.add({ type: "reel", x: cx + b.sec(f.tApex), y: Math.round(feet - f.apex - 24) }), kind: "reel" });
   },
 
-  // A tutorial card, shown HINT_LEAD (o.lead) seconds of running before the
-  // next chunk, and not before he has come down on the ledge it shows on
-  // (so not while the last chunk still asks for something). That ledge is
-  // made longer if need be, with a few notes along the extra stretch. o.x
-  // puts the card at a fixed x instead.
+  // A tutorial card (E17): { text, desktop, teach }, teach the input it
+  // waits for (tap, hold, whistle, slide, dive or hook). It shows where he
+  // last comes down in the chunk before (b.lastLandX: not while that chunk
+  // still asks for something), and buildFromChunks stretches the next
+  // chunk's run-in so that chunk's first input comes CARD_LEAD after it.
+  // o.x puts the card at a fixed x instead. Returns the card.
   hint(b, d, o) {
     const card = { type: "hint", text: o.text, desktop: o.desktop ?? o.text };
-    if (o.x !== undefined) {
-      b.add({ ...card, x: o.x });
-      return;
-    }
-    const lead = b.sec(o.lead ?? HINT_LEAD);
+    if (o.teach) card.teach = o.teach;
+    if (o.x !== undefined) return b.add({ ...card, x: o.x, fixed: true });
     const land = b.lastLand ?? b.x - b.sec(EXIT);
-    const end = b.x;
-    const dock = b.objects.findLast((q) => q.type === "dock" && q.x + q.w === end);
-    const more = dock ? Math.max(0, Math.round(land + lead - end)) : 0;
-    if (more > 0) {
-      dock.w += more;
-      for (const q of b.objects) if (q.type === "deco" && q.x > end - 40 && q.x <= end) q.x += more; // keep a perch at the end
-      if (more >= b.sec(0.6)) b.notesRow(end + b.sec(0.15), LEDGE_Y - 50, more - b.sec(0.45), Math.round(more / b.sec(0.4)));
-      b.x += more;
-    }
-    b.add({ ...card, x: Math.round(Math.max(land, b.x - lead)) });
+    return b.add({ ...card, x: Math.round(land) });
   },
 
   landing(b) {
@@ -796,51 +1122,59 @@ export const CHUNKS = {
     // A held bounce flies further: the ledge runs on EXIT past it too.
     b.ledge(b.runOut(w.high), { dress: false });
     w.place();
-    b.notesJump(sx + 8, "tap", { vy, count: 5, from: 0.12, to: 0.88 });
+    b.notesSpread(sx + 8, "tap", { vy, count: 5, from: 0.12, to: 0.88 });
   },
 
-  // Paint-stroke steps that blink out together for the last quarter beat of
-  // every bar (so it works at any tempo and speed): hop the gaps between
-  // them, and be in the air when they tremble. A step and its gap last
-  // three beats, which leaves room for both hops wherever the bar falls.
+  // Paint strokes on the beat clock (E14, b.beatClock): they blink out
+  // together for half a beat once a bar, in the middle of a tap hop taken
+  // on the bar's last beat, and tremble half a beat before. A hop gap onto
+  // them, strokes two beats apart with a short gap between them, and a hop
+  // gap off them. Whenever they tremble there is a fair way to be in the
+  // air through the blink wherever he is: a tap that comes down on the
+  // same stroke, or a held jump on to the next one. (The plan's strokes
+  // one beat apart left no fair timing at some arrival phases, and the old
+  // steps three beats apart, with full gaps between them, neither once the
+  // blink became half a beat; see the stage report.)
   beatSteps(b, d) {
     const n = 2 + Math.round(d);
-    const pitch = b.sec((3 * 60) / b.bpm);
-    const g = b.jumpGap(lerp(0.05, 0.4, d));
-    const g0 = b.jumpGap(d * 0.5);
-    b.arcOver(g0);
-    b.gap(g0);
+    const pitch = b.beats(2);
+    const g = b.sec(STROKE_GAP);
+    const hop = b.sec(HOP_GAP); // the hop gaps on and off
+    b.arcOver(hop);
+    b.gap(hop);
     const first = b.x;
+    const clock = b.beatClock();
     let land = 0;
     for (let i = 0; i < n; i++) {
-      b.add({ type: "beat", x: b.x, y: LEDGE_Y, w: pitch - g, period: 4, on: 3.75, offset: 0 });
+      b.add({ type: "beat", x: b.x, y: LEDGE_Y, w: pitch - g, ...clock });
       b.x += pitch - g;
-      if (i === n - 1) b.row(first, b.x + CONFIG.heroHalfWidth); // the hops off them keep the bar
-      const gg = i < n - 1 ? g : b.jumpGap(d * 0.5);
-      land = b.arcOver(gg, { count: 3 });
+      if (i === n - 1) b.row(first, b.x + CONFIG.heroHalfWidth); // hops on the beat
+      const gg = i < n - 1 ? g : hop;
+      land = b.arcOver(gg, { count: i < n - 1 ? 2 : 3 });
       b.gap(gg);
     }
     b.ledge(b.runOut(land, b.sec(1.0)));
   },
 
-  // Platforms riding up and down on chains, a hop apart. They move in a
-  // swell that travels with the hero (each one hop's time behind the one
-  // before), so every lift he lands on is where the last one was.
+  // Platforms riding up and down on chains, a hop apart, on the music
+  // clock. They move in a swell that travels with the hero (each one hop's
+  // time, in beats, behind the one before), so every lift he lands on is
+  // where the last one was.
   liftHop(b, d) {
     const n = 2 + Math.round(d);
     const w = Math.max(160, b.sec(0.38));
     const range = Math.round(lerp(36, 64, d));
-    const speed = lerp(1.6, 2.2, d);
+    const period = CONFIG.moverBeats.lift; // beats
     const baseY = 480;
     const pitch = Math.max(w + 60, b.cadence(0.6, 0.8));
     const g0 = b.jumpGap(lerp(0.2, 0.5, d));
     b.arcOver(g0, { drop: baseY - LEDGE_Y, count: 3 });
     b.gap(g0);
-    const phase0 = b.r() * TAU;
+    const phase0 = b.r() * period;
     const first = b.x;
     for (let i = 0; i < n; i++) {
-      const phase = (((phase0 - (speed * i * pitch) / b.v) % TAU) + TAU) % TAU;
-      b.add({ type: "lift", x: b.x, y: baseY, w, range, speed, phase });
+      const phaseBeats = (((phase0 - (i * pitch) / b.beat) % period) + period) % period;
+      b.add({ type: "lift", x: b.x, y: baseY, w, range, phaseBeats: +phaseBeats.toFixed(3) });
       if (i === n - 1) break;
       b.x += w;
       b.arcOver(pitch - w, { y: baseY, count: 3 });
@@ -869,19 +1203,19 @@ export const CHUNKS = {
     // end comes down on it; that jump comes REST after the landing.
     const { x1 } = b.ledge(Math.max(b.sec(0.9), Math.round(land - b.x) + b.sec(REST + 0.12)));
     const t0 = x1 - b.sec(0.12);
-    let mid = b.notesJump(t0, "full", { drop: -rise, count: 3 });
+    let mid = b.notesSpread(t0, "full", { drop: -rise, count: 3 });
     const first = Math.round(mid - 28);
     for (let i = 0; i < n; i++) {
       b.add({ type: "balloon", x: Math.round(mid - 28), y: top });
       if (i === n - 1) break;
       const kind = d >= 0.6 && i === n - 2 ? "full" : "tap";
-      mid = b.notesJump(mid, kind, { vy, y: top, count: 3 });
+      mid = b.notesSpread(mid, kind, { vy, y: top, count: 3 });
     }
     b.row(first, mid + 28 + CONFIG.heroHalfWidth); // bounce after bounce
     // Down from the last one to a ledge, which runs on EXIT past where a
     // held bounce comes down too (a player still holding from the bounce
     // before flies further).
-    const end = b.notesJump(mid, "tap", { vy, y: top, drop: rise, count: 3 });
+    const end = b.notesSpread(mid, "tap", { vy, y: top, drop: rise, count: 3 });
     const held = mid + b.flight("full", { vy, drop: rise }).dist;
     b.x = Math.round(end - b.sec(0.3));
     b.ledge(b.runOut(Math.max(end, held), b.sec(1.1)));
@@ -889,11 +1223,12 @@ export const CHUNKS = {
 
   // A hall with floating ghosts at head height: whistle to spook them (and
   // collect the notes under them), or jump high over them.
-  // Each ghost is a jump or a whistle of its own: a full jump over one (it
-  // sways up to 40 px either way, the second one 60) takes off REST after
-  // the landing before it, and the ledge runs on EXIT past the last landing.
-  // A pair is too far apart for one whistle; two whistles a cooldown apart
-  // still fit.
+  // Each ghost is a jump or a whistle of its own: a full jump over one
+  // takes off REST after the landing before it, and the ledge runs on EXIT
+  // past the last landing (with 40 px to spare before a ghost and 60 after
+  // the second: room the ghosts once took swaying sideways; they now only
+  // bob on the beat). A pair is too far apart for one whistle; two whistles
+  // a cooldown apart still fit.
   ghostHall(b, d) {
     const g = b.jumpGap(d * 0.6);
     const land = b.arcOver(g);
@@ -907,7 +1242,7 @@ export const CHUNKS = {
     b.add({ type: "ghost", x: gx, y: 450 });
     b.notesRow(gx - b.sec(0.3), 470, b.sec(0.6), 4);
     if (two) {
-      b.add({ type: "ghost", x: gx + sp, y: 450, range: 60 });
+      b.add({ type: "ghost", x: gx + sp, y: 450 });
       b.notesRow(gx + sp - b.sec(0.3), 470, b.sec(0.6), 4);
     }
   },
@@ -971,47 +1306,366 @@ export const CHUNKS = {
     b.add({ type: "hook", x: x1 + hx, y: HOOK_Y });
     b.notesPath(s.path.slice(0, s.rel), x1, { from: 0.45, to: 0.95, count: 3 });
     const top = s.path.slice(s.rel).reduce((a, p) => (p[1] < a[1] ? p : a));
-    b.add({ type: "reel", x: Math.round(x1 + top[0]), y: Math.round(top[1] - CONFIG.heroHeight / 2) });
+    b.goal({ ...b.add({ type: "reel", x: Math.round(x1 + top[0]), y: Math.round(top[1] - CONFIG.heroHeight / 2) }), kind: "reel" });
     hookExit(b, x1, s, b.sec(0.25));
   },
+
+  // ---- Bench pieces for the new parts (tests and screenshots; not placed
+  // in any level yet).
+
+  // Low bars to slide under, the first a REST after the landing; with
+  // d > 0.5 the second is a long one, a short tunnel.
+  barRow(b, d) {
+    const g = b.jumpGap(d * 0.5);
+    const land = b.arcOver(g);
+    b.gap(g);
+    const hw = CONFIG.heroHalfWidth;
+    const x0 = b.x;
+    const w1 = 90;
+    const w2 = d > 0.5 ? 140 : 90;
+    // The slide starts about half a slide before the bar.
+    const bx1 = Math.max(x0 + b.sec(1.0), land + b.sec(REST + CONFIG.slideTime / 2) + hw);
+    const bx2 = bx1 + w1 + b.sec(CONFIG.slideTime + REST);
+    b.ledge(b.runOut(bx2 + w2 + hw, bx2 + w2 - x0 + b.sec(1.0)), { dress: false });
+    for (const [x, w] of [[bx1, w1], [bx2, w2]]) {
+      b.bar(x, w);
+      b.notesRow(x - 10, LEDGE_Y - 24, w + 20, 3);
+    }
+  },
+
+  // An upper route: a wide shelf a full jump up (safe, so he can respawn on
+  // it), with notes along it and a prize chord over its far end; the low
+  // road runs on under it with fewer notes (alt: the safe branch).
+  shelfHop(b, d) {
+    const g = b.jumpGap(d * 0.5);
+    const land = b.arcOver(g);
+    b.gap(g);
+    const up = 140;
+    const x0 = b.x;
+    let X = x0 + b.sec(1.0);
+    X += Math.max(0, land + b.sec(REST) - b.takeoffOnto(X, up, "full"));
+    const w = Math.max(respawnRoom(b.v), b.sec(1.1));
+    const hw = CONFIG.heroHalfWidth;
+    const touch = X + w + hw + b.sec(fallTime(up)); // off its end, down to the floor
+    b.ledge(b.runOut(touch), { dress: false });
+    b.shelf(X, LEDGE_Y - up, w);
+    b.notesSpread(b.takeoffOnto(X, up, "full"), "full", { drop: -up, count: 3, from: 0.3, to: 0.8 });
+    b.notesRow(X + b.sec(0.15), LEDGE_Y - up - 50, w - b.sec(0.4), 4);
+    b.prize(X + w - b.sec(0.15), LEDGE_Y - up - 60);
+    b.goal({ x: X + w / 2, y: LEDGE_Y - up, kind: "shelf", group: "road", pick: "high" });
+    b.alt(() => b.notesRow(X + b.sec(0.2), LEDGE_Y - 50, w - b.sec(0.4), 3));
+    b.goal({ x: X + w / 2, y: LEDGE_Y, kind: "notes", group: "road", pick: "low" });
+  },
+
+  // ---- Core pieces of the campaign plan (its section 2.2), written with
+  // the beat helpers. Bench pieces for now: the level stage places them.
+
+  // The conga line: critters a finger-up stomp (S) or a held one (L) apart,
+  // so landing on the first plays the chain. Safe: a whistle (or a hop over
+  // each); greedy: the stomps, and the prize chord at the top of the last
+  // bounce. Hop gap @0-0.35, first critter @1.1.
+  //   d < 0.25    two critters an S apart, then clear floor
+  //   d 0.25-0.4  a third 1.8 s past the first (a held bounce, then 0.45 s)
+  //   d 0.4-0.9   S, L (a finger-up bounce off the second lands short of the third)
+  //   d >= 0.9    S, L, S, each critter on its own post over water
+  stompRow(b, d) {
+    const up = 2 * CONFIG.critterRadius - 2; // his feet meet a critter's head this high
+    const vy = CONFIG.stompVelocity;
+    const S = b.flight("tap", { vy }).t; // contact to contact, finger up
+    const L = b.flight("full", { vy }).t; // ...held
+    const x0 = b.x;
+    const g = b.sec(0.35);
+    b.arcOver(g, { count: 2 });
+    b.gap(g);
+    const steps = d < 0.25 ? [S] : d < 0.4 ? [S, 1.8 - S] : d < 0.9 ? [S, L] : [S, L, S];
+    // The first critter @1.1, or REST and a body's width past where a held
+    // jump over the gap comes down, if that is later (rule 2 for the whistle
+    // or hop the safe line answers it with).
+    const held = x0 + Math.round(g / 2 + b.leap / 2);
+    const half = 85; // d >= 0.9: each critter's post is 170 px wide...
+    const pg = b.sec(0.2); // ...with a little hop between
+    let c1 = Math.max(x0 + b.sec(1.1), held + b.sec(REST) + CONFIG.heroHalfWidth + CONFIG.critterRadius);
+    if (d >= 0.9) c1 = Math.max(c1, held + b.sec(REST) + b.arcLead(pg) + pg + half); // the hop onto the first post too
+    const cs = [c1];
+    for (const s of steps) cs.push(cs[cs.length - 1] + b.sec(s));
+    const last = cs[cs.length - 1];
+    // Where he comes down at the latest: a held stomp or a held BOING off the last.
+    const boing = b.flight("full", { vy: CONFIG.critterBounceVelocity, drop: up }).dist;
+    const out = Math.max(b.stompLand(last), last + CONFIG.critterRadius + boing);
+    const end = x0 + b.sec(d >= 0.9 ? 3.4 : d >= 0.25 && d < 0.4 ? 4.0 : 3.0);
+    if (d < 0.9) {
+      b.ledge(b.runOut(out, end - b.x), { dress: false });
+    } else {
+      // Posts over water.
+      b.ledge(cs[0] - half - pg - b.x, { dress: false });
+      for (const c of cs) {
+        b.x = c - half;
+        b.ledge(2 * half, { dress: false });
+      }
+      b.row(cs[0] - half - pg, b.x); // post to post, one input a bounce
+      b.gap(pg);
+      b.ledge(b.runOut(out, end - b.x), { dress: false });
+    }
+    for (const c of cs) b.add({ type: "critter", x: c, y: LEDGE_Y });
+    // Notes: 2 on each S arc, 3 on each L arc; the chord at the top of the
+    // last bounce (finger up).
+    for (let i = 0; i < steps.length; i++) {
+      const long = steps[i] > S + 0.01;
+      const down = d >= 0.25 && d < 0.4 && i === 1; // the held bounce comes down on the floor
+      b.notesJump(cs[i], long ? "L" : "S", { y: LEDGE_Y - up, drop: down ? up : 0, count: long ? 3 : 2 });
+    }
+    const top = b.flight("tap", { vy });
+    const cx = last + b.sec(top.tApex);
+    const cy = LEDGE_Y - up - top.apex - CONFIG.heroHeight / 2;
+    b.prize(cx, cy);
+    b.goal({ x: cx, y: cy, kind: "chord" });
+  },
+
+  // Duck the beams: bar 1 @0.9, bar 2 one pulse (0.75 s or more) later.
+  // Safe: a slide under each. Greedy (d >= 0.4): slide under the first,
+  // hop for the chord between them, and dive: the roll carries him under
+  // the second. d < 0.4: 1.1 s apart, no chord; d >= 0.8: the second bar is
+  // a 0.7 s tunnel taken in one slide.
+  slideBars(b, d) {
+    const hw = CONFIG.heroHalfWidth;
+    const x0 = b.x;
+    const bx1 = x0 + b.sec(0.9);
+    const bars = [[bx1, 60]];
+    const bx2 = bx1 + (d < 0.4 ? b.sec(1.1) : b.pulse(0.75));
+    if (d < 0.8) bars.push([bx2, 90]);
+    else {
+      const len = b.sec(0.7);
+      const n = Math.ceil(len / 140);
+      for (let k = 0; k < n; k++) {
+        const a = Math.round((k * len) / n);
+        bars.push([bx2 + a, Math.round(((k + 1) * len) / n) - a]);
+      }
+    }
+    const [lx, lw] = bars[bars.length - 1];
+    b.input(bx1 - hw - b.sec(CONFIG.slideTime / 2));
+    b.ledge(b.runOut(lx + lw + hw, x0 + b.sec(2.6) - b.x), { dress: false });
+    for (const [x, w] of bars) b.bar(x, w);
+    // A pair of notes at slide height under the first bar and under the second.
+    for (const [x, w] of [bars[0], bars[1]]) b.notesRow(x + Math.round(w / 2) - 17, LEDGE_Y - 20, 34, 2);
+    if (d >= 0.4) {
+      // The chord at the top of a tap hop taken as he comes out from under bar 1.
+      const f = b.flight("tap");
+      const cx = bx1 + 60 + hw + b.sec(0.1 + f.tApex);
+      const cy = LEDGE_Y - f.apex - CONFIG.heroHeight / 2;
+      b.prize(cx, cy);
+      b.goal({ x: cx, y: cy, kind: "chord" });
+    }
+  },
+
+  // Over the crate, under the beam, again. Crate 1 @0.6; bar 1 one
+  // pulse(c + 0.45) after the crate's face, c its clearance (running over
+  // it and the drop off it), so a slide's window stays open 0.45 s after the
+  // landing; crate 2 one pulse(0.6) after bar 1; from d 0.7 a second bar
+  // spaced like the first; from d 0.9 a critter after it. Safe: T, S, T
+  // (T, S, T, S). Greedy: land on each crate, hop again from its top for
+  // the chord, and dive: the roll carries him under the bar (no chord on
+  // crate 1 below d 0.4).
+  jumpSlide(b, d) {
+    const hw = CONFIG.heroHalfWidth;
+    const BW = 60;
+    const x0 = b.x;
+    const c = (CW + 2 * hw) / b.v + fallTime(80);
+    const four = d >= 0.7;
+    const cx1 = x0 + b.sec(0.6);
+    const bx1 = cx1 + b.pulse(c + 0.45);
+    const cx2 = bx1 + b.pulse(0.6);
+    const bx2 = four ? cx2 + b.pulse(c + 0.45) : null;
+    const tap = b.flight("tap");
+    const off = b.flight("tap", { drop: 80 }); // a hop from a crate's top down to the floor
+    // The tap over a crate, centred on it.
+    const over = (cx) => Math.round(cx + CW / 2 - tap.dist / 2);
+    b.input(over(cx1));
+    let land = cx2 + CW + hw + b.sec(CONFIG.coyoteTime) + off.dist; // the latest: a hop off crate 2's far edge
+    let critter = null;
+    if (four) land = Math.max(land, bx2 + BW + hw);
+    if (d >= 0.9) {
+      critter = bx2 + BW + hw + b.sec(REST + STOMP_LEAD) + Math.round(b.leap / 2);
+      land = Math.max(critter + Math.round(b.leap / 2), b.stompLand(critter));
+    }
+    b.ledge(b.runOut(land, x0 + b.sec(four ? 4.4 : 3.6) - b.x), { dress: false });
+    b.crate(cx1);
+    b.crate(cx2);
+    b.bar(bx1, BW);
+    if (four) b.bar(bx2, BW);
+    if (critter !== null) b.add({ type: "critter", x: critter, y: LEDGE_Y });
+    // Notes: the tap arc over each crate (alt: the safe line's), a pair
+    // under each bar, a chord over each crate hop (only crate 2 below d 0.4).
+    for (const cx of [cx1, cx2]) b.alt(() => b.notesJump(over(cx), "tap", { count: 2 }));
+    for (const x of four ? [bx1, bx2] : [bx1]) b.notesRow(x + BW / 2 - 17, LEDGE_Y - 20, 34, 2);
+    for (const cx of d < 0.4 ? [cx2] : [cx1, cx2]) {
+      const px = cx + CW / 2 + b.sec(tap.tApex);
+      const py = LEDGE_Y - 80 - tap.apex - CONFIG.heroHeight / 2;
+      b.prize(px, py);
+      b.goal({ x: px, y: py, kind: "chord" });
+    }
+  },
 };
+
+// Chunk options every chunk takes (see buildFromChunks).
+// practice: its critters, ghosts and bars are practice pieces (soft: a
+// touch only puffs them).
+function soften(objects, from) {
+  for (let i = from; i < objects.length; i++) {
+    const o = objects[i];
+    if (o.type === "critter" || o.type === "ghost" || o.type === "bar") o.soft = true;
+  }
+}
+
+// shallow: every stretch of water between its ledges (from x0, where the
+// ledge before it ends) gets shallows: a sand bar under the water line, so
+// a miss wades instead of falling in.
+function shallowWater(b, from, x0) {
+  const docks = b.objects.slice(from).filter((o) => o.type === "dock").sort((p, q) => p.x - q.x);
+  let x = x0;
+  for (const d of docks) {
+    if (d.x > x + 1) b.add({ type: "shallows", x: Math.round(x), w: Math.round(d.x - x), y: CONFIG.waterY });
+    x = Math.max(x, d.x + d.w);
+  }
+}
 
 // Chunks that take no room on the course (they do not get a speed of their own).
 const NO_ROOM = new Set(["hint"]);
 
+// E17: card shows where he last came down (card.x), and the chunk built
+// after it (rec, whose objects start at index `from` and rows at `rows`)
+// asks for its first input at rec.firstInputX. If that is less than
+// CARD_LEAD after the card, the chunk is moved on (its run-in stretched:
+// the ledge before it made longer, with notes along the extra stretch), by
+// RUNIN_MAX at most. Returns what the level check needs to know about the
+// card.
+function runIn(b, card, rec, from, rows, brk) {
+  const info = { x: card.x, text: card.text, teach: card.teach ?? null, fixed: !!card.fixed, stretched: 0, lead: null };
+  if (rec.firstInputX !== null && !card.fixed) {
+    const short = Math.ceil(card.x + rec.v * CARD_LEAD - rec.firstInputX - 1e-9); // whole px, never under CARD_LEAD
+    const x0 = rec.x0;
+    const dock = short > 0 ? b.objects.findLast((q, k) => k < from && q.type === "dock" && q.x + q.w === x0) : null;
+    if (dock) {
+      const more = Math.min(short, b.sec(RUNIN_MAX));
+      for (let k = from; k < b.objects.length; k++) b.objects[k].x += more;
+      for (let k = rows; k < b.rows.length; k++) b.rows[k] = [b.rows[k][0] + more, b.rows[k][1] + more];
+      for (let k = 0; k < from; k++) {
+        const q = b.objects[k];
+        if (q.type === "deco" && q.x > x0 - 40 && q.x <= x0) q.x += more; // keep a perch at the end of the ledge
+      }
+      dock.w += more;
+      // Notes along the extra stretch, half a beat apart.
+      const half = b.beats(0.5);
+      const count = Math.floor((more - b.sec(0.1)) / half);
+      if (count >= 1) b.add({ type: "notes", x: x0 + Math.round((more - (count - 1) * half) / 2), y: LEDGE_Y - 50, w: (count - 1) * half, h: 0, count });
+      b.x += more;
+      if (b.lastLand !== null) b.lastLand += more;
+      if (rec.landing) b.landing += more;
+      brk.x += more;
+      for (const k of ["x0", "x1", "firstInputX", "lastLandX"]) if (rec[k] !== null) rec[k] += more;
+      info.stretched = +(more / rec.v).toFixed(3);
+    }
+  }
+  if (rec.firstInputX !== null) info.lead = +((rec.firstInputX - card.x) / rec.v).toFixed(3);
+  return info;
+}
+
+// The pit check (E13): a pit is a stretch with neither dock nor sand under
+// it. The far side of every pit must be at most SAFE_REACH seconds of
+// running past the end of a respawn point (a dock or a shelf, or a crate on
+// a stretch marked with b.safe, that is long enough for the whole respawn
+// run-in at its run speed: respawnRoom, the rule loadLevel keeps), so a
+// fall never costs a long re-run. Returns the pits that are not:
+// { x, x1, sec, chunk }.
+function pitCheck(objects, safes, chunks) {
+  const floor = objects
+    .filter((o) => o.type === "dock" || o.type === "shallows")
+    .map((o) => [o.x, o.x + o.w])
+    .sort((p, q) => p[0] - q[0]);
+  // The run speed at x, at least (the speed only blends between chunks').
+  const vAt = (x) => (chunks.findLast((q) => q.x0 <= x) ?? chunks[0]).v;
+  const marked = (o) => safes.some(([a, z]) => o.x < z && o.x + o.w > a);
+  const ledges = objects
+    .filter((o) => o.type === "dock" || o.type === "shelf" || (o.type === "crate" && marked(o)))
+    .filter((o) => o.w >= respawnRoom(Math.max(vAt(o.x), vAt(o.x + o.w))))
+    .map((o) => [o.x, o.x + o.w]);
+  const out = [];
+  let end = floor.length ? floor[0][1] : 0;
+  for (const [a, z] of floor) {
+    if (a > end + 8) {
+      const [p0, p1] = [end, a];
+      let s1 = -Infinity;
+      for (const [, e] of ledges) if (e <= p1 && e > s1) s1 = e;
+      const c = chunks.findLast((q) => q.x0 <= p1) ?? chunks[0];
+      const sec = (p1 - Math.min(s1, p0)) / c.v;
+      if (sec > SAFE_REACH) out.push({ x: Math.round(p0), x1: Math.round(p1), sec: +sec.toFixed(2), chunk: c.name, at: chunks.indexOf(c) });
+    }
+    end = Math.max(end, z);
+  }
+  return out;
+}
+
 /**
- * Expand a chunk list into plain level objects.
- * opts.bpm is the zone song's tempo; opts.speed = [start, end] the level's
- * run speed. Chunk i of n gets the speed start + (end - start) x
- * smoothstep(i / (n - 1)) (the landing counts as the last chunk), or less
- * if the chunk is only fair up to a lower speed (MAX_SPEED).
- * Returns { objects, landingX, breaks, rows }, breaks = [{ x, v }]: from x
- * on the course runs at v (level.speedAt blends between them); rows: the
- * rhythmic rows, [x0, x1].
+ * Expand a chunk list into plain level objects. Every chunk takes the
+ * options practice (its hazards are practice pieces), shallow (shallows
+ * under its water), pick (the branch the greedy pass takes, see goal) and
+ * act (the act of the level it opens, for the level check).
+ * opts.bpm and opts.meter are the zone song's tempo and beats in a bar;
+ * opts.speed = [start, end] the level's run speed. Chunk i of n gets the
+ * speed start + (end - start) x smoothstep(i / (n - 1)) (the landing
+ * counts as the last chunk), or less if the chunk is only fair up to a
+ * lower speed (MAX_SPEED). opts.strict: throw if the pit check fails.
+ * Returns { objects, landingX, breaks, rows, chunks, warnings }:
+ * breaks = [{ x, v }]: from x on the course runs at v (level.speedAt blends
+ * between them); rows: the rhythmic rows, [x0, x1]; chunks: what was built,
+ * one { name, d, act, x0, x1, v, firstInputX, firstInputAt, lastLandX,
+ * card } a chunk (card: the card that introduces it, see runIn); warnings:
+ * the pits that fail the pit check.
  */
 export function buildFromChunks(list, rng, theme, opts = {}) {
-  const b = new Builder(rng, theme, opts.bpm ?? 120);
+  const b = new Builder(rng, theme, opts.bpm ?? 120, opts.meter ?? 4);
   const [v0, v1] = opts.speed ?? CONFIG.zoneSpeed.river;
   const hasLanding = list.some(([name]) => name === "landing");
   const n = list.filter(([name]) => !NO_ROOM.has(name)).length + (hasLanding ? 0 : 1);
   const breaks = [];
+  const chunks = [];
+  let card = null; // a card waiting for the chunk it introduces
   let i = 0;
-  const enter = (name) => {
-    b.v = Math.min(n > 1 ? v0 + (v1 - v0) * smoothstep(i / (n - 1)) : v0, MAX_SPEED[name] ?? Infinity);
-    breaks.push({ x: b.x, v: b.v });
-    b.lastLand = null;
-    i++;
-  };
-  for (const [name, d = 0.5, o = {}] of list) {
+  const build = (name, d, o) => {
     const fn = CHUNKS[name];
     if (!fn) throw new Error(`Unknown chunk "${name}"`);
-    if (!NO_ROOM.has(name)) enter(name);
+    if (NO_ROOM.has(name)) {
+      card = fn(b, d, o) ?? card;
+      return;
+    }
+    b.v = Math.min(n > 1 ? v0 + (v1 - v0) * smoothstep(i / (n - 1)) : v0, MAX_SPEED[name] ?? Infinity);
+    const brk = { x: b.x, v: b.v };
+    breaks.push(brk);
+    b.lastLand = null;
+    b.firstInput = null;
+    i++;
+    const from = b.objects.length;
+    const rows = b.rows.length;
+    const landing = b.landing;
+    const x0 = b.x;
+    b.chunk = i;
+    b.pick = o.pick;
     fn(b, d, o);
-  }
-  if (!b.landing) {
-    enter("landing");
-    CHUNKS.landing(b);
-  }
+    const rec = { name, d, act: o.act ?? null, x0, x1: b.x, v: b.v, firstInputX: b.firstInput, firstInputAt: null, lastLandX: b.lastLand, card: null };
+    if (b.landing !== landing) rec.landing = true;
+    if (card) rec.card = runIn(b, card, rec, from, rows, brk);
+    card = null;
+    if (rec.firstInputX !== null) rec.firstInputAt = +((rec.firstInputX - rec.x0) / rec.v).toFixed(3);
+    delete rec.landing;
+    if (o.practice) soften(b.objects, from);
+    if (o.shallow) shallowWater(b, from, rec.x0);
+    chunks.push(rec);
+  };
+  for (const [name, d = 0.5, o = {}] of list) build(name, d, o);
+  if (!b.landing) build("landing", 0.5, {});
   swings.clear(); // the swing simulations are only needed while building
-  return { objects: b.objects, landingX: b.landing, breaks, rows: b.rows };
+  const warnings = pitCheck(b.objects, b.safes, chunks);
+  if (opts.strict && warnings.length) {
+    throw new Error(`pit check: ${warnings.map((w) => `${w.chunk} at ${w.x}: ${w.sec} s from a safe ledge`).join("; ")}`);
+  }
+  return { objects: b.objects, landingX: b.landing, breaks, rows: b.rows, chunks, warnings };
 }

@@ -86,7 +86,6 @@ function toLogical(cx, cy) {
 const game = new Game({
   sfx: (n) => audio.sfx(n),
   haptic: (k) => platform.haptic(k),
-  musicTime: () => audio.musicTime(),
   win: (r) => finish(r),
   lose: (r) => finish(r),
 });
@@ -133,7 +132,9 @@ function startRun() {
   audio.unlock();
   audio.setMuted(store.getSettings().muted);
   audio.resume();
-  game.load(current.def, { zone: current.zone, mode: current.opts.mode ?? "level", ghost: current.opts.ghost });
+  // The game's music clock starts where the song is heard to be when it
+  // starts (just before its first downbeat); the song is then kept on it.
+  game.load(current.def, { zone: current.zone, mode: current.opts.mode ?? "level", ghost: current.opts.ghost, musicOffset: -audio.leadIn() });
   input.reset();
   audio.startMusic(current.zone.song);
   go("play");
@@ -148,13 +149,13 @@ function finish(r) {
     newBest = current.opts.onFinish(r);
   } else {
     const hadReel = store.hasReel(current.id);
-    newBest = store.recordLevel(current.id, { won: r.won, stars: r.stars, notes: r.notes, timeSec: r.timeSec, reel: r.reel });
+    newBest = store.recordLevel(current.id, { won: r.won, stars: r.stars, score: r.score, notes: r.notes, timeSec: r.timeSec, reel: r.reel });
     r.reelNew = r.reel && !hadReel;
     if (newBest && r.ghost) {
       store.saveGhost(current.id, r.ghost);
       current.opts.ghost = r.ghost;
     }
-    if (r.won) platform.submitScore({ board: `level.${current.id}`, value: r.notes, timeSec: r.timeSec, stars: r.stars });
+    if (r.won) platform.submitScore({ board: `level.${current.id}`, value: r.score, timeSec: r.timeSec, stars: r.stars });
   }
   go("result");
 }
@@ -287,17 +288,18 @@ function frame(now) {
     } else if (screen === "play") {
       if (ev === "jump") game.press();
       else if (ev === "whistle") game.whistle();
+      else if (ev === "down") game.down();
     }
   }
 
   if (screen === "play") {
     audio.update(dt);
-    game.setMusicTime(audio.musicTime());
     acc += dt;
     while (acc >= CONFIG.step) {
-      game.step(CONFIG.step, input.held);
+      game.step(CONFIG.step, input.held, input.pressing, input.hang);
       acc -= CONFIG.step;
     }
+    audio.follow(game.musicT);
   } else {
     audio.update(dt);
     extras.update(screen, dt);
@@ -348,8 +350,17 @@ for (const ev of ["touchend", "pointerup", "click", "keydown"]) {
   window.addEventListener(ev, () => audio.gesture(), { capture: true, passive: true });
 }
 
+// The page was hidden, or the window lost the keyboard: a key or finger let
+// go elsewhere would stay down for good (a stuck held jump), so forget them,
+// and pause the run.
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) pause();
+  if (!document.hidden) return;
+  input.reset();
+  pause();
+});
+window.addEventListener("blur", () => {
+  input.reset();
+  pause();
 });
 window.addEventListener("resize", resize);
 window.addEventListener("orientationchange", () => setTimeout(resize, 120));

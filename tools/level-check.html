@@ -2,24 +2,68 @@
 <body style="margin:24px;background:#f8f6f0;color:#171614;font:15px/1.5 Georgia,serif">
 <h1 style="font-size:22px">Level check</h1>
 <p style="max-width:60em">The planning bot plays every level and a week of daily matinees; each must be won.
+Every course is played with the music clock started at four points a quarter bar apart (moving platforms keep the beat, so where in the bar he arrives matters); the figures are the worst of the four.
+Notes are collected / par + style bonus. Kinds: how many of the six kinds of input the run used (tap, hold, whistle, slide, dive, hook).
+Meter: the Captain meter at the end of the run, and at its peak.
 For every input a run needs it also measures how much earlier or later that input could have come and still done its job.
 The narrowest of those windows says how fair a level is, and inputs per minute how busy.
 A window is a lower bound: outside it an input may still do no harm.</p>
 <pre id="out" style="font:12px/1.5 ui-monospace,Menlo,Consolas,monospace">Running…</pre>
 <script type="module">
+// Options (any of them together):
 // ?levels=2-1,2-2   check only these levels        ?daily=0   skip the matinees
 // ?gate=130         also fail a course that has an input with less than 130 ms, a fall, a hit, a bonk, a
 //                   failure the bot found no clean way past, or an input due sooner after a landing than
-//                   rule 2 allows (the bot's `rest`, outside rhythmic rows). Courses can have their own
-//                   window: ?gate=130,1-1:180,1-2:180
-// ?noise=60         also play every course three times with each input up to 60 ms early or late
+//                   rule 2 allows (the bot's `rest`, outside rhythmic rows), at any of its phases. Courses
+//                   can have their own window: ?gate=130,1-1:180,1-2:180
+// ?phases=4         play every course with the music clock started this many times a bar apart (default
+//                   4: offsets of 0, 1/4, 1/2 and 3/4 of a bar); each figure is the worst of them. ?phases=1
+//                   plays once, from the start of a bar
+// ?greedy=1         also the greedy pass (E19), at every phase: the bot goes for every goal marker its level
+//                   wants (a goal passed by counts as bad), takes notes and style over room for error, and
+//                   must win with no slip, take the reel, collect 90% of par less the notes on branches it
+//                   does not pick, and keep every window at 130 ms (zones 1-2) or 110 ms (zones 3-5). A
+//                   phase that fails gets a second try with inputs left where the search put them, not
+//                   moved within their windows for one more note (greedyJob in check-lib.js); it counts
+//                   if it passes, and the report says so
+// ?collect=1        also a collector run (phase 0): the safe line, but among inputs with a fair window the
+//                   one that takes the most notes; reports the share of par it collects
+// ?pin=0            skip the pin test: by default the safe pass (phase 0) is played again with each jump
+//                   press made near a spring or a wall 0.15, 0.25 and 0.35 s early; no run may stay pinned
+// ?rules=0          skip the engine rule probes (tools/rule-probes.js): by default, after the runs, small
+//                   scripted runs check rules the bot never meets on its own (a dive roll ends at an edge
+//                   with its coyote time, the dive buffer, a pure tap climbs out of the shallows and with
+//                   no tap he climbs out by himself, a touch's bounce hold counts from finger-down and a
+//                   swipe adds none, a press that clears a wall is never a pin-fall, run-onto springs fire
+//                   only on their own tier, a bar under a shelf hangs from it, a swipe down during or just
+//                   after a slide is never lost, two thumbs: fingers, takeovers and short flicks through
+//                   input.js, and a hook held through a second thumb's whistle or tap), every respawn
+//                   point on every course gives the full respawn run-in and a pure tap climbs out of
+//                   every sand bar on every course; a rule that does not hold fails the check
+// ?static=1         the static checks (report only, never a failure): gesture spacing on required pairs,
+//                   style beacons at most 4 s apart on the greedy line (the safe one without ?greedy=1),
+//                   cards of 6 words or fewer, 5 s apart with power tips, 1.2 s before the first input of
+//                   their chunk, a safe ledge within 2.5 s before every pit, no full solid over 200 px
+//                   high, 18-26 chunks of at least 6 kinds, no chunk twice in a row, no core chunk in more
+//                   than 10 levels, act 4 opening with one of the zone's own pieces
+// ?timeline=1       a rhythm strip of the safe pass (phase 0) for each course, one character a quarter
+//                   second: . nothing, n notes only, j tap, J held jump, w whistle, s slide, d dive,
+//                   h on a hook, b bounce or stomp, ! hit, bonk or fall; then the chunks and the time each
+//                   was reached (the greedy pass's strip too, with ?greedy=1)
+// ?inputs=1         every input the safe pass needed, with its window at each phase and the worst
+// ?noise=60         also play every course three times (phase 0) with each input up to 60 ms early or late
 // ?windows=0        skip the timing windows (faster)
 // ?date=2026-01-31  first of the seven matinee days (default: today)
 // ?workers=0        play on this page instead of in background workers (or give a number of workers)
 // ?trace=1          add the bot's reasoning, one line per search (2 and 3 say more)
 // ?verify=0         skip the checks that the bot's look-ahead can be trusted (see Witness in bot.js)
 // Any knob of the bot can be set by name as well, e.g. ?horizon=2&check=1.2 (see DEFAULTS in bot.js).
+// Examples: ?date=2026-12-19&gate=130,1-1:180,1-2:180     the gate the levels are held to
+//           ?levels=4-3&daily=0&greedy=1&inputs=1&timeline=1&static=1
 import { DEFAULTS } from "./bot.js";
+import { play, plural, zoneIndex, safeTrouble, greedyTrouble, greedyJob, staticChecks } from "./check-lib.js";
+import { ruleProbes, respawnRunIn, shallowsExits } from "./rule-probes.js";
+import { Game } from "../www/src/game.js";
 import { LEVELS } from "../www/src/levels/index.js";
 import { ZONES } from "../www/src/zones/index.js";
 import { dailyCourse } from "../www/src/screens/daily.js";
@@ -27,6 +71,7 @@ import { dailyCourse } from "../www/src/screens/daily.js";
 const q = new URLSearchParams(location.search);
 const out = document.getElementById("out");
 const t0 = performance.now();
+const on = (k) => q.get(k) === "1";
 
 // The gate: the least window every input must have, in ms, by course name ("" for the rest).
 const gates = new Map();
@@ -39,7 +84,7 @@ const gated = gates.size > 0;
 const gateFor = (row) => gates.get(row.name) ?? gates.get("") ?? 0;
 
 const base = {};
-for (const [k, v] of q) if (k in DEFAULTS && typeof DEFAULTS[k] === "number" && k !== "noise" && v !== "" && isFinite(v)) base[k] = Number(v);
+for (const [k, v] of q) if (k in DEFAULTS && typeof DEFAULTS[k] === "number" && k !== "noise" && k !== "phase" && v !== "" && isFinite(v)) base[k] = Number(v);
 if (q.get("windows") === "0" && !gated) base.windows = false;
 if (q.get("verify") === "0") base.verify = false;
 const trace = Number(q.get("trace")) || 0;
@@ -49,12 +94,22 @@ const SEEDS = [1, 2, 3];
 const windows = base.windows !== false;
 const tightMs = Math.round((base.tight ?? DEFAULTS.tight) * 1000);
 const restMs = Math.round((base.rest ?? DEFAULTS.rest) * 1000);
+const P = Math.max(1, Math.min(16, Number(q.get("phases") ?? 4) | 0 || 1));
+const greedy = on("greedy");
+const collect = on("collect");
+const pin = q.get("pin") !== "0";
+const statics = on("static");
+const rules = q.get("rules") !== "0";
+let probes = null; // the rule probes' results, once run: [{ rule, ok, text }]
+const timeline = on("timeline");
+const perInput = on("inputs");
+const detail = statics || perInput;
 
 // ---- what to play
 
-const rows = []; // { name, level, spec, opts, result, noisy: [one per seed] }
+const rows = []; // { name, level, spec, opts, zone, safe: [one per phase], greedy: [...], collect, noisy: [one per seed] }
 for (const id of q.get("levels") ? q.get("levels").split(",").filter(Boolean) : Object.keys(LEVELS)) {
-  rows.push({ name: id, level: true, spec: id, opts: {} });
+  rows.push({ name: id, level: true, spec: id, def: LEVELS[id], opts: {}, zone: null });
 }
 if (q.get("daily") !== "0") {
   const first = /^\d{4}-\d\d-\d\d$/.test(q.get("date") ?? "") ? new Date(`${q.get("date")}T12:00:00`) : new Date();
@@ -63,64 +118,21 @@ if (q.get("daily") !== "0") {
     const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
     for (let zi = 0; zi < ZONES.length; zi++) {
       const c = dailyCourse(key, [zi]);
-      rows.push({ name: `daily ${key} ${c.zone.id}`, level: false, spec: c.def, opts: { zone: c.zone.id } });
+      rows.push({ name: `daily ${key} ${c.zone.id}`, level: false, spec: c.def, def: c.def, opts: { zone: c.zone.id }, zone: c.zone.id });
     }
   }
 }
 const jobs = [];
 for (const row of rows) {
-  jobs.push({ spec: row.spec, opts: { ...base, ...row.opts }, done: (r) => (row.result = r) });
+  row.zi = zoneIndex(row.name, row.zone, ZONES);
+  row.safe = Array(P).fill(null);
+  row.greedy = greedy ? Array(P).fill(null) : [];
   row.noisy = noise ? SEEDS.map(() => null) : [];
-  if (noise) SEEDS.forEach((seed, i) => jobs.push({ spec: row.spec, opts: { ...base, ...row.opts, trace: 0, noise, seed }, done: (r) => (row.noisy[i] = r) }));
-}
-
-// ---- playing: in background workers when the browser can, else right here
-
-let playHere = null;
-async function here(job) {
-  playHere ??= import("./bot.js");
-  const { runBot } = await playHere;
-  await new Promise((r) => setTimeout(r)); // let the page show what is done so far
-  try {
-    return await runBot(job.spec, job.opts);
-  } catch (err) {
-    return { error: String((err && err.stack) || err) };
-  }
-}
-
-const cores = navigator.hardwareConcurrency || 2;
-const wanted = q.has("workers") ? Math.max(0, Number(q.get("workers")) | 0) : Math.min(8, cores);
-const workers = [];
-for (let i = 0; i < Math.min(wanted, jobs.length) && typeof Worker === "function"; i++) {
-  try {
-    workers.push(new Worker(new URL("./bot-worker.js", import.meta.url), { type: "module" }));
-  } catch {
-    break;
-  }
-}
-const used = workers.length;
-
-let next = 0;
-async function feed(worker) {
-  // Each worker (or, without workers, the page) takes the next job until none are left.
-  while (next < jobs.length) {
-    const job = jobs[next++];
-    let r = null;
-    if (worker && !worker.dead) {
-      r = await new Promise((resolve) => {
-        worker.onmessage = (e) => resolve(e.data.error ? { error: e.data.error } : e.data.result);
-        worker.onerror = (e) => {
-          e.preventDefault();
-          worker.dead = true;
-          resolve(null);
-        };
-        worker.postMessage({ spec: job.spec, opts: job.opts });
-      });
-    }
-    job.done(r ?? (await here(job)));
-    show();
-  }
-  if (worker) worker.terminate();
+  const o = { ...base, ...row.opts };
+  for (let k = 0; k < P; k++) jobs.push({ spec: row.spec, opts: { ...o, phase: k / P, detail: detail || undefined, pin: k === 0 && pin, trace: k === 0 ? o.trace : 0 }, done: (r) => (row.safe[k] = r) });
+  for (let k = 0; k < row.greedy.length; k++) greedyJob(jobs, row.spec, { ...o, mode: "greedy", phase: k / P, detail: detail || undefined, trace: 0 }, row.zi, (r) => (row.greedy[k] = r));
+  if (collect) jobs.push({ spec: row.spec, opts: { ...o, mode: "collect", trace: 0 }, done: (r) => (row.collect = r) });
+  if (noise) SEEDS.forEach((seed, i) => jobs.push({ spec: row.spec, opts: { ...o, trace: 0, noise, seed }, done: (r) => (row.noisy[i] = r) }));
 }
 
 // ---- the report
@@ -128,116 +140,200 @@ async function feed(worker) {
 const pad = (v, n) => String(v ?? "").padEnd(n);
 const lpad = (v, n) => String(v ?? "").padStart(n);
 const nameWidth = Math.max(6, ...rows.map((r) => r.name.length));
-const plural = (n, word, words = `${word}s`) => `${n} ${n === 1 ? word : words}`;
 const noisyRuns = (row) => row.noisy.filter(Boolean);
+const ph = (k) => (P > 1 ? ` (phase ${k}/${P})` : "");
+const runs = (list) => list.filter((r) => r && !r.error);
+// Did the greedy pass need its second try (greedyJob) at some phase?
+const retried = (row) => row.greedy.some((r) => r && r.retry);
+
+// The worst of the safe pass's phases.
+function worst(row) {
+  const list = runs(row.safe);
+  const w = { minWindow: null, minWindowAt: null, minPhase: 0, rest: null, restAt: null, tight: 0, rushed: 0, falls: 0, hits: 0, unsure: 0, cut: 0, unfixed: 0, nearest: null };
+  row.safe.forEach((r, k) => {
+    if (!r || r.error) return;
+    if (r.minWindow !== null && (w.minWindow === null || r.minWindow < w.minWindow)) Object.assign(w, { minWindow: r.minWindow, minWindowAt: r.minWindowAt, minPhase: k });
+    if (r.rest !== null && r.rest !== undefined && (w.rest === null || r.rest < w.rest)) Object.assign(w, { rest: r.rest, restAt: r.restAt });
+    if (r.nearest !== null && (w.nearest === null || r.nearest < w.nearest)) w.nearest = r.nearest;
+    for (const k2 of ["tight", "rushed", "falls", "hits", "unsure", "cut", "unfixed"]) w[k2] += r[k2] ?? 0;
+  });
+  w.runs = list.length;
+  return w;
+}
 
 // Why a course does not pass ("" if it does).
 function trouble(row) {
-  const r = row.result;
-  if (!r) return "";
-  if (r.error) return r.error === "timeout" ? `ran out of time at x=${r.x}` : `error: ${String(r.error).split("\n")[0]}`;
-  const bad = [...noisyRuns(row), r].find((x) => x.unfaithful);
+  const all = [...row.safe, ...row.greedy, ...noisyRuns(row), row.collect].filter(Boolean);
+  if (all.length < row.safe.length + row.greedy.length + row.noisy.length + (collect ? 1 : 0)) return "";
+  const err = all.find((r) => r.error);
+  if (err) return err.error === "timeout" ? `ran out of time at x=${err.x}` : `error: ${String(err.error).split("\n")[0]}`;
+  const bad = all.find((x) => x.unfaithful);
   if (bad) return `the bot's look-ahead cannot be trusted: ${bad.unfaithful} (see tools/bot-selftest.html)`;
-  if (!r.won) return `lost after ${r.ft} ft`;
-  if (noise && noisyRuns(row).length === SEEDS.length && row.noisy.filter((n) => n.won).length < 2) return "lost too often with noisy inputs";
-  if (gated) {
-    const why = [];
-    const slips = r.falls + r.hits + (r.bonks ?? 0);
-    if (slips) why.push(plural(slips, "fall, hit or bonk", "falls, hits and bonks"));
-    if (r.unfixed) why.push(`${r.unfixed} with no clean way through`);
-    if (r.minWindow !== null && r.minWindow < gateFor(row)) why.push(`an input with ${r.minWindow} ms, under the gate of ${gateFor(row)} ms`);
-    if (r.rushed) why.push(`${plural(r.rushed, "input")} due less than ${restMs} ms after a landing`);
-    if (why.length) return why.join(", ");
-  }
-  return "";
+  const why = [];
+  row.safe.forEach((r, k) => {
+    if (!r.won) why.push(`lost after ${r.ft} ft${ph(k)}`);
+    else if (gated) for (const w of safeTrouble(r, gateFor(row), restMs)) why.push(w + ph(k));
+  });
+  if (noise && noisyRuns(row).filter((n) => n.won).length < 2) why.push("lost too often with noisy inputs");
+  row.greedy.forEach((r, k) => {
+    for (const w of greedyTrouble(r, row.zi)) why.push(`greedy: ${w}${ph(k)}`);
+  });
+  const p0 = row.safe[0];
+  if (p0 && p0.pin && p0.pin.stuck.length) why.push(`pin test: stays pinned ${p0.pin.stuck.map((s) => `at x=${s.x} (${s.early} s early, ${s.why})`).join(", ")}`);
+  return [...new Set(why)].join(", ");
 }
 
 function line(row) {
-  const r = row.result;
-  if (!r) return `     ${pad(row.name, nameWidth)}  …`;
+  const r = row.safe[0];
+  if (!r || row.safe.some((x) => !x)) return `     ${pad(row.name, nameWidth)}  …`;
   const why = trouble(row);
   const cells = [why ? "FAIL" : "ok  ", pad(row.name, nameWidth)];
   if (r.error) return `${cells.join(" ")}  ${why}${r.log ? `  ${r.log}` : ""}`;
+  const w = worst(row);
   cells.push(
     lpad(r.stars, 5),
     lpad(r.notes, 11),
     lpad(r.time.toFixed(1), 6),
     lpad(r.inputs, 6),
     lpad(r.apm.toFixed(1), 6),
-    lpad(r.minWindow === null ? "-" : `${r.minWindow} ms @ ${r.minWindowAt}`, 16),
-    lpad(windows ? r.tight : "-", 5),
-    lpad(r.rest === null || r.rest === undefined ? "-" : `${Math.round(r.rest)} ms @ ${r.restAt}`, 16),
-    lpad(r.falls, 5),
-    lpad(r.hits, 4),
+    lpad(w.minWindow === null ? "-" : `${w.minWindow} ms @ ${w.minWindowAt}${P > 1 ? ` p${w.minPhase}` : ""}`, 19),
+    lpad(windows ? w.tight : "-", 5),
+    lpad(w.rest === null ? "-" : `${Math.round(w.rest)} ms @ ${w.restAt}`, 16),
+    lpad(w.falls, 5),
+    lpad(w.hits, 4),
+    lpad(r.stomps ?? "-", 6),
+    lpad(r.slides ?? "-", 6),
+    lpad(r.dives ?? "-", 5),
+    lpad(r.kindCount ?? "-", 5),
+    lpad(r.meter ?? "-", 5),
+    lpad(r.peak ?? "-", 4),
   );
   const notes = [];
+  if (P > 1) notes.push(`won ${runs(row.safe).filter((x) => x.won).length}/${P} phases`);
   if (noise) {
     const n = noisyRuns(row);
     const slips = n.reduce((sum, x) => sum + (x.falls ?? 0) + (x.hits ?? 0), 0);
     notes.push(`noisy ${n.filter((x) => x.won).length}/${n.length} won${slips ? ` (${plural(slips, "fall or hit", "falls and hits")})` : ""}`);
   }
-  for (const k of ["bonks", "stomps"]) if (typeof r[k] === "number") notes.push(`${k} ${r[k]}`);
-  if (r.unfixed) notes.push(`${r.unfixed} with no clean way through`);
-  if (r.unsure) notes.push(`${r.unsure} made on trust`);
+  for (const k of ["bonks", "oops"]) if (r[k]) notes.push(`${k} ${r[k]}`);
+  if (w.unfixed) notes.push(`${w.unfixed} with no clean way through`);
+  if (w.unsure) notes.push(`${w.unsure} made on trust`);
   if (r.cramped) notes.push(`${r.cramped} tight for being close after the input before`);
   if (r.seenLate) notes.push(`${r.seenLate} tight for being seen late`);
-  if (r.rushed) notes.push(`${r.rushed} due less than ${restMs} ms after a landing`);
-  if (r.cut) notes.push(`${plural(r.cut, "search", "searches")} cut short`);
+  if (w.rushed) notes.push(`${w.rushed} due too soon after a landing`);
+  if (w.cut) notes.push(`${plural(w.cut, "search", "searches")} cut short`);
   if (r.desync) notes.push(`${r.desync} mispredicted`);
   if (why) notes.push(why);
   if (r.log) notes.push(r.log);
-  return `${cells.join(" ")}  ${notes.join(" · ")}`.trimEnd();
+  const lines = [`${cells.join(" ")}  ${notes.join(" · ")}`.trimEnd()];
+  const sub = (s) => lines.push(`       ${s}`);
+  if (greedy && row.greedy.every(Boolean) && !row.greedy.some((x) => x.error)) {
+    const g = row.greedy;
+    const gw = g.reduce((a, x, k) => (x.minWindow !== null && (a === null || x.minWindow < a.v) ? { v: x.minWindow, x: x.minWindowAt, k } : a), null);
+    const g0 = g[0];
+    sub(`greedy: won ${g.filter((x) => x.won).length}/${P} · notes ${g0.collected}/${g0.par}+${g0.notes.split("+")[1]} (target ${g0.target}) · ${g0.hasReel ? (g.every((x) => x.reel) ? "reel taken" : "REEL NOT TAKEN") : "no reel"} · goals ${g0.goals.wanted}, missed ${Math.max(...g.map((x) => x.goals.missed.length))} · stomps ${g0.stomps ?? 0} · style ${g0.styleEvents ?? 0} · min window ${gw ? `${gw.v} ms @ ${gw.x}${ph(gw.k)}` : "-"} · ${g0.apm} inputs a minute${retried(row) ? ` · second try at ${g.map((x, k) => (x.retry ? `${k}/${P}` : "")).filter(Boolean).join(", ")}` : ""}`);
+  }
+  if (collect && row.collect && !row.collect.error) sub(`collect: notes ${row.collect.collected}/${row.collect.par} (${Math.round(row.collect.share * 100)}% of par) · min window ${row.collect.minWindow ?? "-"} ms · ${row.collect.apm} inputs a minute`);
+  if (pin && r.pin) sub(`pin test: ${plural(r.pin.tried, "early press", "early presses")}, ${plural(r.pin.falls, "pin-fall")}${r.pin.stuck.length ? `, STAYS PINNED ${r.pin.stuck.map((s) => `x=${s.x} ${s.early} s early (${s.why})`).join(", ")}` : ", never stays pinned"}`);
+  if (timeline) {
+    for (const [what, x] of [["safe", r], ...(greedy && row.greedy[0] && !row.greedy[0].error ? [["greedy", row.greedy[0]]] : [])]) {
+      sub(`${pad(what, 6)} ${x.timeline}`);
+    }
+    sub(`chunks ${r.chunks.map((c) => `${c.t ?? "-"} ${c.name}`).join(" · ")}`);
+  }
+  if (perInput && r.detail) {
+    // Each input of phase 0 and, at the other phases, the input of the same kind nearest it.
+    const kindOf = (i) => (i.kind === "glide" ? "hold" : i.kind === "drop" ? "dive" : i.kind);
+    for (const i of r.detail) {
+      if (i.kind === "release" || i.window === undefined) continue;
+      const ws = row.safe.map((x) => {
+        if (!x || !x.detail) return null;
+        let best = null;
+        for (const j of x.detail) if (kindOf(j) === kindOf(i) && j.window !== undefined && Math.abs(j.x - i.x) < 160 && (!best || Math.abs(j.x - i.x) < Math.abs(best.x - i.x))) best = j;
+        return best ? best.window : null;
+      });
+      const got = ws.filter((v) => v !== null);
+      sub(`x=${lpad(i.x, 6)} ${pad(i.kind, 7)} ${ws.map((v) => lpad(v ?? "?", 4)).join(" ")}  worst ${got.length ? Math.min(...got) : "?"}${i.optional ? " (optional)" : ""}${i.row ? " (row)" : ""}`);
+    }
+  }
+  if (statics && row.statics) {
+    if (!row.statics.length) sub("static: nothing to report");
+    for (const s of row.statics) sub(`static: ${s}`);
+  }
+  return lines.join("\n");
 }
 
 function report(finished) {
-  const head = `     ${pad("course", nameWidth)} ${lpad("stars", 5)} ${lpad("notes", 11)} ${lpad("time", 6)} ${lpad("inputs", 6)} ${lpad("/min", 6)} ${lpad("min window", 16)} ${lpad("tight", 5)} ${lpad("least rest", 16)} ${lpad("falls", 5)} ${lpad("hits", 4)}`;
+  const head = `     ${pad("course", nameWidth)} ${lpad("stars", 5)} ${lpad("notes", 11)} ${lpad("time", 6)} ${lpad("inputs", 6)} ${lpad("/min", 6)} ${lpad("min window", 19)} ${lpad("tight", 5)} ${lpad("least rest", 16)} ${lpad("falls", 5)} ${lpad("hits", 4)} ${lpad("stomps", 6)} ${lpad("slides", 6)} ${lpad("dives", 5)} ${lpad("kinds", 5)} ${lpad("meter", 5)} ${lpad("peak", 4)}`;
   const lines = [head, ...rows.map(line)];
   if (!finished) return { lines, failed: 0 };
 
-  const failed = rows.filter((row) => trouble(row)).length;
-  const good = rows.filter((row) => row.result && !row.result.error);
-  const sum = (list, f) => list.reduce((a, row) => a + (f(row.result) || 0), 0);
+  const failed = rows.filter((row) => trouble(row)).length + (probes ? probes.filter((p) => !p.ok).length : 0);
+  const good = rows.filter((row) => row.safe.every((r) => r && !r.error));
+  const all = good.flatMap((row) => row.safe);
+  const sum = (list, f) => list.reduce((a, r) => a + (f(r) || 0), 0);
   lines.push("");
   for (const [what, list] of [["levels", rows.filter((r) => r.level)], ["matinees", rows.filter((r) => !r.level)]]) {
     if (!list.length) continue;
-    const ok = list.filter((row) => row.result && row.result.won);
-    const apm = ok.map((row) => row.result.apm).sort((a, b) => a - b);
+    const ok = list.filter((row) => row.safe.every((r) => r && r.won));
+    const apm = ok.map((row) => row.safe[0].apm).sort((a, b) => a - b);
     const median = apm.length ? Math.round((apm[(apm.length - 1) >> 1] + apm[apm.length >> 1]) * 5) / 10 : 0;
-    lines.push(`${what}: ${ok.length} of ${list.length} won${apm.length ? `, ${apm[0]} to ${apm[apm.length - 1]} inputs a minute (median ${median})` : ""}`);
+    lines.push(`${what}: ${ok.length} of ${list.length} won${P > 1 ? ` at all ${P} phases` : ""}${apm.length ? `, ${apm[0]} to ${apm[apm.length - 1]} inputs a minute (median ${median})` : ""}`);
   }
   if (windows) {
-    const measured = good.filter((row) => row.result.minWindow !== null);
+    const measured = good.filter((row) => worst(row).minWindow !== null);
     if (measured.length) {
-      const worst = measured.reduce((a, b) => (b.result.minWindow < a.result.minWindow ? b : a));
-      lines.push(`narrowest window: ${worst.result.minWindow} ms (${worst.name} at x=${worst.result.minWindowAt}); inputs with less than ${tightMs} ms: ${sum(good, (r) => r.tight)}`);
+      const w = measured.reduce((a, b) => (worst(b).minWindow < worst(a).minWindow ? b : a));
+      const ww = worst(w);
+      lines.push(`narrowest window: ${ww.minWindow} ms (${w.name} at x=${ww.minWindowAt}${ph(ww.minPhase)}); inputs with less than ${tightMs} ms: ${sum(all, (r) => r.tight)}`);
     }
   }
-  const rested = good.filter((row) => row.result.rest !== null && row.result.rest !== undefined);
+  const rested = good.filter((row) => worst(row).rest !== null);
   if (rested.length) {
-    const least = rested.reduce((a, b) => (b.result.rest < a.result.rest ? b : a));
-    lines.push(`least rest after a landing before an input is due (rule 2, rhythmic rows apart): ${Math.round(least.result.rest)} ms (${least.name} at x=${least.result.restAt}); inputs due less than ${restMs} ms after one: ${sum(good, (r) => r.rushed)}`);
+    const least = rested.reduce((a, b) => (worst(b).rest < worst(a).rest ? b : a));
+    const lw = worst(least);
+    const whistles = all.filter((r) => r.restW !== null && r.restW !== undefined);
+    const lw2 = whistles.length ? whistles.reduce((a, b) => (b.restW < a.restW ? b : a)) : null;
+    lines.push(`least rest after a landing before a jump or slide is due (rule 2, rhythmic rows apart): ${Math.round(lw.rest)} ms (${least.name} at x=${lw.restAt})${lw2 ? `; before a whistle: ${Math.round(lw2.restW)} ms` : ""}; inputs due too soon after one: ${sum(all, (r) => r.rushed)}`);
   }
-  const near = good.filter((row) => row.result.nearest !== null);
+  const near = good.filter((row) => worst(row).nearest !== null);
   if (near.length) {
-    const closest = near.reduce((a, b) => (b.result.nearest < a.result.nearest ? b : a));
-    lines.push(`nearest two inputs: ${closest.result.nearest} ms apart (${closest.name})`);
+    const closest = near.reduce((a, b) => (worst(b).nearest < worst(a).nearest ? b : a));
+    lines.push(`nearest two inputs: ${worst(closest).nearest} ms apart (${closest.name})`);
   }
-  lines.push(`falls: ${sum(good, (r) => r.falls)}, hits: ${sum(good, (r) => r.hits)}`);
-  lines.push(`failures with no clean way through: ${sum(good, (r) => r.unfixed)}, inputs made on trust: ${sum(good, (r) => r.unsure)}, searches cut short: ${sum(good, (r) => r.cut)}`);
+  lines.push(`falls: ${sum(all, (r) => r.falls)}, hits: ${sum(all, (r) => r.hits)}`);
+  lines.push(`failures with no clean way through: ${sum(all, (r) => r.unfixed)}, inputs made on trust: ${sum(all, (r) => r.unsure)}, searches cut short: ${sum(all, (r) => r.cut)}`);
   if (noise) {
-    const runs = rows.flatMap(noisyRuns);
-    lines.push(`with every input up to ${noise} ms early or late: ${runs.filter((r) => r.won).length} of ${runs.length} runs won`);
+    const n = rows.flatMap(noisyRuns);
+    lines.push(`with every input up to ${noise} ms early or late: ${n.filter((r) => r.won).length} of ${n.length} runs won`);
   }
+  if (pin) {
+    const p = good.map((row) => row.safe[0].pin).filter(Boolean);
+    lines.push(`pin test: ${sum(p, (x) => x.tried)} early presses near a spring or wall, ${sum(p, (x) => x.falls)} turned into a pin-fall, ${sum(p, (x) => x.stuck.length)} stayed pinned`);
+  }
+  if (greedy) {
+    const g = rows.filter((row) => row.greedy.every((r) => r && !r.error));
+    const gOk = g.filter((row) => row.greedy.every((r) => !greedyTrouble(r, row.zi).length));
+    const share = g.map((row) => row.greedy[0].share);
+    const re = gOk.filter(retried).length;
+    lines.push(`greedy pass: ${gOk.length} of ${rows.length} courses pass at every phase${re ? ` (${re} with a second try at some phase)` : ""}; share of par ${share.length ? `${Math.round(Math.min(...share) * 100)}-${Math.round(Math.max(...share) * 100)}%` : "-"}`);
+  }
+  if (collect) {
+    const c = rows.map((row) => row.collect).filter((r) => r && !r.error);
+    if (c.length) lines.push(`collector: ${Math.round(Math.min(...c.map((r) => r.share)) * 100)}-${Math.round(Math.max(...c.map((r) => r.share)) * 100)}% of par`);
+  }
+  if (statics) lines.push(`static checks (report only): ${sum(rows, (row) => (row.statics ? row.statics.length : 0))} findings in ${rows.filter((row) => row.statics && row.statics.length).length} courses`);
+  if (probes) for (const p of probes) lines.push(`rule ${p.ok ? "ok" : "FAILS"}: ${p.rule}: ${p.text}`);
   if (gated) {
     const own = [...gates].filter(([name]) => name !== "").map(([name, v]) => `${v} ms in ${name}`);
-    lines.push(`gate: every input needs ${gates.get("") ?? 0} ms${own.length ? ` (${own.join(", ")})`: ""} and ${restMs} ms of running after a landing (rhythmic rows apart), and a run no falls, hits, bonks or failures without a clean way through`);
+    lines.push(`gate: every input needs ${gates.get("") ?? 0} ms${own.length ? ` (${own.join(", ")})` : ""} and ${restMs} ms of running after a landing (300 ms before a whistle; rhythmic rows apart), and a run no falls, hits, bonks or failures without a clean way through, at every phase`);
   }
-  const runs = [...good.map((row) => row.result), ...rows.flatMap(noisyRuns)];
-  const botMs = runs.reduce((a, r) => a + (r.ms || 0), 0);
+  const every = [...all, ...rows.flatMap((row) => [...row.greedy, ...noisyRuns(row), row.collect]).filter((r) => r && !r.error)];
+  const botMs = every.reduce((a, r) => a + (r.ms || 0), 0);
   const unchecked = base.verify === false ? ", copies of the game not checked" : "";
   lines.push(`took ${((performance.now() - t0) / 1000).toFixed(1)} s (${(botMs / 1000).toFixed(1)} s of bot time, ${used ? plural(used, "worker") : "no workers"}${unchecked})`);
   if (trace) {
-    for (const row of rows) if (row.result && row.result.trace) lines.push("", `${row.name}:`, ...row.result.trace.map((l) => `  ${l}`));
+    for (const row of rows) if (row.safe[0] && row.safe[0].trace) lines.push("", `${row.name}:`, ...row.safe[0].trace.map((l) => `  ${l}`));
   }
   lines.push("", failed ? `${failed} FAILED` : "ALL PASSED");
   return { lines, failed };
@@ -249,9 +345,34 @@ function show(finished = false) {
   return failed;
 }
 
+let used = 0;
 show();
-await Promise.all(used ? workers.map((w) => feed(w)) : [feed(null)]);
+const cores = navigator.hardwareConcurrency || 2;
+used = await play(jobs, q.has("workers") ? Math.max(0, Number(q.get("workers")) | 0) : Math.min(8, cores), show);
+if (rules) {
+  try {
+    const courses = rows.map((row) => ({ name: row.name, def: row.def, zone: row.zone }));
+    probes = [...ruleProbes(), respawnRunIn(courses), shallowsExits(courses)];
+  } catch (err) {
+    probes = [{ rule: "rule probes", ok: false, text: `error: ${String((err && err.stack) || err).split("\n")[0]}` }];
+  }
+}
+if (statics) {
+  const uses = new Map(); // chunk -> levels it is used in
+  for (const def of Object.values(LEVELS)) for (const n of new Set((def.chunks ?? []).map(([c]) => c))) uses.set(n, (uses.get(n) ?? 0) + 1);
+  for (const row of rows) {
+    if (!row.safe[0] || row.safe[0].error) continue;
+    const g = new Game({ sfx() {}, haptic() {}, win() {}, lose() {} });
+    const zone = row.zone ? ZONES.find((z) => z.id === row.zone) : undefined;
+    g.load(row.def, zone ? { zone } : {});
+    row.statics = staticChecks({ name: row.name, level: g.level, def: row.def, zone: g.zone.id, safe: row.safe[0], greedy: row.greedy[0] ?? null, uses });
+  }
+}
 const failed = show(true);
-// noisy[i] is the run with SEEDS[i].
-window.done = { failed, rows: rows.map((row) => ({ name: row.name, ...row.result, noisy: row.noisy.map((n) => !!(n && n.won)) })) };
+// safe[i] is the run at phase i/phases; noisy[i] the run with SEEDS[i].
+window.done = {
+  failed,
+  rules: probes,
+  rows: rows.map((row) => ({ name: row.name, ...row.safe[0], phases: row.safe.map((r) => r && { won: r.won, minWindow: r.minWindow, minWindowAt: r.minWindowAt, rest: r.rest, rushed: r.rushed, falls: r.falls, hits: r.hits }), greedy: row.greedy.map((r) => r && { won: r.won, collected: r.collected, par: r.par, target: r.target, minWindow: r.minWindow, goals: r.goals, reel: r.reel, trouble: greedyTrouble(r, row.zi) }), collect: row.collect && { share: row.collect.share, collected: row.collect.collected }, statics: row.statics, trouble: trouble(row), noisy: row.noisy.map((n) => !!(n && n.won)) })),
+};
 </script>

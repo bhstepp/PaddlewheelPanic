@@ -101,6 +101,31 @@ export function greedyTrouble(r, zi) {
   return why;
 }
 
+// Adds the greedy-pass job for one phase of a course to `jobs` (see play).
+// A run that fails the pass's rule is played once more with the bot's
+// `rich: false`: inputs stay where the search put them instead of moving
+// within their windows to take more notes (richest() can take one more note
+// by going a little later and leave the input after it tight). If that run
+// passes, it counts, marked retry: true; if not, the first one stands.
+// put(result) stores a run.
+export function greedyJob(jobs, spec, opts, zi, put) {
+  jobs.push({
+    spec,
+    opts,
+    done: (r) => {
+      put(r);
+      if (!r || r.error || !greedyTrouble(r, zi).length) return;
+      jobs.push({
+        spec,
+        opts: { ...opts, rich: false },
+        done: (r2) => {
+          if (r2 && !r2.error && !greedyTrouble(r2, zi).length) put({ ...r2, retry: true });
+        },
+      });
+    },
+  });
+}
+
 // ---------------------------------------------------------------- static checks
 
 // The campaign plan's core pieces (its sections 2.2-2.3): none in more than

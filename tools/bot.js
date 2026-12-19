@@ -75,6 +75,8 @@ export const DEFAULTS = {
   //   "greedy"   collect, with style counted too, steered by the level's goal markers: passing a
   //              wanted goal without taking it counts as bad, like a fall
   mode: "safe",
+  rich: true,         // the collector and the greedy pass move each input within its window to where it takes the most
+                      // (see richest); false leaves it where the search put it (the level check's second try)
   phase: 0,           // where in a bar of the song the music clock starts, as a fraction of a bar (opts.musicOffset, in s, overrides it)
   pin: false,         // also run the pin test (see pinTest)
 };
@@ -949,7 +951,7 @@ class Planner {
     }
     if (best) {
       if (best.win && best.win.later) best.win.far = best.win.later(this.FAR);
-      if (this.o.mode !== "safe" && best.win && !best.win.unsure) this.richest(pre, best, tf);
+      if (this.o.mode !== "safe" && this.o.rich !== false && best.win && !best.win.unsure) this.richest(pre, best, tf);
       this.commit(best.t, best.act, best.win);
       return FIXED;
     }

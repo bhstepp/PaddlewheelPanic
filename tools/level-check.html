@@ -22,7 +22,10 @@ A window is a lower bound: outside it an input may still do no harm.</p>
 // ?greedy=1         also the greedy pass (E19), at every phase: the bot goes for every goal marker its level
 //                   wants (a goal passed by counts as bad), takes notes and style over room for error, and
 //                   must win with no slip, take the reel, collect 90% of par less the notes on branches it
-//                   does not pick, and keep every window at 130 ms (zones 1-2) or 110 ms (zones 3-5)
+//                   does not pick, and keep every window at 130 ms (zones 1-2) or 110 ms (zones 3-5). A
+//                   phase that fails gets a second try with inputs left where the search put them, not
+//                   moved within their windows for one more note (greedyJob in check-lib.js); it counts
+//                   if it passes, and the report says so
 // ?collect=1        also a collector run (phase 0): the safe line, but among inputs with a fair window the
 //                   one that takes the most notes; reports the share of par it collects
 // ?pin=0            skip the pin test: by default the safe pass (phase 0) is played again with each jump
@@ -48,7 +51,7 @@ A window is a lower bound: outside it an input may still do no harm.</p>
 // Examples: ?date=2026-12-19&gate=130,1-1:180,1-2:180     the gate the levels are held to
 //           ?levels=4-3&daily=0&greedy=1&inputs=1&timeline=1&static=1
 import { DEFAULTS } from "./bot.js";
-import { play, plural, zoneIndex, safeTrouble, greedyTrouble, staticChecks } from "./check-lib.js";
+import { play, plural, zoneIndex, safeTrouble, greedyTrouble, greedyJob, staticChecks } from "./check-lib.js";
 import { Game } from "../www/src/game.js";
 import { LEVELS } from "../www/src/levels/index.js";
 import { ZONES } from "../www/src/zones/index.js";
@@ -114,7 +117,7 @@ for (const row of rows) {
   row.noisy = noise ? SEEDS.map(() => null) : [];
   const o = { ...base, ...row.opts };
   for (let k = 0; k < P; k++) jobs.push({ spec: row.spec, opts: { ...o, phase: k / P, detail: detail || undefined, pin: k === 0 && pin, trace: k === 0 ? o.trace : 0 }, done: (r) => (row.safe[k] = r) });
-  for (let k = 0; k < row.greedy.length; k++) jobs.push({ spec: row.spec, opts: { ...o, mode: "greedy", phase: k / P, detail: detail || undefined, trace: 0 }, done: (r) => (row.greedy[k] = r) });
+  for (let k = 0; k < row.greedy.length; k++) greedyJob(jobs, row.spec, { ...o, mode: "greedy", phase: k / P, detail: detail || undefined, trace: 0 }, row.zi, (r) => (row.greedy[k] = r));
   if (collect) jobs.push({ spec: row.spec, opts: { ...o, mode: "collect", trace: 0 }, done: (r) => (row.collect = r) });
   if (noise) SEEDS.forEach((seed, i) => jobs.push({ spec: row.spec, opts: { ...o, trace: 0, noise, seed }, done: (r) => (row.noisy[i] = r) }));
 }
@@ -127,6 +130,8 @@ const nameWidth = Math.max(6, ...rows.map((r) => r.name.length));
 const noisyRuns = (row) => row.noisy.filter(Boolean);
 const ph = (k) => (P > 1 ? ` (phase ${k}/${P})` : "");
 const runs = (list) => list.filter((r) => r && !r.error);
+// Did the greedy pass need its second try (greedyJob) at some phase?
+const retried = (row) => row.greedy.some((r) => r && r.retry);
 
 // The worst of the safe pass's phases.
 function worst(row) {
@@ -213,7 +218,7 @@ function line(row) {
     const g = row.greedy;
     const gw = g.reduce((a, x, k) => (x.minWindow !== null && (a === null || x.minWindow < a.v) ? { v: x.minWindow, x: x.minWindowAt, k } : a), null);
     const g0 = g[0];
-    sub(`greedy: won ${g.filter((x) => x.won).length}/${P} · notes ${g0.collected}/${g0.par}+${g0.notes.split("+")[1]} (target ${g0.target}) · ${g0.hasReel ? (g.every((x) => x.reel) ? "reel taken" : "REEL NOT TAKEN") : "no reel"} · goals ${g0.goals.wanted}, missed ${Math.max(...g.map((x) => x.goals.missed.length))} · stomps ${g0.stomps ?? 0} · style ${g0.styleEvents ?? 0} · min window ${gw ? `${gw.v} ms @ ${gw.x}${ph(gw.k)}` : "-"} · ${g0.apm} inputs a minute`);
+    sub(`greedy: won ${g.filter((x) => x.won).length}/${P} · notes ${g0.collected}/${g0.par}+${g0.notes.split("+")[1]} (target ${g0.target}) · ${g0.hasReel ? (g.every((x) => x.reel) ? "reel taken" : "REEL NOT TAKEN") : "no reel"} · goals ${g0.goals.wanted}, missed ${Math.max(...g.map((x) => x.goals.missed.length))} · stomps ${g0.stomps ?? 0} · style ${g0.styleEvents ?? 0} · min window ${gw ? `${gw.v} ms @ ${gw.x}${ph(gw.k)}` : "-"} · ${g0.apm} inputs a minute${retried(row) ? ` · second try at ${g.map((x, k) => (x.retry ? `${k}/${P}` : "")).filter(Boolean).join(", ")}` : ""}`);
   }
   if (collect && row.collect && !row.collect.error) sub(`collect: notes ${row.collect.collected}/${row.collect.par} (${Math.round(row.collect.share * 100)}% of par) · min window ${row.collect.minWindow ?? "-"} ms · ${row.collect.apm} inputs a minute`);
   if (pin && r.pin) sub(`pin test: ${plural(r.pin.tried, "early press", "early presses")}, ${plural(r.pin.falls, "pin-fall")}${r.pin.stuck.length ? `, STAYS PINNED ${r.pin.stuck.map((s) => `x=${s.x} ${s.early} s early (${s.why})`).join(", ")}` : ", never stays pinned"}`);
@@ -297,7 +302,8 @@ function report(finished) {
     const g = rows.filter((row) => row.greedy.every((r) => r && !r.error));
     const gOk = g.filter((row) => row.greedy.every((r) => !greedyTrouble(r, row.zi).length));
     const share = g.map((row) => row.greedy[0].share);
-    lines.push(`greedy pass: ${gOk.length} of ${rows.length} courses pass at every phase; share of par ${share.length ? `${Math.round(Math.min(...share) * 100)}-${Math.round(Math.max(...share) * 100)}%` : "-"}`);
+    const re = gOk.filter(retried).length;
+    lines.push(`greedy pass: ${gOk.length} of ${rows.length} courses pass at every phase${re ? ` (${re} with a second try at some phase)` : ""}; share of par ${share.length ? `${Math.round(Math.min(...share) * 100)}-${Math.round(Math.max(...share) * 100)}%` : "-"}`);
   }
   if (collect) {
     const c = rows.map((row) => row.collect).filter((r) => r && !r.error);

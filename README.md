@@ -100,7 +100,7 @@ A level is a list of chunks, each with a difficulty from 0 to 1 and sometimes op
 
 | option | what it adds |
 |---|---|
-| `?greedy=1` | the greedy pass: steered by the goal markers, it must win, take the reel and 90% of par, with windows of at least 130 ms (110 ms from zone 3) |
+| `?greedy=1` | the greedy pass: steered by the goal markers, it must win, take the reel and 90% of par, with windows of at least 130 ms (110 ms from zone 3); a phase that fails gets one second try that does not shift inputs for one more note, and the report says when that try was needed |
 | `?collect=1` | the collector: the safe line, taking the most notes; reports the share of par |
 | `?static=1` | the static checks on every level (spacing, cards, pits, chunk counts, variety); a report, not a gate |
 | `?timeline=1` | a rhythm strip of each run, one character per 0.25 s, with the chunks and their start times |

@@ -4,7 +4,7 @@
 <p style="max-width:60em">The planning bot plays every chunk on its own, between the start and the landing, at difficulty 0, 0.5 and 1,
 at the first and the last speed of each zone it can appear in, with that zone's song and skins.
 The safe pass must win with no slip, keep every window at 130 ms and keep rule 2; a chunk with goal markers is also played by the greedy pass,
-which must take its goals and keep its windows at 130 ms (zones 1-2) or 110 ms (zones 3-5).
+which must take its goals and keep its windows at 130 ms (zones 1-2) or 110 ms (zones 3-5) (a run that does not gets one second try, as in the level check).
 Time is the chunk's own length in seconds at that speed.</p>
 <pre id="out" style="font:12px/1.5 ui-monospace,Menlo,Consolas,monospace">Running…</pre>
 <script type="module">
@@ -23,7 +23,7 @@ import { CHUNKS } from "../www/src/levels/chunks.js";
 import { Game } from "../www/src/game.js";
 import { ZONES } from "../www/src/zones/index.js";
 import { POOLS, SHARED } from "../www/src/screens/daily.js";
-import { play, plural, greedyGate, safeTrouble, greedyTrouble } from "./check-lib.js";
+import { play, plural, greedyGate, safeTrouble, greedyTrouble, greedyJob } from "./check-lib.js";
 
 const q = new URLSearchParams(location.search);
 const out = document.getElementById("out");
@@ -72,7 +72,7 @@ for (const name of Object.keys(CHUNKS)) {
 const jobs = [];
 for (const row of rows) {
   for (let k = 0; k < P; k++) jobs.push({ spec: row.def, opts: { zone: row.zone, phase: k / P }, done: (r) => (row.safe[k] = r) });
-  for (let k = 0; k < row.greedy.length; k++) jobs.push({ spec: row.def, opts: { zone: row.zone, phase: k / P, mode: "greedy" }, done: (r) => (row.greedy[k] = r) });
+  for (let k = 0; k < row.greedy.length; k++) greedyJob(jobs, row.def, { zone: row.zone, phase: k / P, mode: "greedy" }, row.zi, (r) => (row.greedy[k] = r));
 }
 
 // ---- the report
@@ -118,6 +118,7 @@ function line(row) {
   const notes = [];
   if (s) notes.push(`safe: ${s}`);
   if (g) notes.push(`greedy: ${g}`);
+  if (!g && row.greedy.some((r) => r && r.retry)) notes.push(`greedy on a second try at ${row.greedy.map((r, k) => (r.retry ? `${k}/${P}` : "")).filter(Boolean).join(", ")}`);
   return `${cells.join(" ")}  ${notes.join(" · ")}`.trimEnd();
 }
 
@@ -126,7 +127,8 @@ function report(finished) {
   if (!finished) return { lines, failed: 0 };
   const failed = rows.filter((row) => safeWhy(row) || greedyWhy(row)).length;
   const greedyRows = rows.filter((row) => row.greedy.length);
-  lines.push("", `${rows.length} rows (${new Set(rows.map((r) => r.name)).size} chunks), ${greedyRows.length} with a greedy pass${P > 1 ? `, each at ${P} phases` : ""}: ${rows.length - failed} pass`);
+  const retried = greedyRows.filter((row) => row.greedy.some((r) => r && r.retry)).length;
+  lines.push("", `${rows.length} rows (${new Set(rows.map((r) => r.name)).size} chunks), ${greedyRows.length} with a greedy pass${P > 1 ? `, each at ${P} phases` : ""}: ${rows.length - failed} pass${retried ? ` (${retried} on the greedy pass's second try)` : ""}`);
   const w = least(rows.flatMap((r) => r.safe));
   const gw = least(rows.flatMap((r) => r.greedy));
   lines.push(`narrowest window: ${w ?? "-"} ms on the safe pass, ${gw ?? "-"} ms on the greedy pass`);

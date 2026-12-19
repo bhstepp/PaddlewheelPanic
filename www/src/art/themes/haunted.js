@@ -1,491 +1,530 @@
-// Creaky Manor: a moonlit hall with tall arched windows, drapes and
-// columns, a portrait gallery whose eyes follow you, cobwebs, a dark cellar
-// below the floorboards, chandeliers to swing from, and the Captain riding
-// a phantom train.
-import { cached, plank, rope, layerRes, brush, woodGrain } from "../ink.js";
+// Creaky Manor: a moonlit grand hall, a long way above its cellar.
+//
+// Back to front: the far wall of the hall (tall pointed windows onto a pale
+// moonlit night, a portrait whose eyes follow you, a bookcase, candle
+// sconces, a dark cornice with a scalloped pelmet over every window, one
+// cobweb), and below the floor the dark void of the cellar; then the
+// floorboards the hero runs on; and in front of it drifting mist and a low
+// banister. The Captain rides a phantom train through the dark below.
+//
+// The rules are the River's (see ../scenery.js and ../../entities/dock.js):
+//   Backdrop   Spooky through shapes, not through darkness. Behind the play
+//              band (y 280..600) the wall is light and flat, nothing is
+//              darker than ash, nothing has an outline, and farther is
+//              paler: night sky, then trees, then wall, then furniture.
+//              Darkness lives only at the top of the frame (the cornice and
+//              the pelmets) and below the floor (the void).
+//   Playfield  A paper top means "land here": every platform is a paper
+//              tread over a darker face inside one ink outline. Ghosts are
+//              paper with big ink eyes; chandeliers have a paper grab ring.
+//   Dressing   Quieter than anything you can touch: see QUIET.
+import { PALETTE as C } from "../palette.js";
+import { CONFIG } from "../../config.js";
+import { TAU, LINE, rng, makeLayer, layerRes, cached, shape, cel, shapeCel, ink, inkBehind, rope, tone, alpha } from "../ink.js";
 import { registerChaser } from "../../entities/chasers.js";
-import { Chaser, captain } from "../../entities/chaser.js";
-import { C, TAU, W, H, rng, makeLayer, wash, paperTexture, roughStroke, line, tile, drawMist } from "./common.js";
+import { Chaser, captain, drawSmoke } from "../../entities/chaser.js";
+import { W, H, tile, sunDisc, drawMist } from "./common.js";
 
-const HALL_W = 2400;
-const GALLERY_W = 3000;
-const GALLERY_TOP = 150;
-const FRONT_W = 3400;
+// The far wall: one plane, a quarter of the camera's speed.
+const WALL = { w: 2720, parallax: 0.25 };
+const CEIL = 48; // underside of the cornice
+const WIN = { x0: 160, pitch: 680, w: 170, top: 150, sill: 462 }; // pointed windows, tile coordinates
+const PELMET = { over: 46, band: 80, swag: 34 };
+const SKIRT = 530; // top of the skirting board
+const BASE = 558; // front edge of the far floor: the void starts below it
+const FRONT = { w: 3400, top: 632, parallax: 1.35 };
+
+// The value plan, far to near. tone(): 5 paper, 4 silver, 3 ash, 2 slate,
+// 1 charcoal, 0 ink.
+const NIGHT = [tone(4.2), tone(4.72)]; // the sky in the windows, top to bottom
+const DISTANT = tone(4.05); // the hill outside
+const TREES = tone(3.8); // bare trees outside: still a little paler than the wall
+const WALL_FILL = tone(3.68);
+const WAINSCOT = tone(3.46);
+const CHAIR = tone(3.32); // the wainscot's top rail: darker than the wall, never a light line
+const CEIL_SHADOW = tone(3.4);
+const CASING = tone(3.3); // window frames and glazing bars
+const SKIRTING = tone(3.15);
+const FAR_FLOOR = tone(2.45);
+const VOID = [tone(1.3), C.ink];
+const WISP = alpha(C.silver, 0.13);
+const FRAME = [tone(3.2), tone(3.52)]; // the portrait's frame, its lit inner edge
+const PICTURE = tone(3.8);
+const SITTER = [tone(3.3), tone(4.08)]; // coat and hat, face
+const EYE = [tone(4.42), tone(2.6)]; // whites, pupils
+const CASE = [tone(3.3), tone(3.08), tone(3.6)]; // bookcase: carcass, shadow side, cornice
+const SHELF_IN = tone(3.12);
+const BOOKS = [tone(3.62), tone(3.42), tone(3.76)];
+const SCONCE = tone(3.2);
+const WEB = [alpha(C.paper, 0.4), tone(4.45)]; // the web's sheet, its threads
+const CORNICE = [C.charcoal, tone(1.75)];
+const DRAPE = [C.charcoal, tone(1.7), tone(2.3)]; // pelmet, its rolled hem, the tassels
+const GLOW = [alpha(C.paper, 0.5), alpha(C.paper, 0.22)]; // candle light: centre, and part way out
+const FLASH = tone(3.05); // the trees outside, lit from behind by lightning
 
 let L = null;
+const WINDOWS = []; // the openings, for the lightning: { open, hill, tree, bars } in tile coordinates
+const PORTRAITS = []; // painted eyes that follow the hero: { x, y, sp }
 
 function paintAll() {
   const res = layerRes();
-  const hall = paintHall(res);
-  L = {
-    hall: hall.lay,
-    lit: hall.lit,
-    gallery: paintGallery(res),
-    webs: paintWebs(res),
-    rail: paintRail(res),
-  };
+  L = { wall: paintWall(res), front: paintFront(res) };
+}
+
+// ---------------------------------------------------------------- helpers
+
+function fill(ctx, path, color) {
+  ctx.fillStyle = color;
+  ctx.fill(path);
+}
+
+function rect(ctx, x, y, w, h, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+}
+
+function dot(ctx, x, y, r, color = C.ink) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
+}
+
+function stroke(ctx, pts, w, color = C.ink) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = w;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.stroke();
+}
+
+// Paint a sprite once, with its origin at (ox, oy) of a w x h box, and draw
+// it with that origin at (x, y). The key names everything the picture
+// depends on.
+function stamp(ctx, key, w, h, ox, oy, x, y, paint) {
+  const spr = cached(key, w, h, (c) => {
+    c.translate(ox, oy);
+    paint(c);
+  });
+  ctx.drawImage(spr.canvas, x - ox, y - oy, w, h);
+}
+
+// A pointed window or door: straight sides up to the springing line, then
+// two arcs meeting at the apex (top). path.spring is the springing line.
+function archPath(x, top, w, bottom, R = w * 0.8) {
+  const half = w / 2;
+  const rise = Math.sqrt(R * R - (R - half) ** 2);
+  const spring = top + rise;
+  const p = new Path2D();
+  p.moveTo(x, bottom);
+  p.lineTo(x, spring);
+  p.arc(x + R, spring, R, Math.PI, Math.atan2(-rise, half - R));
+  p.arc(x + w - R, spring, R, Math.atan2(-rise, R - half), 0);
+  p.lineTo(x + w, bottom);
+  p.closePath();
+  p.spring = spring;
+  return p;
+}
+
+// Candle light: a softly feathered paper disc.
+function glow(ctx, x, y, r) {
+  const spr = cached("hm:glow", 128, 128, (c) => {
+    const g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, GLOW[0]);
+    g.addColorStop(0.4, GLOW[1]);
+    g.addColorStop(1, alpha(C.paper, 0));
+    c.fillStyle = g;
+    c.fillRect(0, 0, 128, 128);
+  });
+  ctx.drawImage(spr.canvas, x - r, y - r, r * 2, r * 2);
+}
+
+// A candle flame: a paper teardrop that flickers, standing on (x, y).
+function flame(ctx, x, y, t, line = C.ink, s = 1) {
+  const k = 1 + Math.sin(t * 13 + x * 0.7) * 0.12;
+  const top = y - 14 * k * s;
+  ctx.beginPath();
+  ctx.moveTo(x, top);
+  ctx.bezierCurveTo(x + 6.5 * s, y - 7 * s, x + 6 * s, y, x, y);
+  ctx.bezierCurveTo(x - 6 * s, y, x - 6.5 * s, y - 7 * s, x, top);
+  ctx.closePath();
+  ctx.fillStyle = C.paper;
+  ctx.fill();
+  ctx.strokeStyle = line;
+  ctx.lineWidth = LINE.thin;
+  ctx.lineJoin = "round";
+  ctx.stroke();
+}
+
+// An iron chain from (x0, y0) to (x1, y1): links alternately seen face on
+// (an open ring) and edge on (a slim bar).
+function chain(ctx, x0, y0, x1, y1) {
+  const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 11));
+  const a = Math.atan2(y1 - y0, x1 - x0) - Math.PI / 2;
+  ctx.save();
+  ctx.strokeStyle = C.ink;
+  ctx.fillStyle = C.ink;
+  ctx.lineWidth = LINE.small;
+  for (let i = 0; i < n; i++) {
+    const u = (i + 0.5) / n;
+    ctx.beginPath();
+    ctx.ellipse(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, i % 2 ? 2.3 : 4.6, 7.4, a, 0, TAU);
+    if (i % 2) ctx.fill();
+    else ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- the far wall
 
-function archPath(x, y, w, h) {
-  const p = new Path2D();
-  p.moveTo(x, y + h);
-  p.lineTo(x, y + w / 2);
-  p.arc(x + w / 2, y + w / 2, w / 2, Math.PI, 0);
-  p.lineTo(x + w, y + h);
-  p.closePath();
-  return p;
-}
-
-function paintHall(res) {
-  const lay = makeLayer(HALL_W, H, res);
-  const lit = makeLayer(HALL_W, H, res);
+function paintWall(res) {
+  const { w } = WALL;
+  const lay = makeLayer(w, H, res);
   const { ctx } = lay;
   const r = rng(13);
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, C.ink);
-  g.addColorStop(0.35, C.charcoal);
-  g.addColorStop(1, C.ink);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, HALL_W, H);
-  // Damask wallpaper: faint repeating lozenges and fleurs.
-  ctx.save();
-  ctx.globalAlpha = 0.5;
-  line(ctx, C.slate, 1.4);
-  for (let y = 40; y < 560; y += 70) {
-    for (let x = (y / 70) % 2 ? 35 : 0; x < HALL_W; x += 70) {
-      ctx.beginPath();
-      ctx.moveTo(x, y - 22);
-      ctx.quadraticCurveTo(x + 14, y, x, y + 22);
-      ctx.quadraticCurveTo(x - 14, y, x, y - 22);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(x, y - 26, 3, 0, TAU);
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-  // Windows between columns, each with the moonlit grounds outside.
-  const winW = 190;
-  const winTop = 70;
-  const winH = 360;
-  for (let wx = 210; wx < HALL_W; wx += 600) {
-    const p = archPath(wx, winTop, winW, winH);
-    // Night outside.
-    ctx.save();
-    ctx.clip(p);
-    const sky = ctx.createLinearGradient(0, winTop, 0, winTop + winH);
-    sky.addColorStop(0, C.slate);
-    sky.addColorStop(1, C.ash);
-    ctx.fillStyle = sky;
-    ctx.fillRect(wx, winTop, winW, winH);
-    const mx = wx + winW * r.range(0.3, 0.7);
-    const my = winTop + r.range(70, 110);
-    ctx.fillStyle = C.paper;
-    ctx.beginPath();
-    ctx.arc(mx, my, 30, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = C.silver;
-    ctx.beginPath();
-    ctx.arc(mx + 8, my - 4, 7, 0, TAU);
-    ctx.arc(mx - 9, my + 9, 5, 0, TAU);
-    ctx.fill();
-    // Rolling grounds and a bare tree.
-    ctx.fillStyle = C.charcoal;
-    ctx.beginPath();
-    ctx.moveTo(wx, winTop + winH);
-    ctx.lineTo(wx, winTop + winH - 70);
-    ctx.quadraticCurveTo(wx + winW * 0.5, winTop + winH - 120, wx + winW, winTop + winH - 80);
-    ctx.lineTo(wx + winW, winTop + winH);
-    ctx.fill();
-    bareTree(ctx, wx + winW * r.range(0.2, 0.8), winTop + winH - 90, r.range(120, 170), r);
-    ctx.restore();
-    // Muntins and frame.
-    line(ctx, C.ink, 7);
-    ctx.beginPath();
-    ctx.moveTo(wx + winW / 2, winTop);
-    ctx.lineTo(wx + winW / 2, winTop + winH);
-    for (let yy = winTop + 120; yy < winTop + winH; yy += 90) {
-      ctx.moveTo(wx, yy);
-      ctx.lineTo(wx + winW, yy);
-    }
-    ctx.stroke();
-    roughStroke(ctx, p, 10, C.ink);
-    roughStroke(ctx, p, 3, C.slate);
-    // The lightning version of this window: bright panes only.
-    lit.ctx.save();
-    lit.ctx.clip(p);
-    lit.ctx.fillStyle = C.paper;
-    lit.ctx.fillRect(wx, winTop, winW, winH);
-    lit.ctx.fillStyle = C.ink;
-    lit.ctx.beginPath();
-    lit.ctx.moveTo(wx, winTop + winH);
-    lit.ctx.lineTo(wx, winTop + winH - 70);
-    lit.ctx.quadraticCurveTo(wx + winW * 0.5, winTop + winH - 120, wx + winW, winTop + winH - 80);
-    lit.ctx.lineTo(wx + winW, winTop + winH);
-    lit.ctx.fill();
-    lit.ctx.restore();
-    // Heavy drapes with a tie-back, either side.
-    for (const side of [-1, 1]) {
-      const dx = side < 0 ? wx - 18 : wx + winW + 18;
-      const d = new Path2D();
-      d.moveTo(dx - side * 30, winTop - 30);
-      d.lineTo(dx + side * 40, winTop - 30);
-      d.bezierCurveTo(dx + side * 30, winTop + 120, dx - side * 10, winTop + 200, dx + side * 4, winTop + 250);
-      d.bezierCurveTo(dx + side * 20, winTop + 300, dx + side * 30, winTop + 380, dx + side * 46, winTop + winH + 40);
-      d.lineTo(dx - side * 30, winTop + winH + 40);
-      d.closePath();
-      wash(ctx, d, C.slate, C.ink, { dir: "right", strength: 0.7, x: dx - 40, y: winTop, w: 80, h: winH });
-      ctx.save();
-      ctx.clip(d);
-      line(ctx, C.charcoal, 2);
-      for (let k = -2; k <= 3; k++) {
-        ctx.beginPath();
-        ctx.moveTo(dx + k * 12, winTop - 30);
-        ctx.quadraticCurveTo(dx + k * 6, winTop + 240, dx + k * 14 + side * 16, winTop + winH + 40);
-        ctx.stroke();
-      }
-      ctx.restore();
-      roughStroke(ctx, d, 2.4, C.ink);
-      ctx.fillStyle = C.ash;
-      ctx.beginPath();
-      ctx.ellipse(dx + side * 4, winTop + 250, 10, 6, 0, 0, TAU);
-      ctx.fill();
-      line(ctx, C.ink, 1.6);
-      ctx.stroke();
-    }
-    // Valance rod.
-    ctx.fillStyle = C.ink;
-    ctx.fillRect(wx - 60, winTop - 36, winW + 120, 10);
-    for (const kx of [wx - 64, wx + winW + 64]) {
-      ctx.beginPath();
-      ctx.arc(kx, winTop - 31, 9, 0, TAU);
-      ctx.fill();
-    }
-  }
-  // Fluted columns between the windows.
-  for (let cx = 510; cx < HALL_W; cx += 600) {
-    const col = new Path2D();
-    col.rect(cx - 34, 30, 68, 540);
-    wash(ctx, col, C.slate, C.ink, { dir: "right", strength: 0.75, x: cx - 34, y: 0, w: 68, h: 1 });
-    line(ctx, C.ink, 1.6);
-    for (let k = -2; k <= 2; k++) {
-      ctx.beginPath();
-      ctx.moveTo(cx + k * 12, 60);
-      ctx.lineTo(cx + k * 12, 540);
-      ctx.stroke();
-    }
-    roughStroke(ctx, col, 2.6, C.ink);
-    for (const [y, h] of [[18, 22], [548, 30]]) {
-      const cap = new Path2D();
-      cap.rect(cx - 46, y, 92, h);
-      wash(ctx, cap, C.ash, C.ink, { dir: "down", strength: 0.6, x: cx - 46, y, w: 92, h });
-      roughStroke(ctx, cap, 2.4, C.ink);
-    }
-  }
-  // Wainscot and the dim floor line far behind the play floor.
-  ctx.fillStyle = C.ink;
-  ctx.fillRect(0, 560, HALL_W, H - 560);
-  line(ctx, C.charcoal, 2);
-  for (let x = 0; x < HALL_W; x += 120) ctx.strokeRect(x + 10, 574, 100, 60);
-  paperTexture(ctx, HALL_W, H, r, { strength: 0.8, blot: 0.8 });
-  return { lay, lit };
-}
-
-function bareTree(ctx, x, base, h, r) {
-  const branch = (x0, y0, ang, len, w, depth) => {
-    const x1 = x0 + Math.cos(ang) * len;
-    const y1 = y0 + Math.sin(ang) * len;
-    brush(ctx, [[x0, y0], [(x0 + x1) / 2 + r.range(-4, 4), (y0 + y1) / 2], [x1, y1]], r, { w, color: C.ink, taper: 0.6 });
-    if (depth <= 0) return;
-    branch(x1, y1, ang - r.range(0.3, 0.7), len * 0.7, w * 0.62, depth - 1);
-    branch(x1, y1, ang + r.range(0.3, 0.7), len * 0.66, w * 0.6, depth - 1);
-  };
-  branch(x, base, -Math.PI / 2 + r.range(-0.1, 0.1), h * 0.42, 12, 4);
-}
-
-// ---------------------------------------------------------------- the portrait gallery
-
-const PORTRAITS = [];
-
-function paintGallery(res) {
-  const h = H - GALLERY_TOP;
-  const lay = makeLayer(GALLERY_W, h, res);
-  const { ctx } = lay;
-  const r = rng(31);
+  WINDOWS.length = 0;
   PORTRAITS.length = 0;
-  // Furniture stands just below the play floor so it sits behind it.
-  const floor = 400;
-  let x = 60;
-  let i = 0;
-  while (x < GALLERY_W - 300) {
-    const kind = i % 4;
-    if (kind === 0 || kind === 2) {
-      // A gilt-framed portrait whose painted eyes are left blank (the pupils
-      // are drawn live so they follow the hero).
-      const pw = r.range(110, 150);
-      const ph = pw * 1.3;
-      const py = r.range(40, 90);
-      portrait(ctx, x, py, pw, ph, r, kind === 2);
-      PORTRAITS.push({ x: x + pw / 2, y: py + ph * 0.36 + GALLERY_TOP, sp: pw * 0.13 });
-      x += pw + r.range(120, 200);
-    } else if (kind === 1) {
-      grandfatherClock(ctx, x, floor, r);
-      x += 200;
-    } else {
-      bookcase(ctx, x, floor - 300, 200, 300, r);
-      x += 280;
-    }
-    i++;
-  }
-  // A grand staircase sweeping up the back of the gallery.
-  const sx = GALLERY_W - 260;
-  for (let s = 0; s < 9; s++) {
-    const st = new Path2D();
-    st.rect(sx - s * 22, floor - s * 26, 240, 26);
-    wash(ctx, st, C.slate, C.ink, { dir: "down", strength: 0.5, x: 0, y: floor - s * 26, w: 1, h: 26 });
-    roughStroke(ctx, st, 1.6, C.ink);
-  }
-  line(ctx, C.ink, 3);
-  ctx.beginPath();
-  ctx.moveTo(sx + 230, floor - 40);
-  ctx.lineTo(sx - 180, floor - 40 - 9 * 26);
-  ctx.stroke();
-  for (let s = 0; s < 9; s++) {
-    ctx.beginPath();
-    ctx.moveTo(sx + 220 - s * 45, floor - 40 - s * 26);
-    ctx.lineTo(sx + 220 - s * 45, floor - s * 26);
-    ctx.stroke();
-  }
-  paperTexture(ctx, GALLERY_W, h, r, { strength: 1 });
-  // Haze it back so nothing reads as solid ground.
-  ctx.save();
-  ctx.globalCompositeOperation = "source-atop";
-  ctx.fillStyle = "rgba(46,44,41,0.35)";
-  ctx.fillRect(0, 0, GALLERY_W, h);
-  ctx.restore();
+  // A flat light wall, a wainscot below the chair rail, the skirting and
+  // the front edge of the far floor.
+  rect(ctx, 0, 0, w, BASE, WALL_FILL);
+  rect(ctx, 0, WIN.sill, w, SKIRT - WIN.sill, WAINSCOT);
+  rect(ctx, 0, WIN.sill - 3, w, 6, CHAIR);
+  rect(ctx, 0, SKIRT, w, BASE - SKIRT, SKIRTING);
+  rect(ctx, 0, BASE - 7, w, 7, FAR_FLOOR);
+  // The void below the floor: charcoal into ink, a few wisps of mist.
+  const g = ctx.createLinearGradient(0, BASE, 0, H);
+  g.addColorStop(0, VOID[0]);
+  g.addColorStop(1, VOID[1]);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, BASE, w, H - BASE);
+  for (let x = 140; x < w - 200; x += r.range(480, 700)) wisp(ctx, x, r.range(612, 676), r.range(170, 260), r);
+  // Four windows (a moon in every other one, so two never share a
+  // screen), one portrait and one bookcase as far apart as they can be,
+  // and a candle sconce between the other windows.
+  for (let i = 0; i < 4; i++) windowAt(ctx, WIN.x0 + i * WIN.pitch, i % 2 === 0, r);
+  portrait(ctx, WIN.x0 + WIN.w + (WIN.pitch - WIN.w) / 2, 182, 112, 140);
+  sconce(ctx, WIN.x0 + WIN.pitch + WIN.w + (WIN.pitch - WIN.w) / 2, 322);
+  bookcase(ctx, WIN.x0 + 2 * WIN.pitch + WIN.w + (WIN.pitch - WIN.w) / 2, 250, 188);
+  sconce(ctx, WIN.x0 + 3 * WIN.pitch + WIN.w + (WIN.pitch - WIN.w) / 2, 322);
+  // The ceiling: a dark cornice with a crisp shadow under it, a scalloped
+  // pelmet over every window, and one cobweb in a corner.
+  rect(ctx, 0, 0, w, CEIL, CORNICE[0]);
+  rect(ctx, 0, CEIL - 12, w, 12, CORNICE[1]);
+  rect(ctx, 0, CEIL, w, 9, CEIL_SHADOW);
+  for (let i = 0; i < 4; i++) pelmet(ctx, WIN.x0 + i * WIN.pitch - PELMET.over, WIN.w + PELMET.over * 2);
+  cobweb(ctx, WIN.x0 + WIN.pitch - PELMET.over, CEIL, r);
   return lay;
 }
 
-function portrait(ctx, x, y, w, h, r, lady) {
-  const frame = new Path2D();
-  frame.rect(x - 12, y - 12, w + 24, h + 24);
-  wash(ctx, frame, C.ash, C.ink, { dir: "right", strength: 0.6, x: x - 12, y, w: w + 24, h: 1 });
-  roughStroke(ctx, frame, 2.6, C.ink);
-  line(ctx, C.charcoal, 1.4);
-  ctx.strokeRect(x - 6, y - 6, w + 12, h + 12);
-  ctx.fillStyle = C.charcoal;
-  ctx.fillRect(x, y, w, h);
-  // The sitter: a stern bust.
-  const cx = x + w / 2;
-  const hy = y + h * 0.36;
-  ctx.fillStyle = C.slate;
+// A low wisp of mist drifting in the void.
+function wisp(ctx, x, y, len, r) {
+  const p = shape.lobes([0, 1, 2, 3].map((k) => [x + (k * len) / 3, y + r.range(-3, 3), len * 0.26, r.range(5, 9)]));
+  fill(ctx, p, WISP);
+}
+
+function windowAt(ctx, x, moon, r) {
+  const { w, top, sill } = WIN;
+  const open = archPath(x, top, w, sill);
+  // The frame: an even band all round the opening.
+  ctx.save();
+  ctx.strokeStyle = CASING;
+  ctx.lineWidth = 26;
+  ctx.lineJoin = "round";
+  ctx.stroke(open);
+  ctx.restore();
+  // The night outside: a pale sky, the moon, a low hill and one bare tree.
+  ctx.save();
+  ctx.clip(open);
+  const g = ctx.createLinearGradient(0, top, 0, sill);
+  g.addColorStop(0, NIGHT[0]);
+  g.addColorStop(1, NIGHT[1]);
+  ctx.fillStyle = g;
+  ctx.fillRect(x, top, w, sill - top);
+  if (moon) sunDisc(ctx, x + w * 0.58, open.spring - 12, 38);
+  const hill = new Path2D();
+  hill.moveTo(x, sill);
+  hill.lineTo(x, sill - 30);
+  hill.quadraticCurveTo(x + w * 0.45, sill - 58, x + w, sill - 40);
+  hill.lineTo(x + w, sill);
+  hill.closePath();
+  fill(ctx, hill, DISTANT);
+  const tree = treePath(x + w * (r() < 0.5 ? 0.27 : 0.73), sill - 42, r.range(160, 200), r);
+  fill(ctx, tree, TREES);
+  const bars = new Path2D();
+  bars.rect(x + w / 2 - 3.5, top, 7, sill - top);
+  bars.rect(x, open.spring - 3.5, w, 7);
+  bars.rect(x, (open.spring + sill) / 2 - 3.5, w, 7);
+  fill(ctx, bars, CASING);
+  ctx.restore();
+  // The sill, in the frame's tone: a light one would read as a ledge.
+  rect(ctx, x - 22, sill - 6, w + 44, 12, CASING);
+  WINDOWS.push({ open, hill, tree, bars, x });
+}
+
+// A bare tree: tapering limbs that fork three times, all one flat shape.
+function treePath(x, base, h, r) {
+  const p = new Path2D();
+  const limb = (x0, y0, ang, len, w, depth) => {
+    const x1 = x0 + Math.cos(ang) * len;
+    const y1 = y0 + Math.sin(ang) * len;
+    const nx = -Math.sin(ang);
+    const ny = Math.cos(ang);
+    const w1 = w * 0.62;
+    p.moveTo(x0 + (nx * w) / 2, y0 + (ny * w) / 2);
+    p.lineTo(x1 + (nx * w1) / 2, y1 + (ny * w1) / 2);
+    p.arc(x1, y1, w1 / 2, ang + Math.PI / 2, ang - Math.PI / 2, true);
+    p.lineTo(x0 - (nx * w) / 2, y0 - (ny * w) / 2);
+    p.closePath();
+    if (depth <= 0) return;
+    limb(x1, y1, ang - r.range(0.38, 0.7), len * 0.7, w1, depth - 1);
+    limb(x1, y1, ang + r.range(0.32, 0.62), len * 0.64, w1 * 0.9, depth - 1);
+  };
+  limb(x, base, -Math.PI / 2 + r.range(-0.12, 0.12), h * 0.4, h * 0.09, 3);
+  return p;
+}
+
+// A pelmet: a straight band under the cornice and three deep swags, each
+// with a rolled hem, and a tassel wherever two swags meet.
+function pelmet(ctx, x, w) {
+  const { band, swag } = PELMET;
+  const n = 3;
+  const sw = w / n;
+  const p = new Path2D();
+  p.moveTo(x, CEIL - 12);
+  p.lineTo(x + w, CEIL - 12);
+  p.lineTo(x + w, band);
+  for (let i = n - 1; i >= 0; i--) p.quadraticCurveTo(x + (i + 0.5) * sw, band + swag * 2, x + i * sw, band);
+  p.closePath();
+  fill(ctx, p, DRAPE[0]);
+  ctx.save();
+  ctx.clip(p);
+  ctx.fillStyle = DRAPE[1];
   ctx.beginPath();
-  ctx.ellipse(cx, y + h + 6, w * 0.46, h * 0.36, 0, Math.PI, 0);
+  for (let i = 0; i < n; i++) {
+    const x0 = x + i * sw;
+    const mx = x0 + sw / 2;
+    ctx.moveTo(x0, band);
+    ctx.quadraticCurveTo(mx, band + swag * 2, x0 + sw, band);
+    ctx.lineTo(x0 + sw, band - 12);
+    ctx.quadraticCurveTo(mx, band + swag * 2 - 22, x0, band - 12);
+    ctx.closePath();
+  }
   ctx.fill();
-  ctx.fillStyle = C.silver;
+  ctx.restore();
+  for (let i = 0; i <= n; i++) {
+    const tx = x + i * sw;
+    rect(ctx, tx - 1.5, band - 4, 3, 10, DRAPE[2]);
+    const t = new Path2D();
+    t.moveTo(tx, band + 4);
+    t.bezierCurveTo(tx + 9, band + 10, tx + 7, band + 24, tx, band + 24);
+    t.bezierCurveTo(tx - 7, band + 24, tx - 9, band + 10, tx, band + 4);
+    fill(ctx, t, DRAPE[2]);
+  }
+}
+
+// One bold cobweb in the corner between the cornice and a pelmet's side: a
+// pale sheet, five spokes and two sagging rings, and a spider on a thread.
+function cobweb(ctx, cx, cy, r) {
+  const rx = 118;
+  const ry = 58;
+  const n = 5;
+  const end = (k, f = 1) => {
+    const a = Math.PI - (k / (n - 1)) * (Math.PI / 2);
+    return [cx + Math.cos(a) * rx * f, cy + Math.sin(a) * ry * f];
+  };
+  const ring = (t, f, sag) => {
+    for (let k = 0; k < n; k++) {
+      const [x, y] = end(k, f);
+      if (k === 0) t.moveTo(x, y);
+      else {
+        const [px, py] = end(k - 1, f);
+        t.quadraticCurveTo((x + px) / 2 + (cx - (x + px) / 2) * sag, (y + py) / 2 + (cy - (y + py) / 2) * sag, x, y);
+      }
+    }
+  };
+  const sheet = new Path2D();
+  sheet.moveTo(cx, cy);
+  sheet.lineTo(...end(0));
+  ring(sheet, 1, 0.22);
+  sheet.closePath();
+  fill(ctx, sheet, WEB[0]);
+  const threads = new Path2D();
+  for (let k = 0; k < n; k++) {
+    threads.moveTo(cx, cy);
+    threads.lineTo(...end(k));
+  }
+  ring(threads, 0.42, 0.2);
+  ring(threads, 0.74, 0.2);
+  ring(threads, 1, 0.22);
+  ctx.save();
+  ctx.strokeStyle = WEB[1];
+  ctx.lineWidth = 3.5;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.stroke(threads);
+  // The spider, dangling from the outer ring.
+  const [sx, sy] = end(1.6, 0.86);
+  const hang = sy + 46 + r.range(0, 12);
+  ctx.strokeStyle = WEB[1];
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.ellipse(cx, hy, w * 0.22, w * 0.27, 0, 0, TAU);
-  ctx.fill();
-  line(ctx, C.ink, 1.6);
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(sx, hang - 6);
   ctx.stroke();
-  if (lady) {
-    ctx.fillStyle = C.ink;
-    ctx.beginPath();
-    ctx.ellipse(cx, hy - w * 0.2, w * 0.27, w * 0.15, 0, Math.PI, 0);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(cx, hy - w * 0.33, w * 0.08, 0, TAU);
-    ctx.fill();
-  } else {
-    ctx.fillStyle = C.ink;
-    ctx.beginPath();
-    ctx.moveTo(cx - w * 0.14, hy + w * 0.1);
-    ctx.quadraticCurveTo(cx, hy + w * 0.04, cx + w * 0.14, hy + w * 0.1);
-    ctx.quadraticCurveTo(cx, hy + w * 0.14, cx - w * 0.14, hy + w * 0.1);
-    ctx.fill();
-    ctx.fillRect(cx - w * 0.22, hy - w * 0.36, w * 0.44, w * 0.14);
-    ctx.fillRect(cx - w * 0.16, hy - w * 0.62, w * 0.32, w * 0.3);
-  }
-  // Empty eye whites.
-  ctx.fillStyle = C.paper;
+  ctx.strokeStyle = C.slate;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
   for (const s of [-1, 1]) {
-    ctx.beginPath();
-    ctx.ellipse(cx + s * w * 0.09, hy - w * 0.02, w * 0.055, w * 0.04, 0, 0, TAU);
-    ctx.fill();
+    for (let k = 0; k < 3; k++) {
+      ctx.moveTo(sx, hang + k * 2.5);
+      ctx.quadraticCurveTo(sx + s * 9, hang - 5 + k * 4, sx + s * 11, hang + 3 + k * 5);
+    }
   }
-  // Brush texture over the canvas.
+  ctx.stroke();
+  ctx.restore();
+  dot(ctx, sx, hang + 3, 6.5, C.slate);
+  dot(ctx, sx, hang - 4, 4, C.slate);
+}
+
+// A portrait in a heavy frame: a gentleman in a top hat. His eyes are left
+// blank: the pupils are drawn live, so they follow the hero.
+function portrait(ctx, cx, top, w, h) {
+  const x = cx - w / 2;
+  fill(ctx, shape.round(x - 15, top - 15, w + 30, h + 30, 5), FRAME[0]);
+  rect(ctx, x - 6, top - 6, w + 6, 6, FRAME[1]);
+  rect(ctx, x - 6, top - 6, 6, h + 6, FRAME[1]);
+  rect(ctx, x, top, w, h, PICTURE);
+  const hy = top + h * 0.46; // face centre
   ctx.save();
   ctx.beginPath();
-  ctx.rect(x, y, w, h);
+  ctx.rect(x, top, w, h);
   ctx.clip();
-  line(ctx, "rgba(154,150,143,0.25)", 1);
-  for (let k = 0; k < 30; k++) {
-    const yy = y + r() * h;
-    ctx.beginPath();
-    ctx.moveTo(x, yy);
-    ctx.lineTo(x + w, yy + r.range(-6, 6));
-    ctx.stroke();
-  }
+  const sitter = new Path2D();
+  sitter.ellipse(cx, top + h + 8, w * 0.47, h * 0.36, 0, Math.PI, 0);
+  sitter.rect(cx - w * 0.16, hy - w * 0.6, w * 0.32, w * 0.36);
+  sitter.ellipse(cx, hy - w * 0.25, w * 0.27, w * 0.05, 0, 0, TAU);
+  fill(ctx, sitter, SITTER[0]);
+  fill(ctx, shape.oval(cx, hy, w * 0.19, w * 0.24), SITTER[1]);
+  // A drooping moustache.
+  const m = new Path2D();
+  m.moveTo(cx, hy + w * 0.07);
+  m.quadraticCurveTo(cx + w * 0.14, hy + w * 0.04, cx + w * 0.15, hy + w * 0.15);
+  m.quadraticCurveTo(cx + w * 0.07, hy + w * 0.1, cx, hy + w * 0.12);
+  m.quadraticCurveTo(cx - w * 0.07, hy + w * 0.1, cx - w * 0.15, hy + w * 0.15);
+  m.quadraticCurveTo(cx - w * 0.14, hy + w * 0.04, cx, hy + w * 0.07);
+  fill(ctx, m, SITTER[0]);
+  const sp = w * 0.085;
+  for (const s of [-1, 1]) fill(ctx, shape.oval(cx + s * sp, hy - w * 0.04, sp * 0.72, sp * 0.52), EYE[0]);
   ctx.restore();
-  // Picture wire.
-  line(ctx, C.ink, 1.4);
-  ctx.beginPath();
-  ctx.moveTo(x + 10, y - 12);
-  ctx.lineTo(x + w / 2, y - 50);
-  ctx.lineTo(x + w - 10, y - 12);
-  ctx.stroke();
+  PORTRAITS.push({ x: cx, y: hy - w * 0.04, sp });
 }
 
-function grandfatherClock(ctx, x, base, r) {
-  const body = new Path2D();
-  body.moveTo(x, base);
-  body.lineTo(x, base - 230);
-  body.lineTo(x + 20, base - 250);
-  body.lineTo(x + 20, base - 320);
-  body.quadraticCurveTo(x + 60, base - 370, x + 100, base - 320);
-  body.lineTo(x + 100, base - 250);
-  body.lineTo(x + 120, base - 230);
-  body.lineTo(x + 120, base);
-  body.closePath();
-  wash(ctx, body, C.slate, C.ink, { dir: "right", strength: 0.7, x, y: 0, w: 120, h: 1 });
-  roughStroke(ctx, body, 2.4, C.ink);
-  ctx.fillStyle = C.silver;
-  ctx.beginPath();
-  ctx.arc(x + 60, base - 290, 28, 0, TAU);
-  ctx.fill();
-  line(ctx, C.ink, 2);
-  ctx.stroke();
-  for (let k = 0; k < 12; k++) {
-    const a = (k / 12) * TAU;
-    ctx.beginPath();
-    ctx.moveTo(x + 60 + Math.cos(a) * 22, base - 290 + Math.sin(a) * 22);
-    ctx.lineTo(x + 60 + Math.cos(a) * 26, base - 290 + Math.sin(a) * 26);
-    ctx.stroke();
-  }
-  ctx.beginPath();
-  ctx.moveTo(x + 60, base - 290);
-  ctx.lineTo(x + 60, base - 308);
-  ctx.moveTo(x + 60, base - 290);
-  ctx.lineTo(x + 74, base - 284);
-  ctx.stroke();
-  // Pendulum window.
-  ctx.fillStyle = C.ink;
-  ctx.fillRect(x + 30, base - 220, 60, 150);
-  ctx.fillStyle = C.ash;
-  ctx.beginPath();
-  ctx.arc(x + 60, base - 100, 14, 0, TAU);
-  ctx.fill();
-  line(ctx, C.ash, 2);
-  ctx.beginPath();
-  ctx.moveTo(x + 60, base - 216);
-  ctx.lineTo(x + 60, base - 100);
-  ctx.stroke();
-}
-
-function bookcase(ctx, x, y, w, h, r) {
-  const p = new Path2D();
-  p.rect(x, y, w, h);
-  wash(ctx, p, C.slate, C.ink, { dir: "right", strength: 0.6, x, y, w, h });
-  roughStroke(ctx, p, 2.4, C.ink);
-  for (let sy = y + 16; sy < y + h - 40; sy += 66) {
-    ctx.fillStyle = C.ink;
-    ctx.fillRect(x + 10, sy, w - 20, 54);
-    let bx = x + 14;
-    while (bx < x + w - 24) {
-      const bw = r.range(9, 18);
-      const bh = r.range(34, 52);
-      const lean = r() < 0.1 ? r.range(-0.2, 0.2) : 0;
-      ctx.save();
-      ctx.translate(bx, sy + 54);
-      ctx.rotate(lean);
-      ctx.fillStyle = [C.ash, C.silver, C.charcoal, C.slate][Math.floor(r() * 4)];
-      ctx.fillRect(0, -bh, bw, bh);
-      line(ctx, C.ink, 1);
-      ctx.strokeRect(0, -bh, bw, bh);
-      ctx.restore();
-      bx += bw + 1;
+// A tall bookcase standing on the far floor: a plain carcass, three shelves
+// and the books as a few flat blocks with stepped tops.
+function bookcase(ctx, cx, top, w) {
+  const x = cx - w / 2;
+  const bottom = BASE - 7;
+  rect(ctx, x, top, w, bottom - top, CASE[0]);
+  rect(ctx, x + w - 14, top, 14, bottom - top, CASE[1]);
+  fill(ctx, shape.round(x - 10, top - 14, w + 20, 16, 3), CASE[2]);
+  rect(ctx, x - 4, bottom - 18, w + 8, 18, CASE[2]);
+  const rows = [[top + 18, 64], [top + 96, 64]];
+  const sets = [
+    [[0.05, 0.36, 50, 0], [0.44, 0.62, 56, 1], [0.72, 0.94, 44, 2]],
+    [[0.06, 0.46, 54, 2], [0.62, 0.86, 48, 0]],
+  ];
+  rows.forEach(([oy, oh], i) => {
+    const ix = x + 14;
+    const iw = w - 40;
+    rect(ctx, ix, oy, iw, oh, SHELF_IN);
+    for (const [u0, u1, bh, c] of sets[i]) {
+      const bx0 = ix + iw * u0;
+      const bx1 = ix + iw * u1;
+      const step = (bx1 - bx0) / 3;
+      const p = shape.poly([
+        [bx0, oy + oh],
+        [bx0, oy + oh - bh],
+        [bx0 + step, oy + oh - bh],
+        [bx0 + step, oy + oh - bh + 7],
+        [bx0 + step * 2, oy + oh - bh + 7],
+        [bx0 + step * 2, oy + oh - bh + 3],
+        [bx1, oy + oh - bh + 3],
+        [bx1, oy + oh],
+      ]);
+      fill(ctx, p, BOOKS[c]);
     }
-    ctx.fillStyle = C.ash;
-    ctx.fillRect(x + 6, sy + 54, w - 12, 8);
+  });
+  // The cupboard below: two plain doors.
+  const cy = top + 176;
+  const dw = (w - 40) / 2;
+  for (const dx of [x + 14, x + 14 + dw + 4]) {
+    rect(ctx, dx, cy, dw - 4, bottom - 24 - cy, tone(3.42));
+    rect(ctx, dx + dw - 16, cy + 40, 6, 6, CASE[1]);
   }
+}
+
+// A candle on a wall bracket, in its own pool of light.
+function sconce(ctx, x, y) {
+  glow(ctx, x, y - 34, 60);
+  fill(ctx, shape.oval(x, y + 6, 13, 20), SCONCE);
+  fill(ctx, shape.round(x - 3, y - 6, 6, 22, 3), SCONCE);
+  fill(ctx, shape.oval(x, y - 6, 14, 5), SCONCE);
+  fill(ctx, shape.round(x - 5, y - 30, 10, 24, 2), tone(4.1));
+  const f = new Path2D();
+  f.moveTo(x, y - 46);
+  f.bezierCurveTo(x + 6, y - 38, x + 5.5, y - 32, x, y - 32);
+  f.bezierCurveTo(x - 5.5, y - 32, x - 6, y - 38, x, y - 46);
+  fill(ctx, f, C.paper);
 }
 
 // ---------------------------------------------------------------- foreground
 
-function paintWebs(res) {
-  const lay = makeLayer(FRONT_W, 220, res);
+function paintFront(res) {
+  // Stretches of banister in the very front, low in the frame: dark
+  // silhouettes with a rim of light along the top, below everything that
+  // is played on.
+  const h = H - FRONT.top;
+  const lay = makeLayer(FRONT.w, h, res);
   const { ctx } = lay;
-  const r = rng(71);
-  for (let x = 200; x < FRONT_W - 300; x += r.range(700, 1100)) {
-    // A drooping cobweb strung across the top of frame.
-    const span = r.range(180, 300);
-    line(ctx, "rgba(207,203,195,0.55)", 1.4);
-    for (let k = 0; k < 5; k++) {
-      const sag = 30 + k * 26;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.quadraticCurveTo(x + span / 2, sag * 1.6, x + span, 0);
-      ctx.stroke();
-    }
-    for (let k = 0; k <= 6; k++) {
-      ctx.beginPath();
-      ctx.moveTo(x + span / 2, -10);
-      ctx.lineTo(x + (span * k) / 6, 30 + Math.sin((k / 6) * Math.PI) * 140);
-      ctx.stroke();
-    }
-    // A dangling spider.
-    const sx = x + span * r.range(0.3, 0.7);
-    const sy = r.range(120, 190);
-    line(ctx, "rgba(207,203,195,0.7)", 1);
-    ctx.beginPath();
-    ctx.moveTo(sx, 0);
-    ctx.lineTo(sx, sy);
-    ctx.stroke();
-    ctx.fillStyle = C.ink;
-    ctx.beginPath();
-    ctx.ellipse(sx, sy + 8, 7, 9, 0, 0, TAU);
-    ctx.fill();
-    line(ctx, C.ink, 1.6);
-    for (const s of [-1, 1]) {
-      for (let k = 0; k < 4; k++) {
-        ctx.beginPath();
-        ctx.moveTo(sx, sy + 4 + k * 3);
-        ctx.quadraticCurveTo(sx + s * 12, sy - 2 + k * 5, sx + s * 15, sy + 8 + k * 5);
-        ctx.stroke();
-      }
-    }
-  }
+  const r = rng(73);
+  for (let x0 = 260; x0 < FRONT.w - 700; x0 += r.range(1150, 1550)) balustrade(ctx, x0, r.range(420, 560), h);
   return lay;
 }
 
-function paintRail(res) {
-  // Banister spindles in the extreme foreground below the floor line.
-  const h = 140;
-  const lay = makeLayer(FRONT_W, h, res);
-  const { ctx } = lay;
-  const r = rng(73);
-  for (let x0 = 300; x0 < FRONT_W - 600; x0 += r.range(1200, 1700)) {
-    const len = r.range(380, 520);
-    ctx.fillStyle = C.ink;
-    ctx.fillRect(x0, 10, len, 18);
-    for (let x = x0 + 12; x < x0 + len - 10; x += 34) {
-      ctx.beginPath();
-      ctx.moveTo(x - 6, 28);
-      ctx.quadraticCurveTo(x - 14, 60, x - 4, 80);
-      ctx.quadraticCurveTo(x - 12, 110, x - 6, h);
-      ctx.lineTo(x + 6, h);
-      ctx.quadraticCurveTo(x + 12, 110, x + 4, 80);
-      ctx.quadraticCurveTo(x + 14, 60, x + 6, 28);
-      ctx.fill();
-    }
-    ctx.fillRect(x0 - 16, 0, 30, h);
-    ctx.beginPath();
-    ctx.arc(x0 - 1, 0, 18, 0, TAU);
-    ctx.fill();
+function balustrade(ctx, x0, len, h) {
+  const rail = 16; // top of the handrail
+  const lit = tone(1.0);
+  for (let x = x0 + 30; x < x0 + len - 24; x += 36) {
+    const top = rail + 12;
+    const p = new Path2D();
+    p.moveTo(x - 5, top);
+    p.quadraticCurveTo(x - 4, top + 12, x - 11, top + 26);
+    p.quadraticCurveTo(x - 14, top + 38, x - 6, top + 46);
+    p.lineTo(x - 8, top + 52);
+    p.lineTo(x - 7, h + 4);
+    p.lineTo(x + 7, h + 4);
+    p.lineTo(x + 8, top + 52);
+    p.lineTo(x + 6, top + 46);
+    p.quadraticCurveTo(x + 14, top + 38, x + 11, top + 26);
+    p.quadraticCurveTo(x + 4, top + 12, x + 5, top);
+    p.closePath();
+    fill(ctx, p, C.ink);
+    ctx.save();
+    ctx.clip(p);
+    rect(ctx, x - 16, top, 10, h, lit);
+    ctx.restore();
   }
-  return lay;
+  fill(ctx, shape.round(x0 - 8, rail, len + 16, 14, 7), C.ink);
+  stroke(ctx, [[x0 - 2, rail + 2], [x0 + len + 2, rail + 2]], 2.5, tone(2.1));
+  for (const nx of [x0 - 6, x0 + len + 6]) {
+    fill(ctx, shape.rect(nx - 15, rail - 6, 30, h), C.ink);
+    rect(ctx, nx - 15, rail - 6, 9, h, lit);
+    fill(ctx, shape.round(nx - 19, rail - 12, 38, 9, 3), C.ink);
+    dot(ctx, nx, rail - 24, 13, C.ink);
+    dot(ctx, nx - 4, rail - 28, 4, tone(2.1));
+  }
 }
 
 // ---------------------------------------------------------------- drawing
@@ -499,939 +538,819 @@ function flash(t) {
 
 export function drawBackground(ctx, camX, g) {
   if (!L) paintAll();
-  const off = camX * 0.12;
-  tile(ctx, L.hall, off, 0);
+  const off = camX * WALL.parallax;
+  tile(ctx, L.wall, off, 0);
   const f = flash(g.time);
-  if (f > 0) {
-    ctx.globalAlpha = f;
-    tile(ctx, L.lit, off, 0);
-    ctx.globalAlpha = 1;
-  }
-  const goff = camX * 0.38;
-  tile(ctx, L.gallery, goff, GALLERY_TOP);
-  // Painted pupils that follow the hero.
   const hx = g.hero.x - camX;
-  const hy = g.hero.y - 60;
-  const w = L.gallery.w;
-  let base = -(((goff % w) + w) % w);
-  for (; base < W; base += w) {
-    for (const p of PORTRAITS) {
-      const px = base + p.x;
-      if (px < -100 || px > W + 100) continue;
-      const a = Math.atan2(hy - p.y, hx - px);
-      ctx.fillStyle = C.ink;
-      for (const s of [-1, 1]) {
-        const ex = px + s * p.sp * 0.7;
-        ctx.beginPath();
-        ctx.arc(ex + Math.cos(a) * p.sp * 0.22, p.y - 2 + Math.sin(a) * p.sp * 0.12, p.sp * 0.17, 0, TAU);
-        ctx.fill();
+  const hy = g.hero.y - 100;
+  const w = WALL.w;
+  for (let bx = -(((off % w) + w) % w); bx < W; bx += w) {
+    if (f > 0) {
+      // Lightning: the windows flare white and the trees stand out dark.
+      for (const win of WINDOWS) {
+        if (bx + win.x > W || bx + win.x + WIN.w < 0) continue;
+        ctx.save();
+        ctx.translate(bx, 0);
+        ctx.clip(win.open);
+        ctx.globalAlpha = f;
+        rect(ctx, win.x, WIN.top, WIN.w, WIN.sill - WIN.top, C.paper);
+        fill(ctx, win.hill, FLASH);
+        fill(ctx, win.tree, FLASH);
+        fill(ctx, win.bars, CASING);
+        ctx.restore();
       }
     }
+    // Painted pupils that follow the hero.
+    for (const p of PORTRAITS) {
+      const px = bx + p.x;
+      if (px < -100 || px > W + 100) continue;
+      const a = Math.atan2(hy - p.y, hx - px);
+      for (const s of [-1, 1]) dot(ctx, px + s * p.sp + Math.cos(a) * p.sp * 0.3, p.y + Math.sin(a) * p.sp * 0.16, p.sp * 0.34, EYE[1]);
+    }
   }
-  if (f > 0) {
-    ctx.fillStyle = `rgba(248,246,240,${f * 0.12})`;
-    ctx.fillRect(0, 0, W, H);
-  }
+  if (f > 0) rect(ctx, 0, 0, W, H, alpha(C.paper, f * 0.08));
 }
 
 export function drawForeground(ctx, camX, g) {
   if (!L) paintAll();
-  drawMist(ctx, camX, g, { top: 620, color: "rgba(154,150,143," });
-  tile(ctx, L.webs, camX * 1.2, 0);
-  tile(ctx, L.rail, camX * 1.4, H - 120);
+  drawMist(ctx, camX, g, { top: 606, color: C.silver, dark: C.ink, depth: 0.75, amount: 0.4 });
+  tile(ctx, L.front, camX * FRONT.parallax, FRONT.top);
 }
 
-// ---------------------------------------------------------------- skins
+// ---------------------------------------------------------------- platforms
 
-function paintFloor(ctx, w, depth, seed) {
-  const r = rng(seed);
-  ctx.translate(8, 8);
-  // Floorboards.
-  for (let x = 0; x < w; ) {
-    const bw = Math.min(w - x, r.range(70, 140));
-    plank(ctx, x, 0, bw, 14, r, { fill: C.ash, line: 1.6, nails: true });
-    x += bw;
-  }
-  // Carved molding.
-  const mold = new Path2D();
-  mold.rect(-4, 14, w + 8, 16);
-  wash(ctx, mold, C.silver, C.ink, { dir: "down", strength: 0.5, x: 0, y: 14, w: 1, h: 16 });
-  roughStroke(ctx, mold, 2, C.ink);
-  line(ctx, C.ash, 1.2);
-  for (let x = 6; x < w; x += 16) {
-    ctx.beginPath();
-    ctx.arc(x, 22, 3.4, 0, TAU);
-    ctx.stroke();
-  }
-  // Cellar wall beneath: stone courses fading into the dark.
-  const face = new Path2D();
-  face.rect(4, 30, w - 8, depth - 30);
-  const g = ctx.createLinearGradient(0, 30, 0, depth);
-  g.addColorStop(0, C.slate);
-  g.addColorStop(0.5, C.charcoal);
-  g.addColorStop(1, C.ink);
-  ctx.fillStyle = g;
-  ctx.fill(face);
+const DECK = { slab: 30, tread: 11, shadow: 12, post: 24, pitch: 230 };
+const POST = [tone(2.45), tone(1.85)]; // the posts that hold the floor up out of the dark
+
+// A board you can stand on: a paper tread over a darker face, inside one
+// ink outline. Every platform in the manor is built on it.
+function board(ctx, x, y, w, h, { tread = Math.round(h * 0.4), r = 6, face = C.silver, shade = C.ash, line = LINE.prop } = {}) {
+  const p = shape.round(x, y, w, h, r);
+  cel(ctx, p, { fill: face, shade, depth: Math.min(5, (h - tread) * 0.4) });
   ctx.save();
-  ctx.clip(face);
-  line(ctx, C.ink, 1.6);
-  for (let y = 30, row = 0; y < depth; y += 26, row++) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    for (let x = row % 2 ? 0 : 30; x < w; x += 60) {
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y + 26);
-    }
-    ctx.stroke();
-  }
-  // Wall-mounted joist ends under the boards.
-  for (let x = 20; x < w - 20; x += 90) {
-    ctx.fillStyle = C.ink;
-    ctx.fillRect(x, 30, 16, 26);
-  }
+  ctx.clip(p);
+  rect(ctx, x, y, w, tread, C.paper);
   ctx.restore();
-  roughStroke(ctx, face, 2.6, C.ink);
-  line(ctx, C.ink, 2.6);
-  ctx.strokeRect(0, 0, w, 14);
+  stroke(ctx, [[x + 1, y + tread], [x + w - 1, y + tread]], LINE.detail);
+  ink(ctx, p, line);
+  return p;
+}
+
+// A stretch of floor: a thick slab on posts that run down into the void.
+// Its top left corner is at the origin; it reaches `depth` px down.
+function paintFloor(ctx, w, depth) {
+  const n = Math.max(2, Math.round(w / DECK.pitch) + 1);
+  const inset = Math.min(36, w * 0.22);
+  for (let i = 0; i < n; i++) {
+    const px = inset + ((w - inset * 2) * i) / (n - 1);
+    shapeCel(ctx, shape.rect(px - DECK.post / 2, DECK.slab, DECK.post, depth - DECK.slab), { fill: POST[0], shade: POST[1], depth: 9, line: LINE.small });
+  }
+  rect(ctx, 6, DECK.slab - 2, w - 12, DECK.shadow + 2, C.charcoal);
+  board(ctx, 0, 0, w, DECK.slab, { tread: DECK.tread });
+  // A few board seams on the face.
+  const r = rng(w);
+  ctx.beginPath();
+  for (let sx = r.range(70, 130); sx < w - 50; sx += r.range(130, 200)) {
+    ctx.moveTo(sx, DECK.tread);
+    ctx.lineTo(sx, DECK.slab);
+  }
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.detail;
+  ctx.stroke();
 }
 
 function ledge(ctx, d) {
-  const depth = H - d.y + 20;
-  const spr = cached(`hh:floor:${d.x}:${d.w}`, d.w + 16, depth + 16, (c) => paintFloor(c, d.w, depth, d.x + 5));
-  ctx.drawImage(spr.canvas, d.x - 8, d.y - 8, spr.w, spr.h);
+  const depth = H - d.y + 12;
+  stamp(ctx, `hm:floor:${d.w}:${depth}`, d.w + 12, depth + 8, 6, 6, d.x, d.y, (c) => paintFloor(c, d.w, depth));
 }
 
-function paintTrunk(ctx, w, h, seed, cracked) {
-  const r = rng(seed);
-  ctx.translate(5, 5);
-  const p = new Path2D();
-  p.moveTo(0, h);
-  p.lineTo(0, 16);
-  p.quadraticCurveTo(w / 2, -6, w, 16);
-  p.lineTo(w, h);
-  p.closePath();
-  wash(ctx, p, C.ash, C.ink, { dir: "right", strength: 0.6, x: 0, y: 0, w, h });
+// A steamer trunk: a paper lid over a silver body, two dark straps and a
+// lock. One that can be smashed is split by a crack with the dark inside
+// showing.
+function paintTrunk(ctx, w, h, cracked) {
+  const body = board(ctx, 0, 0, w, h, { tread: 13, r: 9 });
   ctx.save();
-  ctx.clip(p);
-  woodGrain(ctx, 0, 10, w, h - 10, r, C.slate);
-  // Straps and lid seam.
-  ctx.fillStyle = C.charcoal;
-  for (const sx of [w * 0.22, w * 0.7]) ctx.fillRect(sx, 0, 10, h);
-  line(ctx, C.ink, 2);
-  ctx.beginPath();
-  ctx.moveTo(0, 24);
-  ctx.lineTo(w, 24);
-  ctx.stroke();
+  ctx.clip(body);
+  for (const u of [0.24, 0.76]) rect(ctx, w * u - 4, 13, 8, h - 13, C.ink);
   if (cracked) {
-    line(ctx, C.ink, 2.6);
-    ctx.beginPath();
-    ctx.moveTo(w * 0.5, 0);
-    ctx.lineTo(w * 0.42, h * 0.4);
-    ctx.lineTo(w * 0.58, h * 0.6);
-    ctx.lineTo(w * 0.46, h);
-    ctx.stroke();
+    const pts = [[0.52, 0, 2], [0.42, 0.22, 5], [0.58, 0.42, 8], [0.42, 0.62, 8], [0.56, 0.82, 5], [0.48, 1, 2]].map(([u, v, hw]) => [w * u, h * v, hw]);
+    fill(ctx, shape.poly([...pts.map(([x, y, hw]) => [x - hw, y]), ...pts.map(([x, y, hw]) => [x + hw, y]).reverse()]), C.ink);
+    stroke(ctx, [[w * 0.58, h * 0.42], [w * 0.78, h * 0.36], [w * 0.88, h * 0.44]], LINE.detail);
+    stroke(ctx, [[w * 0.42, h * 0.62], [w * 0.22, h * 0.7]], LINE.detail);
   }
   ctx.restore();
-  roughStroke(ctx, p, 2.8, C.ink);
-  // Corner caps and the latch.
-  ctx.fillStyle = C.silver;
-  for (const [cx, cy] of [[0, h], [w, h]]) {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + (cx ? -12 : 12), cy);
-    ctx.lineTo(cx, cy - 12);
-    ctx.closePath();
-    ctx.fill();
-    line(ctx, C.ink, 1.4);
-    ctx.stroke();
+  if (!cracked) {
+    shapeCel(ctx, shape.round(w / 2 - 8, 7, 16, 16, 3), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.small });
+    dot(ctx, w / 2, 16, 2.4);
   }
-  ctx.fillRect(w / 2 - 6, 20, 12, 12);
-  line(ctx, C.ink, 1.6);
-  ctx.strokeRect(w / 2 - 6, 20, 12, 12);
 }
 
 function block(ctx, b) {
-  const spr = cached(`hh:trunk:${b.x}:${b.y}:${b.w}:${b.h}:${b.breakable}`, b.w + 10, b.h + 10, (c) =>
-    paintTrunk(c, b.w, b.h, b.x + b.y, b.breakable),
-  );
-  ctx.drawImage(spr.canvas, b.x - 5, b.y - 5, spr.w, spr.h);
+  stamp(ctx, `hm:trunk:${b.w}:${b.h}:${!!b.breakable}`, b.w + 12, b.h + 12, 6, 6, b.x, b.y, (c) => paintTrunk(c, b.w, b.h, b.breakable));
+}
+
+// A rotten stretch of floor that has already snapped in the middle: two
+// halves sagging toward the break. Drawn centred on x = 0, top at y = 0.
+function paintRotten(ctx, w) {
+  const len = w / 2 - 3;
+  for (const d of [-1, 1]) {
+    ctx.save();
+    ctx.translate((d * w) / 2, 0);
+    ctx.rotate(-d * 0.05);
+    const half = shape.poly([[0, 0], [-d * len, 0], [-d * (len - 7), 7], [-d * (len + 1), 14], [-d * (len - 6), 21], [-d * (len - 1), 26], [0, 26]]);
+    cel(ctx, half, { fill: tone(3.55), shade: tone(3.0), depth: 5 });
+    ctx.save();
+    ctx.clip(half);
+    rect(ctx, -len - 10, 0, len * 2 + 20, 10, C.paper);
+    ctx.restore();
+    stroke(ctx, [[-d * 2, 10], [-d * (len - 5), 10]], LINE.detail);
+    // One split in the face.
+    stroke(ctx, [[-d * len * 0.38, 10], [-d * len * 0.46, 26]], LINE.detail);
+    ink(ctx, half);
+    ctx.restore();
+  }
 }
 
 function crumble(ctx, c) {
-  const spr = cached(`hh:crumble:${c.w}`, c.w + 12, 50, (k) => {
-    const r = rng(c.w + 1);
-    k.translate(6, 6);
-    // Rotten boards with a broken, splintered end.
-    for (let x = 0, i = 0; x < c.w; i++) {
-      const bw = Math.min(c.w - x, c.w / 3);
-      k.save();
-      k.translate(x, 0);
-      k.rotate((i - 1) * 0.015);
-      plank(k, 0, 0, bw - 2, 14, r, { fill: C.slate, line: 1.6, nails: i !== 1 });
-      k.restore();
-      x += bw;
-    }
-    line(k, C.ink, 1.6);
-    for (let n = 0; n < 4; n++) {
-      const x = r.range(8, c.w - 8);
-      k.beginPath();
-      k.moveTo(x, 14);
-      k.lineTo(x - 3, 24);
-      k.lineTo(x + 2, 30);
-      k.stroke();
-    }
-    k.fillStyle = C.ink;
-    k.beginPath();
-    k.ellipse(c.w * 0.5, 7, 7, 3, 0, 0, TAU);
-    k.fill();
-  });
-  ctx.drawImage(spr.canvas, -c.w / 2 - 6, -6, spr.w, spr.h);
+  const w = c.w;
+  stamp(ctx, `hm:rotten:${w}`, w + 24, 48, 12 + w / 2, 10, 0, 0, (k) => paintRotten(k, w));
+}
+
+// A chandelier to swing from: a silver frame of four scrolled arms with
+// paper candles, a paper grab ring hanging under it, and a chain up out of
+// the frame. Painted with the ring's centre at the origin.
+const CANDLES = [[-70, -100], [-38, -112], [38, -112], [70, -100]]; // flame bases
+
+function paintChandelier(ctx) {
+  const arms = new Path2D();
+  for (const s of [-1, 1]) {
+    arms.moveTo(s * 8, -60);
+    arms.quadraticCurveTo(s * 40, -54, s * 38, -88);
+    arms.moveTo(s * 16, -58);
+    arms.quadraticCurveTo(s * 72, -52, s * 70, -78);
+  }
+  const parts = [
+    shape.round(-5, -122, 10, 64, 4), // stem
+    shape.oval(0, -96, 9, 7), // knop
+    shape.oval(0, -126, 7), // crown
+    shape.oval(0, -38, 7), // finial
+    ...CANDLES.map(([x, y]) => shape.oval(x, y + 16, 12, 4.5)), // cups
+  ];
+  const bowl = new Path2D();
+  bowl.moveTo(-38, -64);
+  bowl.quadraticCurveTo(-30, -36, 0, -38);
+  bowl.quadraticCurveTo(30, -36, 38, -64);
+  bowl.closePath();
+  bowl.size = 26;
+  // One outline round the whole frame, then the fills.
+  ctx.lineCap = "round";
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = 7 + LINE.prop * 2;
+  ctx.stroke(arms);
+  for (const p of [...parts, bowl]) inkBehind(ctx, p);
+  ctx.strokeStyle = C.silver;
+  ctx.lineWidth = 7;
+  ctx.stroke(arms);
+  for (const p of parts) cel(ctx, p, { fill: C.silver, shade: C.ash });
+  cel(ctx, bowl, { fill: C.silver, shade: C.ash });
+  stroke(ctx, [[-36, -63], [36, -63]], LINE.detail);
+  for (const [x, y] of CANDLES) shapeCel(ctx, shape.round(x - 5, y - 2, 10, 18, 2), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.small });
+  // The ring and the rod it hangs from.
+  stroke(ctx, [[0, -32], [0, -14]], 5);
+  const ring = new Path2D();
+  ring.arc(0, 0, 15, 0, TAU);
+  ring.moveTo(7.5, 0);
+  ring.arc(0, 0, 7.5, 0, TAU, true);
+  cel(ctx, ring, { fill: C.paper, shade: C.silver, bounds: [-15, -15, 30, 30], depth: 3.5 });
+  ink(ctx, ring);
 }
 
 function hook(ctx, k, g) {
-  // A candle chandelier; the hero grabs the iron ring hanging beneath it.
-  const sw = Math.sin(g.time * 1.2 + k.x) * 3;
-  const top = -20;
-  const cy = k.y - 70;
-  line(ctx, C.ink, 3);
-  ctx.beginPath();
-  for (let y = top; y < cy - 34; y += 12) {
-    const x = k.x + (sw * (y - top)) / (k.y - top);
-    ctx.moveTo(x, y);
-    ctx.lineTo(x, y + 8);
-  }
-  ctx.stroke();
-  const cx = k.x + sw * 0.7;
-  const spr = cached("hh:chandelier", 200, 110, paintChandelier);
-  ctx.drawImage(spr.canvas, cx - 100, cy - 50, 200, 110);
-  // Flickering flames.
-  for (let i = 0; i < 5; i++) {
-    const fx = cx - 72 + i * 36;
-    const fy = cy - 34 + Math.abs(i - 2) * 6;
-    const fl = 1 + Math.sin(g.time * 14 + i * 2.3 + k.x) * 0.15;
-    const glow = ctx.createRadialGradient(fx, fy, 0, fx, fy, 26);
-    glow.addColorStop(0, "rgba(248,246,240,0.45)");
-    glow.addColorStop(1, "rgba(248,246,240,0)");
-    ctx.fillStyle = glow;
-    ctx.fillRect(fx - 26, fy - 26, 52, 52);
-    ctx.fillStyle = C.paper;
+  const swung = g.hero?.swing?.hook === k;
+  const sw = swung ? 0 : Math.sin(g.time * 1.2 + k.x) * 3;
+  const x = k.x + sw;
+  chain(ctx, k.x + sw * 0.15, -20, x, k.y - 132);
+  for (const [cx, cy] of CANDLES) glow(ctx, x + cx, k.y + cy - 7, 30);
+  stamp(ctx, "hm:chandelier", 172, 162, 86, 140, x, k.y, paintChandelier);
+  for (const [cx, cy] of CANDLES) flame(ctx, x + cx, k.y + cy, g.time);
+  if (!g.hero?.swing && g.hero && g.hero.x < k.x && k.x - g.hero.x < 420) {
+    // A glint on the ring so players notice it.
+    ctx.save();
+    ctx.globalAlpha = 0.55 + 0.45 * Math.sin(g.time * 6);
+    ctx.strokeStyle = C.paper;
+    ctx.lineWidth = LINE.small;
+    ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(fx, fy - 13 * fl);
-    ctx.quadraticCurveTo(fx + 5, fy - 4, fx, fy);
-    ctx.quadraticCurveTo(fx - 5, fy - 4, fx, fy - 13 * fl);
-    ctx.fill();
-    line(ctx, C.ink, 1.2);
+    ctx.arc(x, k.y, 22, -2.5, -1.2);
     ctx.stroke();
-  }
-  line(ctx, C.ink, 3);
-  ctx.beginPath();
-  ctx.moveTo(cx, cy + 50);
-  ctx.lineTo(k.x + sw, k.y - 13);
-  ctx.stroke();
-  const ring = new Path2D();
-  ring.arc(k.x + sw, k.y, 13, 0, TAU);
-  ring.arc(k.x + sw, k.y, 7, 0, TAU, true);
-  wash(ctx, ring, C.ash, C.ink, { dir: "right", strength: 0.6, x: k.x - 13, y: k.y - 13, w: 26, h: 26 });
-  roughStroke(ctx, ring, 2.4);
-}
-
-function paintChandelier(c) {
-  c.translate(100, 50);
-  // Central stem and bowl.
-  const bowl = new Path2D();
-  bowl.moveTo(-26, 10);
-  bowl.quadraticCurveTo(0, 50, 26, 10);
-  bowl.closePath();
-  wash(c, bowl, C.ash, C.ink, { dir: "right", strength: 0.6, x: -26, y: 10, w: 52, h: 30 });
-  roughStroke(c, bowl, 2.4);
-  c.fillStyle = C.ink;
-  c.fillRect(-4, -46, 8, 58);
-  c.beginPath();
-  c.arc(0, -46, 7, 0, TAU);
-  c.fill();
-  // Five scrolled arms with candle cups and wax candles.
-  for (let i = 0; i < 5; i++) {
-    const ax = -72 + i * 36;
-    const ay = -18 + Math.abs(i - 2) * 6;
-    line(c, C.ink, 4);
-    c.beginPath();
-    c.moveTo(0, 10);
-    c.quadraticCurveTo(ax * 0.5, 30, ax, ay + 6);
-    c.stroke();
-    c.fillStyle = C.ash;
-    c.beginPath();
-    c.ellipse(ax, ay + 6, 9, 4, 0, 0, TAU);
-    c.fill();
-    line(c, C.ink, 1.6);
-    c.stroke();
-    const cand = new Path2D();
-    cand.rect(ax - 4, ay - 16, 8, 20);
-    wash(c, cand, C.paper, C.ash, { dir: "right", strength: 0.6, x: ax - 4, y: 0, w: 8, h: 1 });
-    roughStroke(c, cand, 1.6);
-    c.fillStyle = C.paper;
-    c.beginPath();
-    c.arc(ax + 3, ay - 12, 2.5, 0, TAU);
-    c.fill();
-  }
-  // Crystal drops.
-  c.fillStyle = C.silver;
-  line(c, C.ink, 1);
-  for (let i = -3; i <= 3; i++) {
-    c.beginPath();
-    c.ellipse(i * 12, 30 - Math.abs(i) * 3, 3, 5, 0, 0, TAU);
-    c.fill();
-    c.stroke();
+    ctx.restore();
   }
 }
 
+// A dumbwaiter: a cabinet with a dark hatch, its roof a board you can ride,
+// hauled on two ropes.
 function lift(ctx, l) {
-  // A dumbwaiter cage hauled on two ropes from a pulley.
-  for (const cx of [l.x + 14, l.x + l.w - 14]) rope(ctx, [[cx, -20], [cx, l.y - 4]], 3);
-  const spr = cached(`hh:lift:${l.w}`, l.w + 8, 40, (c) => {
-    const r = rng(l.w + 9);
-    c.translate(4, 4);
-    plank(c, 0, 0, l.w, 12, r, { fill: C.ash, line: 2 });
-    const box = new Path2D();
-    box.rect(6, 12, l.w - 12, 18);
-    wash(c, box, C.slate, C.ink, { dir: "down", strength: 0.6, x: 0, y: 12, w: 1, h: 18 });
-    roughStroke(c, box, 2);
-    line(c, C.ink, 1.4);
-    for (let x = 16; x < l.w - 10; x += 18) {
-      c.beginPath();
-      c.moveTo(x, 12);
-      c.lineTo(x, 30);
-      c.stroke();
-    }
+  const { w } = l;
+  for (const x of [l.x + 18, l.x + w - 18]) rope(ctx, [[x, -20], [x, l.y + 2]], 3.5, { core: C.silver });
+  stamp(ctx, `hm:dumbwaiter:${w}`, w + 12, 70, 6, 6, l.x, l.y, (c) => {
+    shapeCel(c, shape.round(14, 12, w - 28, 46, 6), { fill: tone(3.6), shade: tone(3.1), depth: 6 });
+    fill(c, shape.round(34, 24, w - 68, 24, 4), C.charcoal);
+    shapeCel(c, shape.oval(w / 2, 36, 4.5), { fill: C.paper, line: LINE.thin });
+    board(c, 0, 0, w, 18, { tread: 8 });
   });
-  ctx.drawImage(spr.canvas, l.x - 4, l.y - 4, spr.w, spr.h);
+}
+
+// A flying carpet that is only there on its beats. Three states that cannot
+// be mistaken: a paper top over a dark border of paper diamonds, fringe
+// streaming (state 0); for the half beat before it goes, its diamonds out,
+// its fringe drooping and its top flickering (states 1 and 2; the engine
+// shakes it as well); gone, with only a dashed outline left to show where
+// it will be. It snaps open and shut, squashed flat: it never fades.
+function paintCarpet(ctx, w, state) {
+  for (const [ex, dir] of [[0, -1], [w, 1]]) {
+    for (let k = 0; k < 4; k++) {
+      const y = 4 + k * 4.6;
+      stroke(ctx, [[ex, y], [ex + dir * (k % 2 ? 9 : 12), y + (state ? 7 : 1)]], LINE.thin);
+    }
+  }
+  const p = board(ctx, 0, 0, w, 22, { tread: 9, face: state === 2 ? C.slate : C.charcoal, shade: state === 2 ? C.charcoal : C.ink });
+  if (state === 2) {
+    ctx.save();
+    ctx.clip(p);
+    rect(ctx, 0, 0, w, 9, C.ash);
+    ctx.restore();
+    stroke(ctx, [[1, 9], [w - 1, 9]], LINE.detail);
+    ink(ctx, p);
+  }
+  if (state) return;
+  const n = Math.max(2, Math.round((w - 24) / 30));
+  for (let k = 0; k < n; k++) {
+    const x = 16 + ((w - 32) * k) / (n - 1);
+    fill(ctx, shape.poly([[x, 11.5], [x + 5.5, 15.5], [x, 19.5], [x - 5.5, 15.5]]), C.paper);
+  }
 }
 
 function beat(ctx, b, g) {
-  // A flying carpet that only appears on its beats.
   const { x, y, w } = b;
   ctx.save();
-  line(ctx, C.ash, 2);
-  ctx.setLineDash([8, 7]);
-  ctx.strokeRect(x, y, w, 16);
+  ctx.strokeStyle = C.slate;
+  ctx.lineWidth = LINE.detail;
+  ctx.lineCap = "round";
+  ctx.setLineDash([9, 9]);
+  ctx.strokeRect(x + 3, y + 3, w - 6, 16);
   ctx.setLineDash([]);
-  if (b.vis > 0.02) {
-    ctx.globalAlpha = b.vis;
-    const spr = cached(`hh:rug:${w}`, w + 40, 44, (c) => paintRug(c, w));
-    const wave = Math.sin(g.time * 6 + x) * 2;
-    ctx.translate(x + w / 2, y + 8 + wave);
-    ctx.scale(0.85 + b.vis * 0.15, 0.85 + b.vis * 0.15);
-    ctx.drawImage(spr.canvas, -w / 2 - 20, -14, spr.w, spr.h);
+  if (b.vis > 0.04) {
+    const state = b.warn ? 1 + (Math.floor(g.time * 14) % 2) : 0;
+    ctx.translate(x + w / 2, y + 11);
+    ctx.scale(0.9 + 0.1 * b.vis, b.vis);
+    stamp(ctx, `hm:carpet:${w}:${state}`, w + 36, 40, 18, 6, -w / 2, -11, (c) => paintCarpet(c, w, state));
   }
   ctx.restore();
 }
 
-function paintRug(c, w) {
-  const r = rng(w + 3);
-  c.translate(20, 6);
+// A bedsheet spook: paper body, floppy sleeves, big ink eyes under angry
+// brows and a wailing mouth. Once whistled at, it shrinks and fades to a
+// dotted outline with spinning spiral eyes: harmless.
+function ghostBody(t, seed) {
   const p = new Path2D();
-  p.moveTo(0, 4);
-  p.quadraticCurveTo(w * 0.3, -2, w * 0.5, 3);
-  p.quadraticCurveTo(w * 0.7, 8, w, 2);
-  p.lineTo(w, 18);
-  p.quadraticCurveTo(w * 0.7, 24, w * 0.5, 19);
-  p.quadraticCurveTo(w * 0.3, 14, 0, 20);
+  p.moveTo(-25, 20);
+  p.bezierCurveTo(-30, -8, -20, -38, 0, -38);
+  p.bezierCurveTo(20, -38, 30, -8, 25, 20);
+  const n = 4;
+  for (let i = 0; i < n; i++) {
+    const x0 = 25 - (i * 50) / n;
+    const x1 = 25 - ((i + 1) * 50) / n;
+    const dip = 31 + Math.sin(t * 7 + i * 1.7 + seed) * 4;
+    p.quadraticCurveTo((x0 + x1) / 2 + 3, dip, x1, i === n - 1 ? 20 : 24);
+  }
   p.closePath();
-  wash(c, p, C.slate, C.ink, { dir: "down", strength: 0.5, x: 0, y: 0, w, h: 22 });
-  c.save();
-  c.clip(p);
-  line(c, C.silver, 1.6);
-  c.strokeRect(5, 4, w - 10, 13);
-  c.fillStyle = C.ash;
-  for (let x = 16; x < w - 10; x += 22) {
-    c.beginPath();
-    c.moveTo(x, 6);
-    c.lineTo(x + 6, 11);
-    c.lineTo(x, 16);
-    c.lineTo(x - 6, 11);
-    c.closePath();
-    c.fill();
+  p.bounds = [-28, -38, 56, 70];
+  p.size = 56;
+  return p;
+}
+
+function spiral(ctx, x, y, r, a) {
+  ctx.beginPath();
+  for (let i = 0; i <= 24; i++) {
+    const u = i / 24;
+    const ang = a + u * TAU * 1.6;
+    const rr = r * u;
+    if (i) ctx.lineTo(x + Math.cos(ang) * rr, y + Math.sin(ang) * rr);
+    else ctx.moveTo(x, y);
   }
-  c.restore();
-  roughStroke(c, p, 2.4);
-  line(c, C.ash, 2);
-  for (const ex of [0, w]) {
-    for (let k = 0; k < 4; k++) {
-      c.beginPath();
-      c.moveTo(ex, 6 + k * 4);
-      c.lineTo(ex + (ex ? 1 : -1) * r.range(10, 16), 7 + k * 4);
-      c.stroke();
-    }
-  }
+  ctx.stroke();
 }
 
 function ghost(ctx, o, g) {
-  // A bedsheet spook with a trailing hem and floppy sleeves.
   const t = g.time;
+  const seed = (o.x0 ?? o.x) * 0.01;
+  const body = ghostBody(t, seed);
   ctx.save();
-  ctx.globalAlpha = o.stun > 0 ? 0.3 : 0.9;
   ctx.translate(o.x, o.cy);
-  const p = new Path2D();
-  p.moveTo(-24, 24);
-  p.bezierCurveTo(-30, -6, -18, -36, 0, -36);
-  p.bezierCurveTo(18, -36, 30, -6, 24, 24);
-  for (let i = 0; i <= 5; i++) {
-    const xx = 24 - i * 9.6;
-    p.quadraticCurveTo(xx - 4.8, 34 + Math.sin(t * 7 + i) * 5, xx - 9.6, 24);
-  }
-  p.closePath();
-  const glow = ctx.createRadialGradient(0, 0, 10, 0, 0, 60);
-  glow.addColorStop(0, "rgba(248,246,240,0.25)");
-  glow.addColorStop(1, "rgba(248,246,240,0)");
-  ctx.fillStyle = glow;
-  ctx.fillRect(-60, -60, 120, 120);
-  wash(ctx, p, C.paper, C.ash, { dir: "right", strength: 0.7, x: -30, y: -36, w: 60, h: 70 });
-  roughStroke(ctx, p, 2.6);
-  // Sleeves waving.
-  line(ctx, C.ink, 2.4);
-  for (const s of [-1, 1]) {
-    const wv = Math.sin(t * 5 + s) * 6;
-    ctx.beginPath();
-    ctx.moveTo(s * 22, -2);
-    ctx.quadraticCurveTo(s * 38, -8 + wv, s * 42, 6 + wv);
-    ctx.stroke();
-  }
-  ctx.fillStyle = C.ink;
+  ctx.rotate(Math.sin(t * 2.6 + seed) * 0.06);
   if (o.stun > 0) {
-    line(ctx, C.ink, 2);
-    for (const ex of [-9, 9]) {
-      ctx.beginPath();
-      ctx.moveTo(ex - 5, -16);
-      ctx.lineTo(ex + 5, -8);
-      ctx.moveTo(ex + 5, -16);
-      ctx.lineTo(ex - 5, -8);
-      ctx.stroke();
-    }
-  } else {
-    for (const ex of [-9, 9]) {
-      ctx.beginPath();
-      ctx.ellipse(ex, -13, 5, 8, 0, 0, TAU);
-      ctx.fill();
-    }
-    ctx.beginPath();
-    ctx.ellipse(0, 7, 8, 7 + Math.sin(t * 5) * 2, 0, 0, TAU);
-    ctx.fill();
+    const k = Math.min(1, o.stun * 4, (2.5 - o.stun) * 8);
+    ctx.scale(1 - 0.3 * k, 1 - 0.3 * k);
+    ctx.globalAlpha = 1 - 0.42 * k;
+    fill(ctx, body, C.silver);
+    ctx.strokeStyle = C.slate;
+    ctx.lineWidth = LINE.prop;
+    ctx.lineCap = "round";
+    ctx.setLineDash([0.1, 8]);
+    ctx.stroke(body);
+    ctx.setLineDash([]);
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = LINE.detail;
+    for (const s of [-1, 1]) spiral(ctx, s * 9, -13, 7, t * 9 * s);
+    stroke(ctx, [[-7, 8], [-3.5, 5], [0, 8], [3.5, 5], [7, 8]], LINE.detail);
+    ctx.restore();
+    return;
   }
+  const sleeves = [-1, 1].map((s) => shape.oval(s * 27, -4 + Math.sin(t * 5 + s + seed) * 4, 9, 14, s * 0.6));
+  for (const p of [...sleeves, body]) inkBehind(ctx, p);
+  for (const p of sleeves) fill(ctx, p, C.paper);
+  cel(ctx, body, { fill: C.paper, shade: C.silver });
+  // Angry brows, big eyes with a glint, and a wailing mouth.
+  stroke(ctx, [[-17, -27], [-5, -22]], LINE.small);
+  stroke(ctx, [[17, -27], [5, -22]], LINE.small);
+  for (const s of [-1, 1]) {
+    fill(ctx, shape.oval(s * 9, -12, 6, 9), C.ink);
+    dot(ctx, s * 9 - 2, -15, 2, C.paper);
+  }
+  fill(ctx, shape.oval(0, 8, 7, 6 + Math.sin(t * 5 + seed) * 2), C.ink);
   ctx.restore();
 }
 
-// ---------------------------------------------------------------- decos
+// A shelf for an upper route: a board hung on two chains, each made fast
+// to a ring on the board, with a dark shadow band under it.
+function shelf(ctx, s) {
+  for (const x of [s.x + 18, s.x + s.w - 18]) chain(ctx, x, -20, x, s.y - 12);
+  stamp(ctx, `hm:shelf:${s.w}`, s.w + 12, 50, 6, 20, s.x, s.y, (c) => {
+    for (const x of [18, s.w - 18]) {
+      const eye = new Path2D();
+      eye.arc(x, -7, 7, 0, TAU);
+      eye.moveTo(x + 3.2, -7);
+      eye.arc(x, -7, 3.2, 0, TAU, true);
+      shapeCel(c, eye, { fill: C.silver, line: LINE.small });
+    }
+    rect(c, 8, 16, s.w - 16, 10, C.charcoal);
+    board(c, 0, 0, s.w, 18, { tread: 8 });
+  });
+}
 
-function flame(ctx, x, y, t, s = 1) {
-  const fl = 1 + Math.sin(t * 13 + x) * 0.15;
-  const glow = ctx.createRadialGradient(x, y, 0, x, y, 30 * s);
-  glow.addColorStop(0, "rgba(248,246,240,0.4)");
-  glow.addColorStop(1, "rgba(248,246,240,0)");
-  ctx.fillStyle = glow;
-  ctx.fillRect(x - 30 * s, y - 30 * s, 60 * s, 60 * s);
-  ctx.fillStyle = C.paper;
-  ctx.beginPath();
-  ctx.moveTo(x, y - 14 * fl * s);
-  ctx.quadraticCurveTo(x + 5 * s, y - 4 * s, x, y);
-  ctx.quadraticCurveTo(x - 5 * s, y - 4 * s, x, y - 14 * fl * s);
-  ctx.fill();
-  line(ctx, C.ink, 1.2);
-  ctx.stroke();
+// A bar to slide under: a heavy iron-bound beam on a chain, its top gabled
+// so it is never mistaken for something to stand on, and a row of paper
+// spikes along the bottom whose tips are the bar's bottom edge.
+const BAR = { h: 96, teeth: 16, eave: 24 };
+
+function bar(ctx, b) {
+  const { w } = b;
+  const cx = b.x + w / 2;
+  chain(ctx, cx, -20, cx, b.y - BAR.h - 26);
+  stamp(ctx, `hm:bar:${w}`, w + 16, BAR.h + 44, 8, BAR.h + 40, b.x, b.y, (c) => {
+    const ring = new Path2D();
+    ring.arc(w / 2, -BAR.h - 16, 8, 0, TAU);
+    ring.moveTo(w / 2 + 3.5, -BAR.h - 16);
+    ring.arc(w / 2, -BAR.h - 16, 3.5, 0, TAU, true);
+    shapeCel(c, ring, { fill: C.silver, line: LINE.small });
+    const top = -BAR.h + BAR.eave;
+    const mass = shape.poly([[0, top], [w / 2, -BAR.h - 6], [w, top], [w, -BAR.teeth], [0, -BAR.teeth]]);
+    cel(c, mass, { fill: C.charcoal, light: C.slate, depth: 10, gap: 5 });
+    c.save();
+    c.clip(mass);
+    rect(c, 0, -BAR.teeth - 14, w, 6, C.ink);
+    c.restore();
+    for (const x of [12, w / 2, w - 12]) dot(c, x, top + 14, 3.2, C.paper);
+    const n = Math.max(3, Math.round(w / 17));
+    const tw = w / n;
+    for (let i = 0; i < n; i++) shapeCel(c, shape.poly([[i * tw + 1, -BAR.teeth], [(i + 1) * tw - 1, -BAR.teeth], [(i + 0.5) * tw, -2]]), { fill: C.paper, line: LINE.small });
+    ink(c, mass, LINE.big);
+  });
+}
+
+// ---------------------------------------------------------------- dressing
+
+// The quiet finish for dressing (the docks' finish: see entities/deco.js).
+// The hero's cap and body pass in front of these every few seconds, so
+// they are never as strong as he is: a 3 px charcoal line, mid-grey wood,
+// silver trim, slate for the darkest mass, and nothing dark at the height
+// of his head.
+const QUIET = { line: LINE.small, ink: C.charcoal, wood: tone(3.5), woodShade: tone(2.9), trim: C.silver, trimShade: tone(3.3), dark: C.slate };
+
+function quietParts(ctx, parts) {
+  for (const [p] of parts) inkBehind(ctx, p, QUIET.line, QUIET.ink);
+  for (const [p, wood] of parts) cel(ctx, p, { fill: wood ? QUIET.wood : QUIET.trim, shade: wood ? QUIET.woodShade : QUIET.trimShade, depth: 4 });
+}
+
+// A standing candelabra: a domed foot, a stem with a knop, two arms and
+// three candles. Painted with its foot at the origin.
+const BRANCHES = [[-32, -126], [0, -138], [32, -126]]; // flame bases
+
+function paintCandelabra(ctx) {
+  const foot = new Path2D();
+  foot.moveTo(-26, 0);
+  foot.quadraticCurveTo(-24, -16, -6, -18);
+  foot.lineTo(6, -18);
+  foot.quadraticCurveTo(24, -16, 26, 0);
+  foot.closePath();
+  foot.size = 18;
+  const arms = new Path2D();
+  for (const s of [-1, 1]) {
+    arms.moveTo(0, -92);
+    arms.quadraticCurveTo(s * 32, -92, s * 32, -106);
+  }
+  ctx.lineCap = "round";
+  ctx.strokeStyle = QUIET.ink;
+  ctx.lineWidth = 6 + QUIET.line * 2;
+  ctx.stroke(arms);
+  quietParts(ctx, [
+    [foot, true],
+    [shape.rect(-4, -116, 8, 100), true],
+    [shape.oval(0, -62, 8, 6), true],
+    ...BRANCHES.map(([x, y]) => [shape.oval(x, y + 20, 10, 4), true]),
+  ]);
+  ctx.strokeStyle = QUIET.wood;
+  ctx.lineWidth = 6;
+  ctx.stroke(arms);
+  for (const [x, y] of BRANCHES) shapeCel(ctx, shape.round(x - 5, y, 10, 18, 2), { fill: QUIET.trim, shade: QUIET.trimShade, depth: 3, line: QUIET.line, outline: QUIET.ink });
 }
 
 function decoCandelabra(ctx, d, g) {
-  const spr = cached("hh:candelabra", 110, 200, (c) => {
-    c.translate(55, 196);
-    const base = new Path2D();
-    base.moveTo(-30, 0);
-    base.quadraticCurveTo(-24, -16, -6, -20);
-    base.lineTo(-5, -110);
-    base.lineTo(5, -110);
-    base.lineTo(6, -20);
-    base.quadraticCurveTo(24, -16, 30, 0);
-    base.closePath();
-    wash(c, base, C.ash, C.ink, { dir: "right", strength: 0.6, x: -30, y: -110, w: 60, h: 110 });
-    roughStroke(c, base, 2.4);
-    line(c, C.ink, 5);
-    c.beginPath();
-    c.moveTo(0, -110);
-    c.lineTo(0, -150);
-    c.moveTo(0, -110);
-    c.quadraticCurveTo(-40, -110, -40, -140);
-    c.moveTo(0, -110);
-    c.quadraticCurveTo(40, -110, 40, -140);
-    c.stroke();
-    for (const [cx, cy] of [[-40, -140], [0, -150], [40, -140]]) {
-      const cand = new Path2D();
-      cand.rect(cx - 5, cy - 26, 10, 26);
-      wash(c, cand, C.paper, C.ash, { dir: "right", strength: 0.6, x: cx - 5, y: 0, w: 10, h: 1 });
-      roughStroke(c, cand, 1.8);
-      c.fillStyle = C.paper;
-      c.beginPath();
-      c.arc(cx + 4, cy - 22, 3, 0, TAU);
-      c.fill();
-    }
-  });
-  ctx.drawImage(spr.canvas, d.x - 55, d.y - 196, 110, 200);
-  for (const [cx, cy] of [[-40, -166], [0, -176], [40, -166]]) flame(ctx, d.x + cx, d.y + cy - 2, g.time);
+  for (const [x, y] of BRANCHES) glow(ctx, d.x + x, d.y + y - 7, 30);
+  stamp(ctx, "hm:candelabra", 96, 154, 48, 148, d.x, d.y, paintCandelabra);
+  for (const [x, y] of BRANCHES) flame(ctx, d.x + x, d.y + y, g.time, QUIET.ink);
+}
+
+// A suit of armour on a plinth: one silhouette, its plates told apart by a
+// few detail lines, a plume on the helm. Painted with its feet at the origin.
+function paintArmor(ctx) {
+  fill(ctx, shape.lobes([[6, -186, 8, 6], [15, -189, 8, 6], [23, -183, 7, 6]]), QUIET.ink);
+  fill(ctx, shape.lobes([[6, -186, 6, 4], [15, -189, 6, 4], [23, -183, 5, 4]]), QUIET.trimShade);
+  const torso = shape.smooth([[-25, -150], [25, -150], [23, -112], [14, -94], [-14, -94], [-23, -112]]);
+  const parts = [
+    [shape.round(-36, -12, 72, 12, 3), true], // plinth
+    [shape.round(-19, -96, 15, 84, 6)],
+    [shape.round(4, -96, 15, 84, 6)],
+    [shape.oval(-15, -14, 12, 6)],
+    [shape.oval(15, -14, 12, 6)],
+    [shape.round(-33, -140, 12, 50, 6)],
+    [shape.round(21, -140, 12, 50, 6)],
+    [shape.oval(-27, -88, 7, 8)],
+    [shape.oval(27, -88, 7, 8)],
+    [torso],
+    [shape.round(-24, -104, 48, 15, 5)], // tassets
+    [shape.oval(-26, -146, 13, 10)],
+    [shape.oval(26, -146, 13, 10)],
+    [shape.round(-15, -186, 30, 38, 13)], // helm
+  ];
+  quietParts(ctx, parts);
+  rect(ctx, -11, -172, 22, 4, QUIET.dark);
+  stroke(ctx, [[0, -146], [0, -108]], LINE.detail, QUIET.ink);
+  stroke(ctx, [[-18, -163], [18, -163]], LINE.detail, QUIET.ink);
 }
 
 function decoArmor(ctx, d) {
-  const spr = cached("hh:armor", 120, 230, (c) => {
-    const r = rng(41);
-    c.translate(60, 226);
-    const plate = (path) => {
-      wash(c, path, C.silver, C.ink, { dir: "right", strength: 0.65, x: -40, y: -220, w: 80, h: 1 });
-      roughStroke(c, path, 2.2);
-    };
-    // Plinth.
-    const pl = new Path2D();
-    pl.rect(-44, -16, 88, 16);
-    wash(c, pl, C.slate, C.ink, { dir: "down", strength: 0.5, x: 0, y: -16, w: 1, h: 16 });
-    roughStroke(c, pl, 2);
-    // Legs and sabatons.
-    for (const s of [-1, 1]) {
-      const leg = new Path2D();
-      leg.rect(s * 14 - 9, -96, 18, 80);
-      plate(leg);
-      const foot = new Path2D();
-      foot.ellipse(s * 14 + s * 6, -18, 16, 7, 0, Math.PI, 0);
-      plate(foot);
-    }
-    // Torso.
-    const t = new Path2D();
-    t.moveTo(-30, -170);
-    t.quadraticCurveTo(0, -180, 30, -170);
-    t.lineTo(24, -96);
-    t.lineTo(-24, -96);
-    t.closePath();
-    plate(t);
-    line(c, C.ash, 1.4);
-    c.beginPath();
-    c.moveTo(0, -176);
-    c.lineTo(0, -100);
-    c.stroke();
-    // Pauldrons, arms, gauntlets.
-    for (const s of [-1, 1]) {
-      const pa = new Path2D();
-      pa.ellipse(s * 32, -166, 15, 11, 0, 0, TAU);
-      plate(pa);
-      const arm = new Path2D();
-      arm.rect(s * 34 - 7, -156, 14, 60);
-      plate(arm);
-    }
-    // Helm with a visor slit and a plume.
-    const helm = new Path2D();
-    helm.moveTo(-18, -178);
-    helm.lineTo(-18, -200);
-    helm.quadraticCurveTo(0, -226, 18, -200);
-    helm.lineTo(18, -178);
-    helm.closePath();
-    plate(helm);
-    c.fillStyle = C.ink;
-    c.fillRect(-14, -198, 28, 5);
-    brush(c, [[4, -214], [16, -224], [30, -220], [36, -206]], r, { w: 8, color: C.ash, taper: 0.4 });
-    // A halberd.
-    line(c, C.ink, 4);
-    c.beginPath();
-    c.moveTo(46, -20);
-    c.lineTo(46, -224);
-    c.stroke();
-    const blade = new Path2D();
-    blade.moveTo(46, -224);
-    blade.quadraticCurveTo(70, -210, 64, -186);
-    blade.lineTo(46, -192);
-    blade.closePath();
-    plate(blade);
-  });
-  ctx.drawImage(spr.canvas, d.x - 60, d.y - 226, 120, 230);
+  stamp(ctx, "hm:armor", 100, 210, 50, 204, d.x, d.y, paintArmor);
+}
+
+// A grandfather clock whose pendulum swings on the beat. Painted with its
+// foot at the origin.
+const CLOCK = { face: -232, window: [-13, -186, 26, 112] };
+
+function paintClock(ctx) {
+  const hood = new Path2D();
+  hood.moveTo(-32, -196);
+  hood.lineTo(-32, -258);
+  hood.quadraticCurveTo(0, -296, 32, -258);
+  hood.lineTo(32, -196);
+  hood.closePath();
+  hood.size = 60;
+  quietParts(ctx, [
+    [shape.round(-31, -54, 62, 54, 4), true],
+    [shape.rect(-23, -200, 46, 150), true],
+    [hood, true],
+  ]);
+  shapeCel(ctx, shape.oval(0, CLOCK.face, 20), { fill: QUIET.trim, shade: QUIET.trimShade, depth: 4, line: QUIET.line, outline: QUIET.ink });
+  stroke(ctx, [[0, CLOCK.face], [0, CLOCK.face - 13]], LINE.detail, QUIET.ink);
+  stroke(ctx, [[0, CLOCK.face], [9, CLOCK.face + 4]], LINE.detail, QUIET.ink);
+  const [wx, wy, ww, wh] = CLOCK.window;
+  shapeCel(ctx, shape.round(wx, wy, ww, wh, 10), { fill: tone(3.05), line: LINE.thin, outline: QUIET.ink });
 }
 
 function decoClock(ctx, d, g) {
-  const spr = cached("hh:clock", 130, 380, (c) => grandfatherClock(c, 5, 376, rng(5)));
-  ctx.drawImage(spr.canvas, d.x - 65, d.y - 376, 130, 380);
-  // The pendulum swings on the beat.
-  const a = Math.sin((g.beatPhase ?? 0) * Math.PI) * 0.25 * (Math.floor(g.beatCount ?? 0) % 2 ? 1 : -1);
+  stamp(ctx, "hm:clock", 80, 306, 40, 300, d.x, d.y, paintClock);
+  // The pendulum swings on the beat, inside its window.
+  const a = Math.sin((g.beatPhase ?? 0) * Math.PI) * 0.22 * (Math.floor(g.beatCount ?? 0) % 2 ? 1 : -1);
+  const [wx, wy, ww, wh] = CLOCK.window;
   ctx.save();
-  ctx.translate(d.x, d.y - 216);
+  ctx.clip(shape.round(d.x + wx + 1, d.y + wy + 1, ww - 2, wh - 2, 9));
+  ctx.translate(d.x, d.y + wy + 4);
   ctx.rotate(a);
-  line(ctx, C.ash, 2);
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(0, 108);
-  ctx.stroke();
-  ctx.fillStyle = C.silver;
-  ctx.beginPath();
-  ctx.arc(0, 112, 12, 0, TAU);
-  ctx.fill();
-  line(ctx, C.ink, 1.6);
-  ctx.stroke();
+  stroke(ctx, [[0, 0], [0, 84]], LINE.thin, QUIET.ink);
+  shapeCel(ctx, shape.oval(0, 88, 9), { fill: QUIET.trim, shade: QUIET.trimShade, depth: 3, line: LINE.thin, outline: QUIET.ink });
   ctx.restore();
 }
 
-function decoPumpkin(ctx, d, g) {
-  const spr = cached("hh:pumpkin", 80, 70, (c) => {
-    c.translate(40, 66);
-    const p = new Path2D();
-    for (const [ox, rx] of [[-14, 16], [14, 16], [0, 18]]) p.ellipse(ox, -22, rx, 22, 0, 0, TAU);
-    wash(c, p, C.ash, C.ink, { dir: "right", strength: 0.6, x: -30, y: -44, w: 60, h: 44 });
-    roughStroke(c, p, 2.2);
-    brush(c, [[0, -42], [2, -52], [8, -56]], rng(3), { w: 5, color: C.ink });
-    c.fillStyle = C.ink;
-    for (const s of [-1, 1]) {
-      c.beginPath();
-      c.moveTo(s * 13, -30);
-      c.lineTo(s * 5, -24);
-      c.lineTo(s * 17, -22);
-      c.closePath();
-      c.fill();
-    }
-    c.beginPath();
-    c.moveTo(-14, -14);
-    c.lineTo(-7, -9);
-    c.lineTo(0, -14);
-    c.lineTo(7, -9);
-    c.lineTo(14, -14);
-    c.quadraticCurveTo(0, 0, -14, -14);
-    c.fill();
-  });
-  ctx.drawImage(spr.canvas, d.x - 40, d.y - 66, 80, 70);
-  // Candle glow from inside.
-  const k = 0.25 + Math.sin(g.time * 11 + d.x) * 0.06;
-  const glow = ctx.createRadialGradient(d.x, d.y - 22, 0, d.x, d.y - 22, 40);
-  glow.addColorStop(0, `rgba(248,246,240,${k})`);
-  glow.addColorStop(1, "rgba(248,246,240,0)");
-  ctx.fillStyle = glow;
-  ctx.fillRect(d.x - 40, d.y - 62, 80, 80);
+// A jack-o'-lantern on the floor, its carved face lit from inside.
+function paintPumpkin(ctx) {
+  stroke(ctx, [[0, -40], [3, -50], [9, -53]], 5, C.ink);
+  stroke(ctx, [[0, -40], [3, -50], [9, -53]], 2, C.slate);
+  shapeCel(ctx, shape.lobes([[-14, -20, 15, 20], [14, -20, 15, 20], [0, -21, 17, 21]]), { fill: tone(3.45), shade: tone(2.95), line: LINE.small });
+  stroke(ctx, [[0, -37], [0, -5]], LINE.thin, tone(2.95));
+  for (const s of [-1, 1]) fill(ctx, shape.poly([[s * 13, -29], [s * 4, -22], [s * 16, -20]]), C.paper);
+  fill(ctx, shape.poly([[-14, -14], [-7, -9], [0, -13], [7, -9], [14, -14], [8, -5], [0, -3], [-8, -5]]), C.paper);
 }
 
-function decoTrunks(ctx, d) {
-  const spr = cached(`hh:trunks:${d.flip}`, 160, 140, (c) => {
-    c.save();
-    c.translate(d.flip ? 70 : 10, 56);
-    paintTrunk(c, 76, 76, 3, false);
-    c.restore();
-    c.save();
-    c.translate(d.flip ? 6 : 86, 86);
-    paintTrunk(c, 60, 46, 4, false);
-    c.restore();
-    // A hatbox on top.
-    c.save();
-    c.translate(d.flip ? 90 : 30, 30);
-    const hb = new Path2D();
-    hb.ellipse(0, 26, 26, 8, 0, 0, TAU);
-    hb.rect(-26, 6, 52, 20);
-    hb.ellipse(0, 6, 26, 8, 0, 0, TAU);
-    wash(c, hb, C.silver, C.ink, { dir: "right", strength: 0.5, x: -26, y: 0, w: 52, h: 1 });
-    roughStroke(c, hb, 2);
-    c.restore();
-  });
-  ctx.drawImage(spr.canvas, d.x - 80, d.y - 136, 160, 140);
+function decoPumpkin(ctx, d, g) {
+  glow(ctx, d.x, d.y - 18, 40 + Math.sin(g.time * 11 + d.x) * 3);
+  stamp(ctx, "hm:pumpkin", 76, 66, 38, 60, d.x, d.y, paintPumpkin);
+}
+
+// An armchair under a dust sheet: one soft lumpy silhouette with two folds
+// and its feet peeping out. Painted with its foot line at the origin.
+function paintArmchair(ctx, flip) {
+  if (flip) ctx.scale(-1, 1);
+  for (const x of [-46, 46]) rect(ctx, x - 4, -9, 8, 9, QUIET.dark);
+  // Back, then the two arms, then the sheet falling to the floor in folds.
+  const sheet = new Path2D();
+  sheet.moveTo(-62, -6);
+  sheet.bezierCurveTo(-66, -30, -66, -58, -50, -62);
+  sheet.bezierCurveTo(-42, -64, -36, -60, -34, -56);
+  sheet.bezierCurveTo(-38, -92, -28, -106, 0, -106);
+  sheet.bezierCurveTo(28, -106, 38, -92, 34, -56);
+  sheet.bezierCurveTo(36, -60, 42, -64, 50, -62);
+  sheet.bezierCurveTo(66, -58, 66, -30, 62, -6);
+  sheet.quadraticCurveTo(52, -12, 40, -5);
+  sheet.quadraticCurveTo(28, -11, 14, -5);
+  sheet.quadraticCurveTo(0, -11, -14, -5);
+  sheet.quadraticCurveTo(-28, -11, -40, -5);
+  sheet.quadraticCurveTo(-52, -12, -62, -6);
+  sheet.closePath();
+  sheet.size = 70;
+  shapeCel(ctx, sheet, { fill: QUIET.trim, shade: QUIET.trimShade, depth: 7, line: QUIET.line, outline: QUIET.ink });
+  // The seat's edge and two folds.
+  stroke(ctx, [[-34, -54], [-20, -48], [20, -48], [34, -54]], LINE.detail, QUIET.ink);
+  stroke(ctx, [[-48, -44], [-44, -24], [-48, -8]], LINE.detail, QUIET.trimShade);
+  stroke(ctx, [[10, -44], [6, -26], [10, -8]], LINE.detail, QUIET.trimShade);
+}
+
+function decoArmchair(ctx, d) {
+  stamp(ctx, `hm:armchair:${!!d.flip}`, 140, 116, 70, 110, d.x + 70, d.y, (c) => paintArmchair(c, d.flip));
+}
+
+// The way out: a pointed stone doorway with one leaf swung open on the
+// daylight outside, and a lamp on a bracket. Painted with the doorway's
+// left foot at the origin, in a 300 px wide spot.
+function paintDoor(ctx) {
+  const frame = archPath(64, -266, 172, 0);
+  shapeCel(ctx, frame, { fill: C.silver, shade: C.ash, depth: 8 });
+  const open = archPath(90, -238, 120, 0);
+  fill(ctx, open, C.paper);
+  ink(ctx, open);
+  // The keystone.
+  shapeCel(ctx, shape.poly([[140, -274], [160, -274], [156, -250], [144, -250]]), { fill: C.paper, line: LINE.small });
+  // The leaf, swung open toward us on its hinges at the right.
+  const leaf = shape.poly([[210, 4], [210, -200], [218, -224], [250, -206], [250, 14]]);
+  shapeCel(ctx, leaf, { fill: tone(3.45), shade: tone(3.05), depth: 6 });
+  for (const y of [-170, -40]) stroke(ctx, [[214, y], [246, y + 5]], 5);
+  shapeCel(ctx, shape.oval(240, -98, 4.5), { fill: C.paper, line: LINE.small });
+  // The lamp bracket.
+  stroke(ctx, [[236, -176], [272, -176], [272, -166]], LINE.prop);
+  shapeCel(ctx, shape.round(261, -164, 22, 30, 5), { fill: C.paper, shade: C.silver, depth: 4, line: LINE.small });
+  fill(ctx, shape.poly([[257, -160], [262, -172], [282, -172], [287, -160]]), C.ink);
 }
 
 function decoDoor(ctx, d, g) {
-  // The way out: an arched double door with a lit lamp.
-  const spr = cached("hh:door", 320, 300, (c) => {
-    const r = rng(17);
-    c.translate(10, 296);
-    const wall = new Path2D();
-    wall.rect(0, -280, 300, 280);
-    wash(c, wall, C.slate, C.ink, { dir: "right", strength: 0.5, x: 0, y: 0, w: 300, h: 1 });
-    c.save();
-    c.clip(wall);
-    line(c, C.charcoal, 1.6);
-    for (let y = -280, row = 0; y < 0; y += 28, row++) {
-      c.beginPath();
-      c.moveTo(0, y);
-      c.lineTo(300, y);
-      for (let x = row % 2 ? 0 : 35; x < 300; x += 70) {
-        c.moveTo(x, y);
-        c.lineTo(x, y + 28);
-      }
-      c.stroke();
-    }
-    c.restore();
-    roughStroke(c, wall, 3);
-    const arch = archPath(80, -230, 140, 230);
-    c.save();
-    c.clip(arch);
-    for (let x = 80; x < 220; x += 70) {
-      for (let k = 0; k < 4; k++) plank(c, x + (k * 70) / 4, -240, 70 / 4, 240, r, { fill: C.ash, horizontal: false, nails: false, line: 1.4 });
-    }
-    c.restore();
-    roughStroke(c, arch, 4);
-    line(c, C.ink, 3);
-    c.beginPath();
-    c.moveTo(150, -230);
-    c.lineTo(150, 0);
-    c.stroke();
-    c.fillStyle = C.ink;
-    for (const kx of [138, 162]) {
-      c.beginPath();
-      c.arc(kx, -110, 6, 0, TAU);
-      c.fill();
-    }
-    for (const hy of [-180, -40]) {
-      c.fillRect(84, hy, 50, 8);
-      c.fillRect(166, hy, 50, 8);
-    }
-    // Keystone and lamp bracket.
-    const ks = new Path2D();
-    ks.moveTo(138, -248);
-    ks.lineTo(162, -248);
-    ks.lineTo(156, -228);
-    ks.lineTo(144, -228);
-    ks.closePath();
-    wash(c, ks, C.silver, C.ink, { dir: "down", strength: 0.4, x: 0, y: -248, w: 1, h: 20 });
-    roughStroke(c, ks, 2);
-    line(c, C.ink, 3);
-    c.beginPath();
-    c.moveTo(250, -170);
-    c.lineTo(250, -150);
-    c.lineTo(270, -150);
-    c.stroke();
-    const lamp = new Path2D();
-    lamp.rect(258, -150, 24, 34);
-    wash(c, lamp, C.paper, C.ash, { dir: "down", strength: 0.5, x: 0, y: -150, w: 1, h: 34 });
-    roughStroke(c, lamp, 2);
-  });
-  ctx.drawImage(spr.canvas, d.x - 10, d.y - 296, 320, 300);
-  flame(ctx, d.x + 270, d.y - 128, g.time, 0.8);
+  glow(ctx, d.x + 272, d.y - 150, 56);
+  stamp(ctx, "hm:door", 300, 300, 10, 284, d.x, d.y, paintDoor);
+  flame(ctx, d.x + 272, d.y - 140, g.time, C.ink, 0.6);
+}
+
+// The bat. Perched on the edge of a ledge it is a playfield thing: a bold
+// little ink shape, wings folded like a cloak, big paper eyes. Once it has
+// taken off (fly = seconds in the air) it belongs to the backdrop: a flat
+// silhouette in pale tones with no line, painted flying centred on
+// (x + gx, y - 24 + gy) and within 48 px of it. The game makes it recede
+// and fade (drawAirborne in entities/deco.js): no fade or scale in here.
+const BAT_AIR = { body: C.ash, far: tone(3.4) };
+
+function batWing(ctx, s, f, color) {
+  ctx.beginPath();
+  ctx.moveTo(s * 4, -3);
+  ctx.quadraticCurveTo(s * 14, -9 - f, s * 28, -6 - f * 1.4);
+  ctx.quadraticCurveTo(s * 24, 0 - f * 0.6, s * 26, 5 - f * 0.4);
+  ctx.quadraticCurveTo(s * 20, 2, s * 17, 7);
+  ctx.quadraticCurveTo(s * 12, 3, s * 8, 8);
+  ctx.quadraticCurveTo(s * 6, 3, s * 3, 4);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
 }
 
 function bat(ctx, x, y, t, fly, gx = 0, gy = 0) {
   ctx.save();
-  ctx.fillStyle = C.ink;
   if (fly) {
-    ctx.translate(x + gx, y - 30 + gy);
     const f = Math.sin(fly * 22) * 10;
+    ctx.translate(x + gx, y - 24 + gy);
+    batWing(ctx, -1, f * 0.8, BAT_AIR.far);
+    ctx.fillStyle = BAT_AIR.body;
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-10, -4 - f * 0.3);
-    ctx.lineTo(-26, -f);
-    ctx.lineTo(-22, 4 - f * 0.3);
-    ctx.lineTo(-16, 2);
-    ctx.lineTo(-10, 6);
-    ctx.lineTo(0, 4);
-    ctx.lineTo(10, 6);
-    ctx.lineTo(16, 2);
-    ctx.lineTo(22, 4 - f * 0.3);
-    ctx.lineTo(26, -f);
-    ctx.lineTo(10, -4 - f * 0.3);
-    ctx.closePath();
+    ctx.ellipse(0, 1, 6, 8, 0, 0, TAU);
+    ctx.moveTo(-5, -5);
+    ctx.lineTo(-6, -13);
+    ctx.lineTo(-1, -7);
+    ctx.lineTo(1, -7);
+    ctx.lineTo(6, -13);
+    ctx.lineTo(5, -5);
     ctx.fill();
-    ctx.beginPath();
-    ctx.arc(0, 0, 6, 0, TAU);
-    ctx.fill();
+    batWing(ctx, 1, f, BAT_AIR.body);
     ctx.restore();
     return;
   }
-  // Folded up, sitting on the floor with big ears and white eyes.
-  const bob = Math.sin(t * 2 + x) * 1;
-  ctx.translate(x, y + 20 + bob);
-  ctx.beginPath();
-  ctx.ellipse(0, -14, 11, 15, 0, 0, TAU);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(-9, -24);
-  ctx.lineTo(-12, -38);
-  ctx.lineTo(-3, -28);
-  ctx.moveTo(9, -24);
-  ctx.lineTo(12, -38);
-  ctx.lineTo(3, -28);
-  ctx.fill();
-  ctx.fillStyle = C.paper;
+  // Folded up on the ledge, its feet on the floor at y + 26.
+  ctx.translate(x, y + 26 + Math.sin(t * 2 + x) * 1);
+  const cloak = new Path2D();
+  cloak.moveTo(0, -36);
+  cloak.bezierCurveTo(13, -36, 16, -20, 13, -4);
+  cloak.quadraticCurveTo(9, -8, 6, -2);
+  cloak.quadraticCurveTo(3, -7, 0, -1);
+  cloak.quadraticCurveTo(-3, -7, -6, -2);
+  cloak.quadraticCurveTo(-9, -8, -13, -4);
+  cloak.bezierCurveTo(-16, -20, -13, -36, 0, -36);
+  cloak.moveTo(-9, -31);
+  cloak.lineTo(-13, -45);
+  cloak.lineTo(-3, -35);
+  cloak.closePath();
+  cloak.moveTo(9, -31);
+  cloak.lineTo(13, -45);
+  cloak.lineTo(3, -35);
+  cloak.closePath();
+  fill(ctx, cloak, C.ink);
   for (const s of [-1, 1]) {
-    ctx.beginPath();
-    ctx.ellipse(s * 4, -20, 2.6, 3.4, 0, 0, TAU);
-    ctx.fill();
+    fill(ctx, shape.oval(s * 4.5, -26, 3.6, 4.4), C.paper);
+    dot(ctx, s * 4.5 + 0.8, -25.5, 1.6);
   }
+  fill(ctx, shape.poly([[-3, -19], [-1.5, -15], [0, -19]]), C.paper);
+  fill(ctx, shape.poly([[3, -19], [1.5, -15], [0, -19]]), C.paper);
   ctx.restore();
 }
 
 function decoBat(ctx, d, g) {
-  if (d.fly && d.fly > 4) return;
   bat(ctx, d.x, d.y, g.time, d.fly, d.gx, d.gy);
 }
 
-// ---------------------------------------------------------------- the phantom train
+// ---------------------------------------------------------------- the Captain's phantom train
+
+// Train coordinates, like every chaser's: x = 0 at the front, y = 0 at the
+// waterline, so the ledges the hero runs on are at y = -80. Nothing of the
+// engine rises over that line in the last 30 px before x = 0 (the
+// cowcatcher slopes away under it), and everything at the height of the
+// hero's head near the front is pale, so the train never hides his footing
+// or swallows his black head when the Captain is close.
+const LOCO = {
+  wheels: [[-292, 36], [-200, 36], [-112, 24]], // x, radius; they run on y = -2
+  stack: -150,
+  lamp: [-56, -236], // the lens
+  window: [-450, -292, 100, 86], // the cab window: x, y, w, h (its sill at y + h)
+};
+const SMOKE = tone(4.75); // one pale tone for the whole plume
+
+function paintLoco(ctx) {
+  // Cab.
+  const cab = shape.round(-470, -318, 146, 236, 6);
+  cel(ctx, cab, { fill: C.silver, shade: C.ash, depth: 10 });
+  const [wx, wy, ww, wh] = LOCO.window;
+  fill(ctx, shape.round(wx, wy, ww, wh, 8), C.paper);
+  ink(ctx, cab, LINE.big);
+  stroke(ctx, [[-466, -150], [-328, -150]], LINE.detail);
+  // Boiler, smokebox and frame.
+  shapeCel(ctx, shape.round(-480, -104, 440, 22, 6), { fill: C.charcoal, light: C.slate, depth: 4, line: LINE.prop });
+  const boiler = shape.round(-336, -214, 280, 114, 16);
+  cel(ctx, boiler, { fill: C.paper, shade: C.silver, depth: 14 });
+  ctx.save();
+  ctx.clip(boiler);
+  rect(ctx, -128, -220, 80, 130, C.silver);
+  for (const x of [-276, -212]) rect(ctx, x, -220, 8, 130, C.ink);
+  ctx.restore();
+  stroke(ctx, [[-128, -212], [-128, -102]], LINE.detail);
+  ink(ctx, boiler, LINE.big);
+  // Steam dome and whistle.
+  shapeCel(ctx, shape.round(-262, -244, 50, 40, 18), { fill: C.paper, shade: C.silver, depth: 6 });
+  shapeCel(ctx, shape.round(-312, -238, 12, 26, 3), { fill: C.silver, line: LINE.small });
+  // Smokestack: a silver funnel with a flared ink crown.
+  const sx = LOCO.stack;
+  shapeCel(ctx, shape.poly([[sx - 13, -210], [sx - 16, -284], [sx + 16, -284], [sx + 13, -210]]), { fill: C.silver, shade: C.ash, depth: 6 });
+  shapeCel(ctx, shape.poly([[sx - 16, -282], [sx - 34, -314], [sx + 34, -314], [sx + 16, -282]]), { fill: C.ink, light: C.slate, depth: 6, gap: 3, line: LINE.prop });
+  // Headlamp on the smokebox.
+  const [lx, ly] = LOCO.lamp;
+  shapeCel(ctx, shape.round(lx - 36, ly + 20, 26, 10, 2), { fill: C.silver, line: LINE.small });
+  shapeCel(ctx, shape.round(lx - 50, ly - 24, 50, 46, 7), { fill: C.silver, shade: C.ash, depth: 6 });
+  shapeCel(ctx, shape.round(lx - 42, ly - 34, 30, 12, 4), { fill: C.silver, line: LINE.small });
+  const lens = new Path2D();
+  lens.moveTo(lx, ly - 20);
+  lens.bezierCurveTo(lx + 15, ly - 20, lx + 15, ly + 18, lx, ly + 18);
+  lens.closePath();
+  shapeCel(ctx, lens, { fill: C.paper, line: LINE.small });
+  // Buffer beam and cowcatcher, sloping away under the ledge line.
+  shapeCel(ctx, shape.round(-74, -106, 24, 24, 4), { fill: C.silver, shade: C.ash, depth: 4, line: LINE.prop });
+  const pilot = shape.poly([[-70, -84], [-46, -84], [2, -6], [-70, -6]]);
+  cel(ctx, pilot, { fill: C.silver, shade: C.ash, depth: 6 });
+  ctx.save();
+  ctx.clip(pilot);
+  for (const x of [-52, -30, -8]) stroke(ctx, [[x - 30, -84], [x + 18, -6]], LINE.small);
+  ctx.restore();
+  ink(ctx, pilot);
+  // Cab roof.
+  shapeCel(ctx, shape.round(-484, -332, 174, 18, 7), { fill: C.charcoal, light: C.slate, depth: 4, gap: 2, line: LINE.prop });
+}
+
+function locoWheel(ctx, x, r, spin) {
+  const y = -2 - r;
+  dot(ctx, x, y, r + 2);
+  dot(ctx, x, y, r - 4, C.silver);
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.small;
+  ctx.beginPath();
+  for (let k = 0; k < 3; k++) {
+    const a = spin + (k * Math.PI) / 3;
+    ctx.moveTo(x + Math.cos(a) * (r - 4), y + Math.sin(a) * (r - 4));
+    ctx.lineTo(x - Math.cos(a) * (r - 4), y - Math.sin(a) * (r - 4));
+  }
+  ctx.stroke();
+  dot(ctx, x, y, r * 0.24);
+  dot(ctx, x, y, r * 0.1, C.paper);
+}
 
 class GhostTrain extends Chaser {
   smokeOrigins() {
-    return [[-150, -250]];
+    return [[LOCO.stack, -318]];
   }
 
-  smokeColor(p) {
-    return p.life < 0.5 ? C.silver : C.paper;
+  smokeColor() {
+    return SMOKE;
+  }
+
+  // The ghostly plume has a soft slate outline instead of the ink one, so
+  // this draws the smoke itself; the rest is Chaser.draw as it stands.
+  draw(ctx, g) {
+    drawSmoke(ctx, this.smoke, 2, () => SMOKE, { line: LINE.small, outline: C.slate });
+    ctx.save();
+    ctx.translate(this.bow, CONFIG.waterY + Math.sin(g.time * 9) * 1.5);
+    this.paint(ctx, g);
+    ctx.restore();
   }
 
   paint(ctx, g) {
     const t = g.time;
-    // Rails and sleepers.
-    ctx.fillStyle = C.charcoal;
-    line(ctx, C.ink, 2);
-    for (let x = -900 - ((this.wheel * 12) % 60); x < 60; x += 60) {
-      ctx.fillRect(x, -4, 34, 9);
-      ctx.strokeRect(x, -4, 34, 9);
+    // The rail it rides through the dark, ending under the nose.
+    const off = ((((g.camX ?? 0) + this.bow) % 64) + 64) % 64;
+    for (let x = 40 - off; x > -this.bow - 80; x -= 64) rect(ctx, x - 16, 3, 32, 8, C.charcoal);
+    rect(ctx, -this.bow - 80, -2, this.bow + 120, 6, C.slate);
+    rect(ctx, -this.bow - 80, -2, this.bow + 120, 2, C.ash);
+    // Wisps of mist streaming back from the wheels.
+    for (let i = 0; i < 6; i++) {
+      const k = (t * 1.6 + i / 6) % 1;
+      dot(ctx, -120 - k * 340 - (i % 2) * 60, -12 - (i % 3) * 10 - k * 14, 18 + k * 16, alpha(C.paper, 0.22 * (1 - k)));
     }
-    line(ctx, C.slate, 4);
+    // The lamp's light, thrown far ahead.
+    const [lx, ly] = LOCO.lamp;
+    ctx.fillStyle = alpha(C.paper, 0.2 + Math.sin(t * 7) * 0.02);
     ctx.beginPath();
-    ctx.moveTo(-900, -6);
-    ctx.lineTo(60, -6);
-    ctx.stroke();
-    // A ghostly halo behind the engine.
-    const glow = ctx.createRadialGradient(-200, -130, 40, -200, -130, 340);
-    glow.addColorStop(0, "rgba(248,246,240,0.18)");
-    glow.addColorStop(1, "rgba(248,246,240,0)");
-    ctx.fillStyle = glow;
-    ctx.fillRect(-560, -470, 720, 480);
-    ctx.save();
-    ctx.globalAlpha = 0.86 + Math.sin(t * 3) * 0.06;
-    const spr = cached("hh:train", 540, 320, paintTrain);
-    ctx.drawImage(spr.canvas, -500, -300, 540, 320);
-    ctx.restore();
-    captain(ctx, -360, -170, t, 1.1);
-    // Headlamp beam.
-    const beam = ctx.createLinearGradient(20, 0, 260, 0);
-    beam.addColorStop(0, "rgba(248,246,240,0.35)");
-    beam.addColorStop(1, "rgba(248,246,240,0)");
-    ctx.fillStyle = beam;
-    ctx.beginPath();
-    ctx.moveTo(10, -190);
-    ctx.lineTo(260, -250);
-    ctx.lineTo(260, -90);
-    ctx.lineTo(10, -170);
+    ctx.moveTo(lx + 8, ly - 16);
+    ctx.lineTo(lx + 440, ly - 100);
+    ctx.lineTo(lx + 440, ly + 100);
+    ctx.lineTo(lx + 8, ly + 14);
     ctx.closePath();
     ctx.fill();
-    // Wheels with spinning spokes.
-    for (const wx of [-400, -300, -170, -60]) {
-      ctx.save();
-      ctx.translate(wx, -28);
-      ctx.rotate(this.wheel);
-      ctx.beginPath();
-      ctx.arc(0, 0, 26, 0, TAU);
-      ctx.fillStyle = C.slate;
-      ctx.fill();
-      line(ctx, C.ink, 3);
-      ctx.stroke();
-      line(ctx, C.silver, 2.4);
-      ctx.beginPath();
-      for (let k = 0; k < 6; k++) {
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos((k * TAU) / 6) * 22, Math.sin((k * TAU) / 6) * 22);
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
-    line(ctx, C.ink, 5);
+    stamp(ctx, "hm:loco", 508, 350, 488, 340, 0, 0, paintLoco);
+    // The Captain in the cab window, seen over its sill.
+    const [wx, wy, ww, wh] = LOCO.window;
+    ctx.save();
     ctx.beginPath();
-    const crank = this.wheel;
-    ctx.moveTo(-170 + Math.cos(crank) * 14, -28 + Math.sin(crank) * 14);
-    ctx.lineTo(-60 + Math.cos(crank) * 14, -28 + Math.sin(crank) * 14);
-    ctx.stroke();
-    // Wispy tail trailing off the back.
-    ctx.fillStyle = "rgba(248,246,240,0.3)";
-    for (let i = 0; i < 5; i++) {
-      const wx = -520 - i * 50;
-      const wy = -120 + Math.sin(t * 4 + i) * 16;
-      ctx.beginPath();
-      ctx.ellipse(wx, wy, 40 - i * 6, 24 - i * 3, 0, 0, TAU);
-      ctx.fill();
-    }
+    ctx.rect(wx, wy, ww, wh);
+    ctx.clip();
+    captain(ctx, wx + ww / 2, wy + wh, t * ((g.bpm ?? 120) / 120), 1.1);
+    ctx.restore();
+    ink(ctx, shape.round(wx, wy, ww, wh, 8));
+    // Wheels and the coupling rod.
+    for (const [x, r] of LOCO.wheels) locoWheel(ctx, x, r, this.wheel);
+    const [[x0, r0], [x1]] = LOCO.wheels;
+    const px = Math.cos(this.wheel) * 15;
+    const py = -2 - r0 + Math.sin(this.wheel) * 15;
+    shapeCel(ctx, shape.round(x0 + px - 6, py - 5, x1 - x0 + 12, 10, 5), { fill: C.paper, line: LINE.small });
     if (this.tootT > 0) {
+      // The whistle: three rings of noise over the cab.
       const k = 1 - this.tootT / 0.7;
-      ctx.fillStyle = C.paper;
-      ctx.strokeStyle = C.ash;
+      ctx.strokeStyle = C.ink;
+      ctx.lineWidth = LINE.small;
+      ctx.lineCap = "round";
       for (let i = 0; i < 3; i++) {
         ctx.beginPath();
-        ctx.arc(-110 - i * 14, -310 - k * 40 - i * 10, 10 + k * 16, 0, TAU);
-        ctx.fill();
+        ctx.arc(-306, -240, 22 + i * 11 + k * 22, -2.4, -0.7);
         ctx.stroke();
       }
     }
   }
-}
-
-function paintTrain(c) {
-  c.translate(500, 300);
-  // Cab.
-  const cab = new Path2D();
-  cab.moveTo(-480, -60);
-  cab.lineTo(-480, -230);
-  cab.quadraticCurveTo(-400, -260, -300, -236);
-  cab.lineTo(-300, -60);
-  cab.closePath();
-  wash(c, cab, C.silver, C.ash, { dir: "right", strength: 0.7, x: -480, y: 0, w: 180, h: 1 });
-  roughStroke(c, cab, 3);
-  c.fillStyle = C.charcoal;
-  c.fillRect(-450, -200, 120, 80);
-  line(c, C.ink, 2);
-  c.strokeRect(-450, -200, 120, 80);
-  // Boiler.
-  const boiler = new Path2D();
-  boiler.moveTo(-300, -80);
-  boiler.lineTo(-300, -180);
-  boiler.lineTo(-10, -180);
-  boiler.quadraticCurveTo(14, -130, -10, -80);
-  boiler.closePath();
-  wash(c, boiler, C.paper, C.ash, { dir: "down", strength: 0.8, x: 0, y: -180, w: 1, h: 100 });
-  roughStroke(c, boiler, 3.2);
-  line(c, C.ash, 2);
-  for (const bx of [-240, -170, -100]) {
-    c.beginPath();
-    c.moveTo(bx, -180);
-    c.lineTo(bx, -80);
-    c.stroke();
-  }
-  // Smokestack, dome and bell.
-  const stack = new Path2D();
-  stack.moveTo(-170, -180);
-  stack.lineTo(-160, -250);
-  stack.lineTo(-184, -270);
-  stack.lineTo(-116, -270);
-  stack.lineTo(-140, -250);
-  stack.lineTo(-130, -180);
-  stack.closePath();
-  wash(c, stack, C.silver, C.slate, { dir: "right", strength: 0.6, x: -184, y: 0, w: 68, h: 1 });
-  roughStroke(c, stack, 2.6);
-  const dome = new Path2D();
-  dome.ellipse(-230, -180, 26, 22, 0, Math.PI, 0);
-  wash(c, dome, C.silver, C.slate, { dir: "right", strength: 0.6, x: -256, y: 0, w: 52, h: 1 });
-  roughStroke(c, dome, 2.4);
-  // Headlamp.
-  const lamp = new Path2D();
-  lamp.rect(-40, -224, 40, 34);
-  wash(c, lamp, C.silver, C.ash, { dir: "down", strength: 0.5, x: 0, y: -224, w: 1, h: 34 });
-  roughStroke(c, lamp, 2.4);
-  c.fillStyle = C.paper;
-  c.beginPath();
-  c.arc(-4, -207, 12, 0, TAU);
-  c.fill();
-  line(c, C.ink, 2);
-  c.stroke();
-  // Cowcatcher.
-  const cow = new Path2D();
-  cow.moveTo(-14, -80);
-  cow.lineTo(40, -14);
-  cow.lineTo(-14, -14);
-  cow.closePath();
-  wash(c, cow, C.ash, C.ink, { dir: "down", strength: 0.4, x: 0, y: -80, w: 1, h: 66 });
-  c.save();
-  c.clip(cow);
-  line(c, C.ink, 2);
-  for (let x = -14; x < 40; x += 10) {
-    c.beginPath();
-    c.moveTo(x, -80);
-    c.lineTo(x + 6, -14);
-    c.stroke();
-  }
-  c.restore();
-  roughStroke(c, cow, 2.4);
-  // Frame.
-  c.fillStyle = C.charcoal;
-  c.fillRect(-490, -64, 480, 18);
-  line(c, C.ink, 2.4);
-  c.strokeRect(-490, -64, 480, 18);
 }
 
 registerChaser("ghosttrain", GhostTrain);
@@ -1446,13 +1365,13 @@ export default {
   chaser: "ghosttrain",
   drawBackground,
   drawForeground,
-  skins: { ledge, block, crumble, hook, lift, beat, ghost },
+  skins: { ledge, block, crumble, hook, lift, beat, ghost, shelf, bar },
   decos: {
     candelabra: decoCandelabra,
     armor: decoArmor,
     clock: decoClock,
     pumpkin: decoPumpkin,
-    stack: decoTrunks,
+    stack: decoArmchair,
     shed: decoDoor,
     bat: decoBat,
   },

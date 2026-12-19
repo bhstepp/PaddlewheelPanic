@@ -4,17 +4,19 @@
 //
 // Dressing comes in two finishes, and neither may compete with the things
 // you can stand on or pick up:
-//   - Low pieces that sit on the deck (the coil, the cargo, a perched gull)
-//     and the dockhouse at the landing are drawn like the playfield: ink
-//     outline, flat fills, one shadow shape. They are mostly silver, with
-//     paper only as an accent, and the cargo is soft round shapes so it is
-//     never mistaken for a crate to jump on.
-//   - Tall pieces that stand in the band the hero's cap and body travel
-//     through (the lantern post, the life-ring post) are a step quieter,
-//     between the backdrop and the playfield: see QUIET.
+//   - Small pieces that sit on the deck (the coil, a perched gull) and the
+//     dockhouse at the landing are drawn like the playfield: ink outline,
+//     flat fills, one shadow shape. They are mostly silver, with paper only
+//     as an accent.
+//   - Pieces that stand in the band the hero's cap and body travel through
+//     (the lantern post, the life-ring post, the cargo) are a step quieter,
+//     between the backdrop and the playfield: see QUIET. The cargo is soft
+//     and slumped, a bale and tied sacks, never boxes or kegs: the game's
+//     crates and barrels are things to jump on, and dressing must not look
+//     like them.
 // A bird in the air belongs to the backdrop: see drawAirborne().
 import { PALETTE as C } from "../art/palette.js";
-import { LINE, cached, makeLayer, layerRes, shape, cel, shapeCel, ink, inkBehind, rope, shadowDir, tone } from "../art/ink.js";
+import { LINE, cached, makeLayer, layerRes, shape, cel, shapeCel, ink, inkBehind, rope, tone } from "../art/ink.js";
 import { gull } from "../art/scenery.js";
 
 const TAU = Math.PI * 2;
@@ -116,6 +118,7 @@ const AIR = {
   gone: 1.2, // seconds from take-off until nothing is left to see
   speed: 0.8, // how fast it recedes: 1 / (1 + speed * t) of its size after t seconds
   blend: 0.12, // seconds over which the gull's ink outline dissolves as it lifts off
+  gull: 1.5, // the flying gull's scale: as big as the perched one it takes over from
 };
 let air = null; // scratch layer: a fading bird must be one shape, or its parts show through each other
 
@@ -136,8 +139,8 @@ function drawAirborne(ctx, d, g, td) {
     return;
   }
   const flap = Math.sin(t * 16);
-  stamp(ctx, x, y, size, fade, (c) => gull(c, 0, 0, 1.15, flap, true));
-  if (t < AIR.blend) stamp(ctx, x, y, size, fade * (1 - t / AIR.blend), (c) => gull(c, 0, 0, 1.15, flap));
+  stamp(ctx, x, y, size, fade, (c) => gull(c, 0, 0, AIR.gull, flap, true));
+  if (t < AIR.blend) stamp(ctx, x, y, size, fade * (1 - t / AIR.blend), (c) => gull(c, 0, 0, AIR.gull, flap));
 }
 
 // Paint something centred on the scratch layer, then put it on screen at
@@ -314,73 +317,75 @@ function paintCoil(ctx) {
   ctx.fill(shape.oval(0, -21, 8.5, 2.6));
 }
 
-// --- cargo for the stack
+// --- cargo, in the quiet finish: soft, slumped shapes with no straight edge
+// and no paper on top, so nothing in it reads as a step
 
-// A cotton bale: a soft paper block with two dark straps.
-function bale(ctx, x, y, w, h) {
-  const p = shape.round(x, y, w, h, 13);
-  cel(ctx, p, { fill: C.paper, shade: C.silver, depth: 8 });
+// The burlap of the sacks: a step darker than the cotton of the bale.
+const SACK = { fill: tone(3.55), shade: tone(3.0) };
+
+// A cotton bale: a pillowy block, pinched where its two straps bind it.
+// (x0, y0) is its top left; it rests on y0 + h.
+function bale(ctx, x0, y0, w, h) {
+  const x1 = x0 + w;
+  const y1 = y0 + h;
+  const cy = y0 + h / 2;
+  const straps = [x0 + w * 0.3, x0 + w * 0.7];
+  const p = shape.smooth([
+    [x0 + 1, y0 + 1], [straps[0], y0 + 4], [(x0 + x1) / 2, y0 - 4], [straps[1], y0 + 4], [x1 - 1, y0 + 1],
+    [x1 + 3, cy], [x1 - 1, y1], [straps[1], y1], [straps[0], y1], [x0 + 1, y1], [x0 - 3, cy],
+  ]);
+  cel(ctx, p, { fill: QUIET.trim, shade: QUIET.trimShade, depth: 8 });
   ctx.save();
   ctx.clip(p);
-  ctx.fillStyle = C.ink;
-  for (const u of [0.28, 0.72]) ctx.fillRect(x + w * u - 2.5, y, 5, h);
+  ctx.strokeStyle = QUIET.dark;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  for (const sx of straps) {
+    ctx.moveTo(sx, y0 - 6);
+    ctx.quadraticCurveTo(sx - 2.5, cy, sx, y1 + 2);
+  }
+  ctx.stroke();
   ctx.restore();
-  ink(ctx, p);
+  ink(ctx, p, QUIET.line, QUIET.ink);
 }
 
-// A small keg standing on `base`.
-function keg(ctx, x, base, w, h) {
-  const top = base - h;
-  const p = new Path2D();
-  p.moveTo(x + 4, top + 3);
-  p.bezierCurveTo(x - 5, top + h * 0.35, x - 5, top + h * 0.65, x + 4, base);
-  p.lineTo(x + w - 4, base);
-  p.bezierCurveTo(x + w + 5, top + h * 0.65, x + w + 5, top + h * 0.35, x + w - 4, top + 3);
-  p.closePath();
-  cel(ctx, p, { fill: C.silver, shade: C.ash, bounds: [x - 3, top, w + 6, h], depth: w * 0.22 });
-  ctx.save();
-  ctx.clip(p);
-  ctx.fillStyle = C.ink;
-  ctx.fillRect(x - 8, top + h * 0.2, w + 16, 6);
-  ctx.fillRect(x - 8, top + h * 0.68, w + 16, 6);
-  ctx.restore();
-  ink(ctx, p);
-  shapeCel(ctx, shape.oval(x + w / 2, top + 3, w / 2 - 3, 4.5), { fill: C.paper, line: LINE.small });
+// A burlap sack tied at the neck, standing with its bottom centre at the
+// origin: `ht` tall to the top of the gathered tuft, `b` the half width of
+// its bottom. Rotate the context to lay it down.
+function sack(ctx, ht, b) {
+  const body = shape.smooth([
+    [-0.9 * b, 0], [0.9 * b, 0], [1.12 * b, -0.32 * ht], [0.72 * b, -0.68 * ht], [0.16 * b, -0.8 * ht],
+    [0.58 * b, -0.98 * ht], [0.04 * b, -1.04 * ht], [-0.5 * b, -0.98 * ht], [-0.16 * b, -0.8 * ht],
+    [-0.72 * b, -0.68 * ht], [-1.12 * b, -0.32 * ht],
+  ]);
+  cel(ctx, body, { fill: SACK.fill, shade: SACK.shade, depth: Math.max(5, b * 0.36) });
+  // One fold down the lit side of the belly.
+  line(ctx, [[-0.12 * b, -0.7 * ht], [-0.42 * b, -0.48 * ht], [-0.5 * b, -0.26 * ht]], LINE.thin, QUIET.ink);
+  ink(ctx, body, QUIET.line, QUIET.ink);
+  // The tie round the neck.
+  const tw = 0.78 * b;
+  shapeCel(ctx, shape.round(-tw / 2, -0.83 * ht, tw, 6, 3), { fill: QUIET.dark, line: LINE.thin, outline: QUIET.ink });
 }
 
-// A small plain crate: a silver box with its shadow side darker and a
-// crossed brace in line only.
-function smallCrate(ctx, x, y, s) {
-  const p = shape.round(x, y, s, s, 4);
-  ctx.fillStyle = C.silver;
-  ctx.fill(p);
-  ctx.save();
-  ctx.clip(p);
-  ctx.fillStyle = C.ash;
-  const [sx] = shadowDir(ctx);
-  ctx.fillRect(sx > 0 ? x + s - 8 : x, y, 8, s);
-  ctx.fillRect(x, y + s - 8, s, 8);
-  ctx.restore();
-  line(ctx, [[x + 9, y + 9], [x + s - 9, y + s - 9]]);
-  line(ctx, [[x + s - 9, y + 9], [x + 9, y + s - 9]]);
-  ink(ctx, p);
-}
-
-// Stacked cargo: a cotton bale with a small crate on it and two kegs.
-// Painted in a 150 x 130 box, standing on y = 124.
+// Cargo waiting on the dock: a cotton bale with a sack flopped across it,
+// and a fat sack slumped against its end. Painted in a 150 x 130 box,
+// standing on y = 124.
 function paintStack(ctx, flip) {
   if (flip) {
     ctx.translate(150, 0);
     ctx.scale(-1, 1);
   }
   const base = 124;
-  keg(ctx, 112, base, 30, 42);
-  keg(ctx, 82, base, 38, 54);
-  bale(ctx, 4, base - 40, 80, 40);
+  bale(ctx, 8, base - 44, 78, 44);
   ctx.save();
-  ctx.translate(40, base - 61);
-  ctx.rotate(-0.06);
-  smallCrate(ctx, -23, -23, 46);
+  ctx.translate(72, base - 55);
+  ctx.rotate(-Math.PI / 2 + 0.1);
+  sack(ctx, 52, 12);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(112, base);
+  ctx.rotate(-0.1);
+  sack(ctx, 60, 19);
   ctx.restore();
 }
 
@@ -432,7 +437,7 @@ function paintShed(ctx) {
 
   // Roof: one dark gable with a lit edge, on a paper eave board.
   const roof = shape.poly([[-22, -h + 2], [w / 2 - 4, -h - 76], [w + 22, -h + 2]]);
-  cel(ctx, roof, { fill: C.charcoal, light: C.slate, depth: 12, gap: 5 });
+  cel(ctx, roof, { fill: C.charcoal, light: C.slate, depth: 12, gap: 5, line: LINE.big });
   ink(ctx, roof, LINE.big);
   shapeCel(ctx, shape.round(-24, -h - 4, w + 48, 11, 4), { fill: C.paper, shade: C.silver, depth: 3.5 });
 }

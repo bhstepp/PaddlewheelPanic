@@ -18,11 +18,22 @@ const PI = Math.PI;
 
 // Line weights in hero units (pixels at scale 1).
 const OUT = 4;      // outline of the paper parts: face, shorts, shoes, cap
-const DETAIL = 2.6; // interior lines: mouth, buttons, cuffs
-const LEG = 6.5;
-const ARM = 6;
+const DETAIL = 2.6; // interior lines: mouth, cuffs
+const BUTTON = 2.4; // the buttons' outline
+const LEG = 5;
+const ARM = 4.5;
 const TAIL = 3.5;
 const HALO = 2.5;   // paper rim outside the silhouette
+
+// Proportions, after the 1928 model: a head a little smaller than the rig
+// was first drawn with (HEAD_K scales everything in head space), and long
+// hose legs (LIFT raises the pelvis of every upright pose).
+const HEAD_K = 0.93;
+const LIFT = 7;
+const ANKLE = 16; // sole to the middle of the shoe's cuff, where the leg ends
+// Line widths are given at scale 1; inside the scaled head they are divided
+// back by HEAD_K so every outline keeps its weight.
+let lw = 1;
 
 // Ground covered by one step (half a run cycle), in hero units: a foot
 // lands every HERO_STRIDE * scale pixels he runs.
@@ -180,7 +191,7 @@ function drawFaded(ctx, s) {
 //   hand*           hand positions
 function rigBase() {
   return {
-    px: 0, py: -48, lean: 0.08, sq: 1, stretch: 1,
+    px: 0, py: -48 - LIFT, lean: 0.08, sq: 1, stretch: 1,
     hip: null, waist: WAIST, deck: false,
     head: null, tilt: 0,
     capAt: CAP_AT, capUp: 0, capTilt: 0, capSq: 1,
@@ -198,13 +209,19 @@ function rigBase() {
     capHand: false,   // the far hand is drawn last, on top of the cap
     handsOver: false, // both hands are drawn last, on top of the head and cap
     rim: true,        // set by paint: the paper halo is on
-    shadowX: 2, shadowW: 27,
+    shadowX: 2, shadowW: 25,
   };
 }
 
-const EAR_A = { x: -25, y: -9 };  // at the back of the head
-const EAR_B = { x: -6, y: -31 };  // on top, behind the cap
-const CAP_AT = { x: -4, y: -23 }; // where the cap sits on the head
+// Face features in head space: eyes [x, y, rx, ry] and the nose.
+const EYE_A = [8.4, -7.4, 4.6, 8.6];  // the near eye
+const EYE_B = [18.8, -8.4, 4.2, 8.1]; // the far eye
+const NOSE = { x: 46, y: -13.5, rx: 12, ry: 6.8, a: -0.32 };
+const EAR_A = { x: -27, y: -7 };  // at the back of the head
+const EAR_B = { x: -36.5, y: -44 }; // the far ear: up behind the back of the cap
+const CAP_AT = { x: -5, y: -19 }; // where the cap sits on the head
+const CAP_ROT = -0.6;             // the cap is worn tipped well back
+const VISOR = { x: 8.1, y: -1, a: 0.3 }; // root and angle of the visor, in cap space
 const TORSO_BASE = -24;           // the torso's flat base, in pelvis space
 const WAIST = { x: 0, y: TORSO_BASE };
 
@@ -230,8 +247,8 @@ function finish(r) {
   r.shB = chest(-5, up(-38));
   r.hipF = hips(8, -5);
   r.hipB = hips(-6, -5);
-  r.tailRoot = hips(-22, -9);
-  if (!r.head) r.head = chest(6, up(-72));
+  r.tailRoot = hips(-20, -9);
+  if (!r.head) r.head = chest(6, up(-70));
   return r;
 }
 
@@ -259,7 +276,7 @@ const STANCE = 0.72;
 const RUN_PITCH = [[0, -0.36], [0.14, 0], [0.42, 0], [STANCE, 0.62], [1.04, 0.95], [1.5, 0.28], [1.82, -0.42], [2, -0.36]];
 const SHOE_TOE = 25; // sole length ahead of the foot point
 const SHOE_HEEL = 8; // and behind it
-const LEG_LEN = 37;  // hip to ankle, standing
+const LEG_LEN = 37 + LIFT; // hip to ankle, standing
 const ARM_LEN = 40;  // shoulder to wrist along a bent arm
 const SWING_TUCK = 24; // how far he can sink by pulling his knees up on a hook
 
@@ -290,8 +307,8 @@ function runFoot(a, x0) {
 // Knee of a leg that must keep its length: the further the ankle comes in
 // toward the hip, the more the hose bows out, forward and a little down.
 function knee(hip, foot) {
-  const ax = foot.x + Math.sin(foot.a) * 17 - hip.x;
-  const ay = foot.y - Math.cos(foot.a) * 17 - hip.y;
+  const ax = foot.x + Math.sin(foot.a) * ANKLE - hip.x;
+  const ay = foot.y - Math.cos(foot.a) * ANKLE - hip.y;
   const d = Math.hypot(ax, ay) || 1;
   const bow = 2.5 + Math.sqrt(Math.max(0, 3 * (LEG_LEN * LEG_LEN - d * d))) / 2;
   // The side of the leg that faces forward.
@@ -321,12 +338,12 @@ function elbow(sh, hand) {
 // of one of them. Puts the hand `out` beyond that gap, the forearm turned a
 // little more upright, and bows the hose so it passes through the gap
 // (call after finish).
-const BROW_GAP = { x: 32, y: -24 }; // in head space
+const BROW_GAP = { x: 34.5, y: -27.5 }; // in head space, before HEAD_K
 function armUp(r, out, turn = -0.3) {
   const c = Math.cos(r.tilt);
   const s = Math.sin(r.tilt);
-  const gx = r.head.x + BROW_GAP.x * c - BROW_GAP.y * s;
-  const gy = r.head.y + BROW_GAP.x * s + BROW_GAP.y * c;
+  const gx = r.head.x + HEAD_K * (BROW_GAP.x * c - BROW_GAP.y * s);
+  const gy = r.head.y + HEAD_K * (BROW_GAP.x * s + BROW_GAP.y * c);
   const dx = gx - r.shF.x;
   const dy = gy - r.shF.y;
   const d = Math.hypot(dx, dy) || 1;
@@ -358,7 +375,7 @@ const POSES = {
     // Squash as the weight comes down, stretch into the air.
     r.sq = dash ? 1 : 1 - 0.055 * Math.cos(w - 0.5 * PI);
     r.px = 3 + 3 * dash;
-    r.py = -47 + bob;
+    r.py = -47 - LIFT + bob;
     r.lean = 0.22 + 0.06 * fast + 0.16 * dash + 0.035 * Math.sin(w - 0.3 * PI);
     r.tilt = 0.02 + 0.045 * Math.cos(w - 0.9 * PI) - 0.05 * dash;
     r.capUp = 2.2 * Math.max(0, Math.cos(w - 0.1 * PI));
@@ -448,9 +465,9 @@ const POSES = {
     const w = Math.sin(t * 22);
     r.lean = -0.05;
     r.tilt = 0.12;
-    r.footF = { x: 15, y: 2 + w * 4, a: 0.3 + w * 0.12 };
+    r.footF = { x: 17, y: 2 + w * 4, a: 0.3 + w * 0.12 };
     r.kneeF = { x: 8, y: 0 };
-    r.footB = { x: -15, y: 0 - w * 4, a: 0.45 - w * 0.12 };
+    r.footB = { x: -18, y: 0 - w * 4, a: 0.45 - w * 0.12 };
     r.kneeB = { x: -8, y: 0 };
     finish(r);
     armUp(r, 36 + w * 4);
@@ -460,7 +477,7 @@ const POSES = {
     r.tailLen = 44;
     r.tailWave = 0.12 * w;
     r.capUp = 3 + w;
-    r.capTilt = -0.05;
+    r.capTilt = 0;
     return r;
   },
 
@@ -476,12 +493,12 @@ const POSES = {
     const hook = s.reach ? hookAt(s, s.squash ?? 1) : { x: 24, y: -216 };
     const up = -hook.y;
     const over = clamp01(1 - (Math.abs(hook.x) - 20) / 45); // 1: right above him
-    const tuck = Math.min(SWING_TUCK, Math.max(0, 202 - up)) * over;
+    const tuck = Math.min(SWING_TUCK, Math.max(0, 205 - up)) * over;
     const k = tuck / SWING_TUCK;
     // He does not lean into a hook that is close in front of his face.
     const near = clamp01((150 - Math.hypot(hook.x, up - 86)) / 50) * clamp01(hook.x / 40);
     const rope = 0.55 * Math.max(-1, Math.min(1, Math.atan2(hook.x, up))) * (1 - 0.75 * near);
-    r.py = -48 + tuck;
+    r.py = -48 - LIFT + tuck;
     r.lean = -0.06 + rope;
     r.tilt = -0.2 + rope * 0.8 + 0.3 * near;
     finish(r);
@@ -518,7 +535,7 @@ const POSES = {
     const r = rigBase();
     const k = Math.sin(t * TAU); // one cycle per second at 120 bpm half-time
     const hop = -Math.max(0, Math.sin(t * TAU * 2)) * 8 - beat * 3;
-    r.py = -48 + hop;
+    r.py = -48 - LIFT + hop;
     r.lean = k * 0.1;
     r.tilt = k * 0.12;
     r.footF = k > 0 ? { x: 26, y: -20 + hop * 0.5, a: -0.35 } : { x: 9, y: 0, a: 0 };
@@ -532,7 +549,7 @@ const POSES = {
     r.tailAng = 0.3 + k * 0.2;
     r.tailWave = 0.1 * Math.sin(t * TAU * 2);
     r.capUp = Math.max(0, -hop) * 0.25;
-    r.shadowW = 27 + hop * 0.5;
+    r.shadowW = 25 + hop * 0.5;
     return r;
   },
 
@@ -551,8 +568,8 @@ const POSES = {
     r.elbowB = { x: 0, y: 6 };
     r.tailAng = -0.3;
     r.tailWave = 0.04 * w;
-    r.capUp = 7;
-    r.capTilt = -0.22;
+    r.capUp = 5;
+    r.capTilt = -0.1;
     r.face = "shock";
     return r;
   },
@@ -573,7 +590,7 @@ const POSES = {
     r.tailAng = 0.6;
     r.tailWave = 0.14 * w;
     r.capUp = 5 + w;
-    r.capTilt = -0.12;
+    r.capTilt = -0.05;
     r.face = "shock";
     return r;
   },
@@ -581,7 +598,7 @@ const POSES = {
   stand(s, t) {
     const r = rigBase();
     const breathe = Math.sin(t * 3) * 1.5;
-    r.py = -48 + breathe;
+    r.py = -48 - LIFT + breathe;
     r.footF = { x: 11, y: 0, a: 0 };
     r.footB = { x: -9, y: 0, a: 0 };
     // Ready stance: one fist up in front, the other behind his back.
@@ -620,7 +637,7 @@ const POSES = {
     r.tilt = -0.16;
     r.earA = r.earB = { x: -19.7, y: -14.8 };
     r.capAt = { x: -24.5, y: 4.5 };
-    r.capTilt = -0.74 + 0.02 * w;
+    r.capTilt = -0.46 + 0.02 * w;
     r.capSq = 0.78;
     r.capRim = true;
     finish(r);
@@ -636,7 +653,7 @@ const POSES = {
     // take in the cap's lower corner. The near arm stays out of sight
     // behind him.
     r.shB = { x: -72, y: -10 };
-    r.handB = { x: -104, y: -8 + w * 0.5 };
+    r.handB = { x: -103.5, y: -9 + w * 0.5 };
     r.elbowB = { x: 0, y: 1.5 };
     r.capHand = true;
     r.shF = r.handF = { x: -57.5, y: -16 };
@@ -656,7 +673,7 @@ const POSES = {
     const r = rigBase();
     const w = Math.sin(t * 40);
     r.sq = 1.08;
-    r.py = -58;
+    r.py = -58 - LIFT;
     r.lean = -0.03;
     r.tilt = 0.17;
     r.footF = { x: 3, y: -13, a: 0.6 };
@@ -666,13 +683,13 @@ const POSES = {
     finish(r);
     armUp(r, 30 + w, -0.36);
     r.handB = { x: -47, y: -172 - w };
-    r.elbowB = { x: -8, y: 8 };
-    r.tailAng = 1.5;
+    r.elbowB = { x: -11, y: 3 };
+    r.tailAng = 1.15;
     r.tailLen = 48;
     r.tailWave = 0.1 * w;
     r.tailCurl = 0.5;
     r.capUp = 10 + w;
-    r.capTilt = -0.16;
+    r.capTilt = -0.06;
     return r;
   },
 };
@@ -687,17 +704,17 @@ function parts() {
 
   // Big round shoe. Origin: the sole under the ankle; the toe points +x.
   const shoe = new Path2D();
-  shoe.moveTo(-8, 0);
-  shoe.bezierCurveTo(-14, 0, -15, -9, -12, -14);
-  shoe.bezierCurveTo(-10, -19, -4, -21, 2, -20);
-  shoe.bezierCurveTo(6, -19, 9, -18, 12, -19);
-  shoe.bezierCurveTo(17, -26, 31, -26, 34, -15);
-  shoe.bezierCurveTo(37, -6, 32, 0, 24, 0);
-  shoe.quadraticCurveTo(8, 1.5, -8, 0);
+  shoe.moveTo(-7, 0);
+  shoe.bezierCurveTo(-13, 0, -14, -8, -11.5, -12);
+  shoe.bezierCurveTo(-9.5, -16, -4, -18, 1, -17.5);
+  shoe.bezierCurveTo(5, -17, 8, -16.5, 11, -17.5);
+  shoe.bezierCurveTo(16, -22.5, 29.5, -22.5, 32.5, -13.5);
+  shoe.bezierCurveTo(34.5, -6.5, 31.5, -1.5, 25, -1.2);
+  shoe.quadraticCurveTo(9, 1.5, -7, 0);
   shoe.closePath();
   P.shoe = shoe;
   const cuff = new Path2D();
-  cuff.ellipse(-2, -19.5, 7.6, 3.5, -0.08, 0, TAU);
+  cuff.ellipse(-1.5, -17, 7.2, 3.3, -0.08, 0, TAU);
   P.cuff = cuff;
 
   // Bare mitten hand. Origin: the wrist; the fingers point +x, thumb up.
@@ -710,24 +727,26 @@ function parts() {
   // Pear-shaped torso and the shorts. Origin: the pelvis.
   const torso = new Path2D();
   torso.moveTo(0, -58);
-  torso.bezierCurveTo(14, -58, 20.5, -40, 20.5, -24);
-  torso.lineTo(-20.5, -24);
-  torso.bezierCurveTo(-20.5, -40, -14, -58, 0, -58);
+  torso.bezierCurveTo(12.5, -58, 18.5, -40, 18.5, -24);
+  torso.lineTo(-18.5, -24);
+  torso.bezierCurveTo(-18.5, -40, -12.5, -58, 0, -58);
   torso.closePath();
   P.torso = torso;
   const shorts = new Path2D();
-  shorts.moveTo(-20.5, -27);
-  shorts.bezierCurveTo(-9, -31.5, 10, -31.5, 21.5, -27);
-  shorts.bezierCurveTo(29.5, -17, 28, -3, 20, 1.5);
-  shorts.bezierCurveTo(15, 4.5, 7, 4.5, 1.5, 0.5);
-  shorts.bezierCurveTo(-4, 4.5, -12, 4.5, -17, 1.5);
-  shorts.bezierCurveTo(-26, -3, -29, -17, -20.5, -27);
+  shorts.moveTo(-18.5, -27);
+  shorts.bezierCurveTo(-8, -31.5, 9, -31.5, 19.5, -27);
+  shorts.bezierCurveTo(26.5, -17.5, 25.5, -3, 18.5, 1.5);
+  shorts.bezierCurveTo(14, 4.5, 6.5, 4.5, 1.5, 2.5);
+  shorts.bezierCurveTo(-3.5, 4.5, -11, 4.5, -15.5, 1.5);
+  shorts.bezierCurveTo(-24, -3, -26.5, -17.5, -18.5, -27);
   shorts.closePath();
   P.shorts = shorts;
   const buttons = new Path2D();
-  for (const [x, y] of [[4.5, -16.5], [16.5, -15.5]]) {
-    buttons.moveTo(x + 4.3, y);
-    buttons.ellipse(x, y, 4.3, 5.5, 0.1, 0, TAU);
+  // Two big oval buttons, half a button apart, the front one lower down
+  // the curve of the belly.
+  for (const [x, y] of [[-2.5, -18.8], [14.8, -13.6]]) {
+    buttons.moveTo(x + 5 * Math.cos(0.25), y + 5 * Math.sin(0.25));
+    buttons.ellipse(x, y, 5, 4.4, 0.25, 0, TAU);
   }
   P.buttons = buttons;
 
@@ -735,67 +754,90 @@ function parts() {
   // radius 26; the white face fills its front half and only the snout and
   // the cheek break the silhouette.
   const mask = new Path2D();
-  mask.moveTo(2, 24);
-  mask.bezierCurveTo(-6, 21.5, -10, 12, -7, 2);        // back edge of the face
-  mask.bezierCurveTo(-5, -10, 0, -20, 8, -22);         // up over the near eye
-  mask.bezierCurveTo(12, -23, 14, -20, 15, -18);       // dip between the eyes
-  mask.bezierCurveTo(17, -24, 23, -24, 24, -16);       // over the far eye
-  mask.bezierCurveTo(30, -12.5, 36, -12.5, 42, -14.5); // short snout, tilted up
-  mask.bezierCurveTo(50, -16.5, 52, -8.5, 45, -6.5);   // round tip under the nose
-  mask.bezierCurveTo(40, -5.5, 36, -3.5, 34, -1.5);    // underside of the snout
-  mask.bezierCurveTo(30, 9.5, 21.5, 18, 13, 22);       // jaw, following the head circle
-  mask.bezierCurveTo(9, 24, 5, 24, 2, 24);             // chin
+  mask.moveTo(4, 27);                                        // chin
+  mask.bezierCurveTo(-4, 26.5, -10, 19.5, -10, 9);           // back of the jaw
+  mask.bezierCurveTo(-10, 2, -9, -4, -7.5, -8);              // round cheek
+  mask.bezierCurveTo(-5, -15, 1, -20, 8, -20);               // up over the near eye
+  mask.bezierCurveTo(12, -20, 13.8, -17.5, 14.6, -15.5);     // dip between the eyes
+  mask.bezierCurveTo(16.5, -20.5, 22.5, -20.5, 24.4, -15.5); // over the far eye
+  mask.bezierCurveTo(28.5, -14, 33.5, -13.5, 38.5, -15);     // the snout, turned up
+  mask.bezierCurveTo(45, -17, 49.5, -9, 44, -6.2);           // its end, under the nose
+  mask.bezierCurveTo(40.5, -4.8, 38, -3.6, 37, -2);          // underside of the snout
+  mask.bezierCurveTo(35.5, 10.5, 27.5, 24.5, 15, 26.5);      // big round lower jaw
+  mask.bezierCurveTo(11, 27.5, 7, 27.6, 4, 27);              // chin
   mask.closePath();
   P.mask = mask;
 
   // Pie-cut eyes: tall ovals, set high and close, a wedge sliced out of the
   // upper front of each.
-  const pie = (cx, cy, rx, ry) => {
+  const pie = ([cx, cy, rx, ry]) => {
     const p = new Path2D();
     p.moveTo(cx + 0.6, cy - ry * 0.08);
     p.ellipse(cx, cy, rx, ry, 0, -0.72, -1.8 + TAU);
     p.closePath();
     return p;
   };
-  P.eyeA = pie(8.8, -9.6, 5, 9.4);
-  P.eyeB = pie(19.6, -10.8, 4.5, 8.9);
+  P.eyeA = pie(EYE_A);
+  P.eyeB = pie(EYE_B);
 
-  // The big open grin from the 1928 film: deep mouth with a tongue.
+  // The big open grin from the 1928 film: a deep mouth with a tongue, under
+  // a smile line that curls up into the round cheek.
   const grin = new Path2D();
-  grin.moveTo(35, -1);
-  grin.bezierCurveTo(35, 14, 27, 22, 19, 21);
-  grin.bezierCurveTo(13, 20, 11, 14, 11.5, 10);
-  grin.bezierCurveTo(20, 10, 30, 6, 35, -1);
+  // At the front it opens right to the outline, and the white lower jaw
+  // starts a little way back with a blunt end.
+  grin.moveTo(37, -2);
+  grin.bezierCurveTo(37.2, 4, 36.4, 8.5, 34.6, 11.6);
+  grin.bezierCurveTo(30, 12, 25.5, 18.4, 18, 18.6);
+  grin.bezierCurveTo(11.5, 18.6, 8, 13.5, 8.5, 6.5);
+  grin.bezierCurveTo(18.5, 8, 30.5, 5, 37, -2);
   grin.closePath();
   P.grin = grin;
 
-  // Big oval nose on the end of the snout.
+  // Big black oval nose on the end of the snout, tipped up with it.
   const nose = new Path2D();
-  nose.ellipse(47, -13, 9, 7, -0.15, 0, TAU);
+  nose.ellipse(NOSE.x, NOSE.y, NOSE.rx, NOSE.ry, NOSE.a, 0, TAU);
   P.nose = nose;
 
-  // Tall white pilot's cap. Origin: the middle of its base.
+  // Tall white pilot's cap, worn tipped well back (drawCap turns it).
+  // Origin: the middle of its base, on his head. The crown is a soft block
+  // that rises along -y: straight sides that widen a little, and a flat top
+  // with small round corners.
   const crown = new Path2D();
-  crown.moveTo(-12, 1);
-  crown.lineTo(-11, -31);
-  crown.bezierCurveTo(-11, -38, -7, -40.5, 0.3, -40.5);
-  crown.bezierCurveTo(7.6, -40.5, 11.6, -38, 11.6, -31);
-  crown.lineTo(12, 1);
+  crown.moveTo(-10, 2);
+  crown.lineTo(-12.8, -33);
+  crown.bezierCurveTo(-13, -36, -10.5, -38.5, -7.5, -38.5);
+  crown.lineTo(7.5, -38.5);
+  crown.bezierCurveTo(10.5, -38.5, 13, -36, 12.8, -33);
+  crown.lineTo(10, 2);
   crown.closePath();
   P.crown = crown;
+  // The black band round its base swells into a round dome at the front,
+  // over the root of the visor (it is drawn after the visor).
   const band = new Path2D();
-  band.moveTo(-12.2, -7.5);
-  band.quadraticCurveTo(0, -4, 12.2, -7.5);
-  band.lineTo(12.2, 0);
-  band.quadraticCurveTo(0, 5.5, -12.2, 0);
+  band.moveTo(-12.8, -5.5);
+  band.bezierCurveTo(-8, -9.5, -3, -11, 0, -12.5);
+  band.bezierCurveTo(2, -20, 13, -23, 17.5, -15.5);
+  band.bezierCurveTo(19.5, -12, 17, -6.5, 13.6, -4.4);
+  band.bezierCurveTo(11, -2.4, 8.6, 1.8, 7.8, 5.3);
+  band.quadraticCurveTo(0, 6.5, -12.2, 2);
+  band.bezierCurveTo(-14, 0.5, -14, -3.5, -12.8, -5.5);
   band.closePath();
   P.band = band;
-  const bill = new Path2D();
-  bill.moveTo(7, -6);
-  bill.bezierCurveTo(16, -8.5, 27, -4, 28.5, 1.5);
-  bill.bezierCurveTo(24, 5.5, 14, 4.6, 8, 2.5);
-  bill.closePath();
-  P.bill = bill;
+  // The visor: a slim white bill with a round tip, built along its own axis.
+  // It comes out from under the dome, lies along the top of the face and
+  // points forward and a little up.
+  const at = (x0, y0, a, pts) => pts.map(([u, v]) => [x0 + u * Math.cos(a) - v * Math.sin(a), y0 + u * Math.sin(a) + v * Math.cos(a)]);
+  const [v0, v1, v2, v3, v4, v5, v6, v7, v8, v9] = at(VISOR.x, VISOR.y, VISOR.a, [
+    [-2, -4.2], [4, -5.1], [10.5, -5.2], [16.5, -4.4],
+    [22, -3.2], [22.5, 5.3], [16.5, 5.1], [10.5, 5.1], [4, 5.2], [-1, 4.6],
+  ]);
+  const visor = new Path2D();
+  visor.moveTo(...v0);
+  visor.bezierCurveTo(...v1, ...v2, ...v3);
+  visor.bezierCurveTo(...v4, ...v5, ...v6);
+  visor.bezierCurveTo(...v7, ...v8, ...v9);
+  visor.closePath();
+  P.visor = visor;
 
   return (PARTS = P);
 }
@@ -806,7 +848,7 @@ function parts() {
 // A solid ink mass with no outline of its own.
 function mass(ctx, path, halo) {
   if (halo) {
-    ctx.lineWidth = 2 * HALO;
+    ctx.lineWidth = 2 * HALO * lw;
     ctx.stroke(path);
   } else {
     ctx.fillStyle = C.ink;
@@ -817,13 +859,13 @@ function mass(ctx, path, halo) {
 // A paper part: flat fill, one crisp shadow on the lower right, ink outline.
 function light(ctx, path, halo, depth) {
   if (halo) {
-    ctx.lineWidth = OUT + 2 * HALO;
+    ctx.lineWidth = (OUT + 2 * HALO) * lw;
     ctx.stroke(path);
     return;
   }
   cel(ctx, path, { fill: C.paper, shade: depth ? C.silver : null, depth });
   ctx.strokeStyle = C.ink;
-  ctx.lineWidth = OUT;
+  ctx.lineWidth = OUT * lw;
   ctx.stroke(path);
 }
 
@@ -839,7 +881,7 @@ function hose(ctx, a, b, bend, width, halo) {
 
 // Where the leg meets the shoe: the middle of the cuff.
 function ankle(foot) {
-  return { x: foot.x + Math.sin(foot.a) * 17, y: foot.y - Math.cos(foot.a) * 17 };
+  return { x: foot.x + Math.sin(foot.a) * ANKLE, y: foot.y - Math.cos(foot.a) * ANKLE };
 }
 
 function drawShoe(ctx, foot, halo) {
@@ -919,12 +961,8 @@ function drawBody(ctx, r, halo) {
   ctx.rotate(r.hip ?? r.lean);
   light(ctx, P.shorts, halo, 6);
   if (!halo) {
-    // Crease between the legs and two oval buttons on the front.
-    ctx.lineWidth = DETAIL;
-    ctx.beginPath();
-    ctx.moveTo(1.5, 0.5);
-    ctx.quadraticCurveTo(0.8, -3, 1.2, -6.5);
-    ctx.stroke();
+    // Two oval buttons on the front.
+    ctx.lineWidth = BUTTON;
     ctx.stroke(P.buttons);
   }
   ctx.restore();
@@ -999,16 +1037,23 @@ function drawCap(ctx, r, halo) {
   const P = parts();
   ctx.save();
   ctx.translate(r.capAt.x, r.capAt.y);
-  ctx.rotate(-0.32 + r.capTilt);
+  ctx.rotate(CAP_ROT + r.capTilt);
   ctx.translate(0, -r.capUp);
+  // A squashed cap (lying back in the slide) keeps a full-width visor: the
+  // squash would leave it a white sliver.
+  ctx.save();
   ctx.scale(1, r.capSq);
   light(ctx, P.crown, halo, 7.5);
+  ctx.restore();
+  if (r.bill) light(ctx, P.visor, halo, 0);
+  ctx.scale(1, r.capSq);
   mass(ctx, P.band, halo);
-  if (r.bill) mass(ctx, P.bill, halo);
   ctx.restore();
 }
 
-// Outline of the cranium and both ears, as the current path.
+// Outline of the cranium and both ears, as the current path. The cranium
+// has a low brow in front, under the cap's visor: whatever shows between
+// the visor and the face is black head, never a sliver of the paper rim.
 function skull(ctx, r) {
   ctx.beginPath();
   ctx.arc(r.earA.x, r.earA.y, 15.5, 0, TAU);
@@ -1016,6 +1061,8 @@ function skull(ctx, r) {
   ctx.arc(r.earB.x, r.earB.y, 15.5, 0, TAU);
   ctx.moveTo(26, 0);
   ctx.arc(0, 0, 26, 0, TAU);
+  ctx.moveTo(25, -21);
+  ctx.ellipse(14, -21.5, 11, 5.5, -0.12, 0, TAU);
 }
 
 function drawHead(ctx, r, s, t, halo) {
@@ -1023,22 +1070,25 @@ function drawHead(ctx, r, s, t, halo) {
   ctx.save();
   ctx.translate(r.head.x, r.head.y);
   ctx.rotate(r.tilt);
+  ctx.scale(HEAD_K, HEAD_K);
+  lw = 1 / HEAD_K;
 
   // Big round ears and the cranium: one ink mass.
   skull(ctx, r);
   if (halo) {
-    ctx.lineWidth = 2 * HALO;
+    ctx.lineWidth = 2 * HALO * lw;
     ctx.stroke();
-    ctx.lineWidth = 2 * OUT + 2 * HALO;
+    ctx.lineWidth = (2 * OUT + 2 * HALO) * lw;
     ctx.stroke(P.mask);
     if (r.face === "grin" && !(s.whistle > 0)) {
-      ctx.lineWidth = DETAIL + 2 * HALO;
+      ctx.lineWidth = (DETAIL + 2 * HALO) * lw;
       ctx.stroke(P.grin);
     }
-    ctx.lineWidth = 2 * HALO;
+    ctx.lineWidth = 2 * HALO * lw;
     ctx.stroke(P.nose);
     drawCap(ctx, r, true);
     ctx.restore();
+    lw = 1;
     return;
   }
   ctx.fillStyle = C.ink;
@@ -1048,14 +1098,14 @@ function drawHead(ctx, r, s, t, halo) {
   // so it never melts into it.
   if (r.rim) {
     ctx.strokeStyle = C.paper;
-    ctx.lineWidth = 2 * HALO;
+    ctx.lineWidth = 2 * HALO * lw;
     ctx.stroke(P.nose);
   }
 
   // Face mask: stroked from behind, so the 4 px outline sits outside the
   // white and only shows where the face breaks the silhouette.
   ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 2 * OUT;
+  ctx.lineWidth = 2 * OUT * lw;
   ctx.stroke(P.mask);
   ctx.fillStyle = C.paper;
   ctx.fill(P.mask);
@@ -1066,24 +1116,24 @@ function drawHead(ctx, r, s, t, halo) {
   // Eyes.
   ctx.fillStyle = C.ink;
   if (shock) {
-    // Wide open, with pin pupils.
-    ctx.lineWidth = 3;
-    for (const [ex, ey, rx, ry] of [[8.8, -9.6, 5, 9.4], [19.6, -10.8, 4.5, 8.9]]) {
+    // Wide open: a clear ring round a small pupil in its middle.
+    ctx.lineWidth = DETAIL * lw;
+    for (const [ex, ey, rx, ry] of [EYE_A, EYE_B]) {
       ctx.beginPath();
-      ctx.ellipse(ex, ey, rx - 0.6, ry - 1, 0, 0, TAU);
+      ctx.ellipse(ex, ey + 0.8, rx, ry - 0.6, 0, 0, TAU);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(ex + 1, ey + 1.6, 2.5, 0, TAU);
+      ctx.ellipse(ex, ey + 0.8, 1.7, 2.4, 0, 0, TAU);
       ctx.fill();
     }
   } else if (((t * 0.7 + 1.3) % 3.1) < 0.09) {
     // Blink.
-    ctx.lineWidth = DETAIL;
+    ctx.lineWidth = DETAIL * lw;
     ctx.beginPath();
-    ctx.moveTo(4.5, -8);
-    ctx.quadraticCurveTo(9, -3.5, 13.2, -8);
-    ctx.moveTo(15.8, -9);
-    ctx.quadraticCurveTo(19.6, -4.5, 23.4, -9);
+    ctx.moveTo(4, -6.5);
+    ctx.quadraticCurveTo(8.4, -2, 12.8, -6.5);
+    ctx.moveTo(14.8, -7.5);
+    ctx.quadraticCurveTo(18.8, -3, 22.8, -7.5);
     ctx.stroke();
   } else {
     ctx.fill(P.eyeA);
@@ -1092,22 +1142,22 @@ function drawHead(ctx, r, s, t, halo) {
 
   // Mouth and cheek. The smile ends in a short upturned hook at the back
   // corner of the mouth, which suggests the round cheek.
-  ctx.lineWidth = DETAIL;
+  ctx.lineWidth = DETAIL * lw;
   const cheek = () => {
     ctx.beginPath();
-    ctx.moveTo(11.5, 10);
-    ctx.quadraticCurveTo(7, 9, 7.5, 4);
+    ctx.moveTo(8.5, 6.5);
+    ctx.quadraticCurveTo(2.6, 6, 3.2, 0.2);
     ctx.stroke();
   };
   if (whistle > 0) {
     // Puckered lips pushed out under the snout, and the crease of a
     // puffed-out cheek behind them.
     ctx.beginPath();
-    ctx.ellipse(34.5, 3.6, 6, 5.4, -0.2, 0, TAU);
+    ctx.ellipse(37, 3, 6, 5.4, -0.2, 0, TAU);
     ctx.fill();
     ctx.fillStyle = C.paper;
     ctx.beginPath();
-    ctx.ellipse(36.2, 3.9, 2.3, 2, -0.2, 0, TAU);
+    ctx.ellipse(38.7, 3.3, 2.3, 2, -0.2, 0, TAU);
     ctx.fill();
     ctx.beginPath();
     ctx.moveTo(24.5, -1.5);
@@ -1116,13 +1166,13 @@ function drawHead(ctx, r, s, t, halo) {
   } else if (shock) {
     // A round "oh!" in the middle of the cheek.
     ctx.beginPath();
-    ctx.ellipse(19.5, 9.2, 5.2, 6.4, 0.1, 0, TAU);
+    ctx.ellipse(21, 10.5, 5.4, 6.8, 0.1, 0, TAU);
     ctx.fill();
   } else if (r.face === "smile") {
     // Closed, easy smile.
     ctx.beginPath();
-    ctx.moveTo(35, -1);
-    ctx.bezierCurveTo(31, 11, 19, 14, 11.5, 10);
+    ctx.moveTo(37, -2);
+    ctx.bezierCurveTo(32.5, 10.5, 18, 13, 8.5, 6.5);
     ctx.stroke();
     cheek();
   } else {
@@ -1131,7 +1181,8 @@ function drawHead(ctx, r, s, t, halo) {
     ctx.clip(P.grin);
     ctx.fillStyle = C.ash;
     ctx.beginPath();
-    ctx.ellipse(22, 19.5, 8, 4.6, -0.2, 0, TAU);
+    // Its ends meet the lip steeply: no thin wedge of tongue along the lip.
+    ctx.ellipse(21.5, 18.2, 6.8, 4.8, 0.05, 0, TAU);
     ctx.fill();
     ctx.restore();
     ctx.stroke(P.grin);
@@ -1140,9 +1191,10 @@ function drawHead(ctx, r, s, t, halo) {
 
   ctx.fillStyle = C.ink;
   ctx.fill(P.nose);
+  // One small highlight on its upper left.
   ctx.fillStyle = C.paper;
   ctx.beginPath();
-  ctx.ellipse(44.4, -16.4, 3, 1.6, -0.25, 0, TAU);
+  ctx.ellipse(NOSE.x - 3.4, NOSE.y - 4.2, 3.2, 1.7, NOSE.a, 0, TAU);
   ctx.fill();
 
   // A cap that has tipped back over his head keeps its paper rim there, so
@@ -1157,6 +1209,7 @@ function drawHead(ctx, r, s, t, halo) {
   }
   drawCap(ctx, r, false);
   ctx.restore();
+  lw = 1;
 }
 
 // The whole figure, back to front. halo = true strokes the same parts wide

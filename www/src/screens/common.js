@@ -1,53 +1,140 @@
-// Shared bits for menu screens: buttons with hit-testing, star rows.
-import { PALETTE as C } from "../art/palette.js";
-import { roundRect, spacedText, star } from "../art/draw.js";
+// Shared bits for menu screens: pill buttons with hit-testing, star rows.
+//
+// A button is a chunky pill that stands on its own edge (the "lip"), so it
+// reads as something to press:
+//   secondary   the page colour inside a 3 px outline
+//   primary     filled with the outline colour, with a keyline inside
+//   pressed     the face sinks onto its lip (also the look of a chosen toggle)
+//   disabled    flat (no lip), faded outline and label
+// The whole drawing stays inside the rectangle it is given, which is also
+// its tap target (see inside()).
+import { PALETTE as C, SERIF } from "../art/palette.js";
+import { TAU, roundRect, spacedText } from "../art/draw.js";
 
 export function inside(x, y, r) {
   return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 }
 
-// A pill button. style: "dark" (on paper) or "light" (on black cards).
-export function button(ctx, r, label, { style = "light", primary = false, disabled = false, size = 24, spacing = 4 } = {}) {
+const OUTLINE = 3;
+
+// The largest size and spacing (at most the ones asked for) at which a label
+// fits `maxW`: spacing gives way first, then size. Memoised per label.
+const fits = new Map();
+function fitLabel(ctx, label, maxW, size, spacing, italic) {
+  const key = `${label}|${Math.round(maxW)}|${size}|${spacing}|${italic}`;
+  let v = fits.get(key);
+  if (v) return v;
+  let s = size;
+  let sp = spacing;
+  for (let k = 0; k < 24; k++) {
+    ctx.font = `${italic ? "italic " : ""}bold ${s}px ${SERIF}`;
+    let w = sp * ([...label].length - 1);
+    for (const ch of label) w += ctx.measureText(ch).width;
+    if (w <= maxW || s <= 10) break;
+    if (sp > 1) sp = Math.max(1, sp - 1);
+    else s -= 1;
+  }
+  v = [s, sp];
+  if (fits.size > 400) fits.clear();
+  fits.set(key, v);
+  return v;
+}
+
+// A pill button. style: "dark" (ink on a paper page) or "light" (paper on
+// black cards). Options: primary, disabled, pressed, size, spacing, italic
+// (for names, such as song titles; commands are spaced capitals).
+export function button(ctx, r, label, { style = "light", primary = false, disabled = false, pressed = false, size = 24, spacing = 4, italic = false } = {}) {
+  const onPaper = style !== "light";
+  const line = onPaper ? C.ink : C.paper; // outline, primary fill
+  const ground = onPaper ? C.paper : C.ink; // secondary fill, primary label
+  const side = onPaper ? C.ink : C.slate; // the lip under the face
+  const faded = onPaper ? C.ash : C.slate;
+  const lip = Math.max(3, Math.min(5, Math.round(r.h * 0.09)));
+  const down = pressed || disabled;
+  const fh = r.h - lip;
+  const fy = r.y + (down ? lip : 0);
   ctx.save();
-  roundRect(ctx, r.x, r.y, r.w, r.h, r.h / 2);
-  if (style === "light") {
-    ctx.fillStyle = primary ? C.paper : C.ink;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = OUTLINE;
+  if (!down) {
+    roundRect(ctx, r.x, r.y + lip, r.w, fh, fh / 2);
+    ctx.fillStyle = side;
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = C.paper;
-    ctx.stroke();
-  } else {
-    ctx.fillStyle = primary ? C.ink : C.paper;
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = C.ink;
+    ctx.strokeStyle = side;
     ctx.stroke();
   }
-  if (disabled) ctx.globalAlpha = 0.4;
-  const color = style === "light" ? (primary ? C.ink : C.paper) : primary ? C.paper : C.ink;
-  spacedText(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1, size, spacing, { color });
+  roundRect(ctx, r.x, fy, r.w, fh, fh / 2);
+  ctx.fillStyle = primary && !disabled ? line : ground;
+  ctx.fill();
+  ctx.strokeStyle = disabled ? faded : line;
+  ctx.stroke();
+  if (primary && !disabled) {
+    // The keyline: a ticket's inner rule, in the page colour.
+    const k = 5;
+    roundRect(ctx, r.x + k, fy + k, r.w - k * 2, fh - k * 2, fh / 2 - k);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = ground;
+    ctx.stroke();
+  }
+  const color = disabled ? faded : primary ? ground : line;
+  const [s, sp] = fitLabel(ctx, label, r.w - fh * 0.9, size, spacing, italic);
+  spacedText(ctx, label, r.x + r.w / 2, fy + fh / 2 + s * 0.05, s, sp, { color, italic });
   ctx.restore();
 }
 
+// A film reel: a disc with five holes and a hub, in `fill`, on a rim of
+// `rim` (the page colour, so it stands off whatever it overlaps). spin in
+// radians.
+export function reelIcon(ctx, x, y, r, { fill = C.ink, rim = C.paper, spin = 0 } = {}) {
+  ctx.save();
+  if (rim) {
+    ctx.fillStyle = rim;
+    ctx.beginPath();
+    ctx.arc(x, y, r + Math.max(2, r * 0.22), 0, TAU);
+    ctx.fill();
+  }
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  for (let i = 0; i < 5; i++) {
+    const a = spin + (i * TAU) / 5 - Math.PI / 2;
+    const hx = x + Math.cos(a) * r * 0.55;
+    const hy = y + Math.sin(a) * r * 0.55;
+    ctx.moveTo(hx + r * 0.2, hy);
+    ctx.arc(hx, hy, r * 0.2, 0, TAU, true);
+  }
+  ctx.moveTo(x + r * 0.1, y);
+  ctx.arc(x, y, r * 0.1, 0, TAU, true);
+  ctx.fill("evenodd");
+  ctx.restore();
+}
+
+// Three stars in a row centred on (x, y), the first n filled. dark: on a
+// paper page (ink stars, empty ones paper with an ash rim); otherwise on a
+// black card (paper stars, empty ones charcoal with a slate rim).
 export function starRow(ctx, x, y, n, r = 9, dark = false) {
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineWidth = Math.max(2, r * 0.26);
   for (let i = 0; i < 3; i++) {
     const sx = x + (i - 1) * r * 2.3;
-    if (dark) {
-      // On paper: filled stars are ink, empty ones are outlines.
-      ctx.beginPath();
-      for (let k = 0; k < 10; k++) {
-        const a = -Math.PI / 2 + (k * Math.PI) / 5;
-        const rr = k % 2 === 0 ? r : r * 0.45;
-        ctx.lineTo(sx + Math.cos(a) * rr, y + Math.sin(a) * rr);
-      }
-      ctx.closePath();
-      ctx.fillStyle = i < n ? C.ink : C.paper;
-      ctx.fill();
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = C.ink;
-      ctx.stroke();
-    } else {
-      star(ctx, sx, y, r, i < n, 2);
+    ctx.beginPath();
+    for (let k = 0; k < 10; k++) {
+      const a = -Math.PI / 2 + (k * Math.PI) / 5;
+      const rr = k % 2 === 0 ? r : r * 0.5;
+      ctx.lineTo(sx + Math.cos(a) * rr, y + 0.06 * r + Math.sin(a) * rr);
     }
+    ctx.closePath();
+    const full = i < n;
+    if (dark) {
+      ctx.fillStyle = full ? C.ink : C.paper;
+      ctx.strokeStyle = full ? C.ink : C.ash;
+    } else {
+      ctx.fillStyle = full ? C.paper : C.charcoal;
+      ctx.strokeStyle = full ? C.paper : C.slate;
+    }
+    ctx.fill();
+    ctx.stroke();
   }
+  ctx.restore();
 }

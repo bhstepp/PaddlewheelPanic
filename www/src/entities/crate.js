@@ -1,9 +1,6 @@
 // Crates: solid boxes; stack them to make steps.
-import { PALETTE as C, SERIF } from "../art/palette.js";
+import { PALETTE as C } from "../art/palette.js";
 import { LINE, rng, cached, shape, ink } from "../art/ink.js";
-
-// One short stencil word on some crates.
-const LABELS = ["SUGAR", "COTTON", "CORN", "RICE", "SOAP", "TEA"];
 
 export class Crate {
   constructor(o) {
@@ -44,9 +41,11 @@ export class Crate {
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-// A chunky crate: silver frame boards round a paper panel, the two boards
-// on the shadow side one tone darker, a nail in each corner, and ONE thing
-// on the panel: an X brace, or a stencil word.
+// A chunky crate. It speaks the dock's language from the top down: a PAPER
+// top board from edge to edge (the surface you land on) with a line under
+// it, then silver frame boards, the two on the shadow side one tone darker,
+// round a paper panel with ONE thing on it: an X brace. A nail in each
+// corner. No lettering: nothing on a crate has to be read.
 // A breakable crate (a drum BOOM or a dash smashes it) is a rickety one: a
 // dark, empty inside behind a few loose slats, cracked from top to bottom.
 function paintCrate(ctx, w, h, seed, breakable) {
@@ -58,17 +57,17 @@ function paintCrate(ctx, w, h, seed, breakable) {
   const ih = h - 2 * f;
   const panel = shape.rect(f, f, iw, ih);
 
-  // Frame: silver, with the bottom and right boards in shadow and a paper
-  // edge along the top, where you land.
+  // Frame: silver, the bottom and right boards in shadow, the top board
+  // paper to its full height.
   ctx.fillStyle = C.silver;
   ctx.fill(box);
   ctx.save();
   ctx.clip(box);
   ctx.fillStyle = C.ash;
   ctx.fillRect(0, h - f, w, f);
-  ctx.fillRect(w - f, 0, f, h);
+  ctx.fillRect(w - f, f, f, h - f);
   ctx.fillStyle = C.paper;
-  ctx.fillRect(0, 0, w, 4.5);
+  ctx.fillRect(0, 0, w, f);
   ctx.restore();
 
   ctx.save();
@@ -82,39 +81,27 @@ function paintCrate(ctx, w, h, seed, breakable) {
   } else {
     ctx.fillStyle = C.paper;
     ctx.fillRect(f, f, iw, ih);
-    const word = iw >= 56 && ih >= 40 && r() < 0.3;
-    if (word) {
-      const label = r.pick(LABELS);
-      ctx.translate(w / 2, h / 2 + 1);
-      ctx.rotate(r.range(-0.07, 0.07));
-      ctx.font = `bold 15px ${SERIF}`;
-      const tw = ctx.measureText(label).width;
-      if (tw > iw - 10) ctx.font = `bold ${Math.floor((15 * (iw - 10)) / tw)}px ${SERIF}`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = C.slate;
-      ctx.fillText(label, 0, 0);
-    } else {
-      // The X brace: two boards, one over the other.
-      for (const [x0, y0, x1, y1] of [[f, h - f, w - f, f], [f, f, w - f, h - f]]) {
-        const len = Math.hypot(x1 - x0, y1 - y0);
-        const nx = (-(y1 - y0) / len) * 5;
-        const ny = ((x1 - x0) / len) * 5;
-        ctx.beginPath();
-        ctx.moveTo(x0 + nx, y0 + ny);
-        ctx.lineTo(x1 + nx, y1 + ny);
-        ctx.lineTo(x1 - nx, y1 - ny);
-        ctx.lineTo(x0 - nx, y0 - ny);
-        ctx.closePath();
-        ctx.fillStyle = C.silver;
-        ctx.fill();
-        ctx.stroke();
-      }
+    // The X brace: two boards, one over the other.
+    for (const [x0, y0, x1, y1] of [[f, h - f, w - f, f], [f, f, w - f, h - f]]) {
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      const nx = (-(y1 - y0) / len) * 5;
+      const ny = ((x1 - x0) / len) * 5;
+      ctx.beginPath();
+      ctx.moveTo(x0 + nx, y0 + ny);
+      ctx.lineTo(x1 + nx, y1 + ny);
+      ctx.lineTo(x1 - nx, y1 - ny);
+      ctx.lineTo(x0 - nx, y0 - ny);
+      ctx.closePath();
+      ctx.fillStyle = C.silver;
+      ctx.fill();
+      ctx.stroke();
     }
   }
   ctx.restore();
 
   ink(ctx, panel, LINE.detail);
+  // The top board's lower edge, out to both sides.
+  ink(ctx, shape.poly([[1, f], [w - 1, f]], false), LINE.detail);
   ink(ctx, box);
   // A nail in each corner.
   ctx.fillStyle = C.ink;

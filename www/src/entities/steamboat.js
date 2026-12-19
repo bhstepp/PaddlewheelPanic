@@ -117,12 +117,13 @@ export class Steamboat {
     const body = cached("boat:body", BODY_W, BODY_H, paintBody, 64);
     ctx.drawImage(body.canvas, -BODY_X, -BODY_Y, BODY_W, BODY_H);
 
-    // The Captain at the wheelhouse window.
+    // The Captain at the wheelhouse window, a little aft of its middle: he
+    // faces forward, and his pipe smoke needs the room in front of him.
     ctx.save();
     ctx.beginPath();
     ctx.rect(WIN.x + 2, WIN.y + 2, WIN.w - 4, WIN.h - 4);
     ctx.clip();
-    this.drawCaptain(ctx, WIN.x + WIN.w / 2 - 2, WIN.y + WIN.h, g);
+    this.drawCaptain(ctx, WIN.x + WIN.w / 2 - 12, WIN.y + WIN.h, g);
     ctx.restore();
 
     // A toot of the whistle: a burst of steam.
@@ -382,9 +383,12 @@ function paintBody(ctx) {
   ctx.fillStyle = C.ink;
   for (let x = TEXAS.x1 - 46; x > TEXAS.x0 + 14; x -= 58) ctx.fill(shape.round(x - 12, -200, 24, 26, 5));
   ink(ctx, texas, LINE.big);
-  // A simple rail along the roof, aft of the stacks.
-  for (let x = -276; x > ROOF.x0 + 10; x -= 41) line(ctx, [[x, ROOF.top], [x, ROOF.top - 22]], LINE.small);
-  line(ctx, [[-272, ROOF.top - 22], [ROOF.x0 + 14, ROOF.top - 22]], LINE.prop);
+  // A simple rail along the roof, aft of the stacks. It ends on its first
+  // and last posts, so no stub of it sticks out past them.
+  const posts = [];
+  for (let x = -276; x > ROOF.x0 + 10; x -= 41) posts.push(x);
+  for (const x of posts) line(ctx, [[x, ROOF.top], [x, ROOF.top - 22]], LINE.small);
+  line(ctx, [[posts[0], ROOF.top - 22], [posts[posts.length - 1], ROOF.top - 22]], LINE.prop);
   shapeCel(ctx, shape.round(ROOF.x0, ROOF.top, ROOF.x1 - ROOF.x0, 13, 5), { fill: C.silver, shade: C.ash, depth: 4 });
 
   // The wheelhouse: a steam whistle behind a dark dome with a paper finial,
@@ -397,7 +401,7 @@ function paintBody(ctx) {
   dome.moveTo(HX - 8, HOUSE.top + 2);
   dome.quadraticCurveTo(HX + 60, HOUSE.top - 64, HX + HOUSE.w + 8, HOUSE.top + 2);
   dome.closePath();
-  cel(ctx, dome, { fill: C.ink, light: C.slate, bounds: [HX - 8, HOUSE.top - 31, HOUSE.w + 16, 33], depth: 9, gap: 5 });
+  cel(ctx, dome, { fill: C.ink, light: C.slate, bounds: [HX - 8, HOUSE.top - 31, HOUSE.w + 16, 33], depth: 9, gap: 5, line: LINE.small });
   ink(ctx, dome, LINE.small);
   // The flagstaff on the dome, with a ball at its foot and a small one on
   // top (the pennant is drawn live). It flies here, high and well aft, and

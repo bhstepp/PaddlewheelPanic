@@ -218,12 +218,17 @@ export function smoothPath(ctx, pts, closed = false) {
   traceSmooth(ctx, pts, closed);
 }
 
-// Record a path's box and its thickness (the size cel() scales shadows by).
-function tag(p, x, y, w, h, size = Math.min(w, h)) {
+// Record a path's box, its thickness (the size cel() scales shadows by) and
+// what it was built from (`geo`: by that, cel() knows a shape again when it
+// is built afresh every frame, see streakOf).
+function tag(p, x, y, w, h, size = Math.min(w, h), geo = null) {
   p.bounds = [x, y, w, h];
   p.size = size;
+  p.geo = geo;
   return p;
 }
+
+const GEO_RECT = Object.freeze(["r"]);
 
 function boundsOf(pts) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -251,7 +256,7 @@ export const shape = Object.freeze({
   rect(x, y, w, h) {
     const p = new Path2D();
     p.rect(x, y, w, h);
-    return tag(p, x, y, w, h);
+    return tag(p, x, y, w, h, undefined, GEO_RECT);
   },
   round(x, y, w, h, r = 8) {
     const rr = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -262,7 +267,7 @@ export const shape = Object.freeze({
     p.arcTo(x, y + h, x, y, rr);
     p.arcTo(x, y, x + w, y, rr);
     p.closePath();
-    return tag(p, x, y, w, h);
+    return tag(p, x, y, w, h, undefined, ["o", rr]);
   },
   oval(cx, cy, rx, ry = rx, rot = 0) {
     const p = new Path2D();
@@ -271,18 +276,18 @@ export const shape = Object.freeze({
     const s = Math.sin(rot);
     const hw = Math.hypot(rx * c, ry * s);
     const hh = Math.hypot(rx * s, ry * c);
-    return tag(p, cx - hw, cy - hh, hw * 2, hh * 2, Math.min(rx, ry) * 2);
+    return tag(p, cx - hw, cy - hh, hw * 2, hh * 2, Math.min(rx, ry) * 2, ["e", rx, ry, rot]);
   },
   poly(pts, closed = true) {
     const p = new Path2D();
     pts.forEach(([x, y], i) => (i ? p.lineTo(x, y) : p.moveTo(x, y)));
     if (closed) p.closePath();
-    return tag(p, ...boundsOf(pts));
+    return tag(p, ...boundsOf(pts), undefined, ["p", pts, closed]);
   },
   smooth(pts, closed = true) {
     const p = new Path2D();
     traceSmooth(p, pts, closed);
-    return tag(p, ...boundsOf(pts));
+    return tag(p, ...boundsOf(pts), undefined, ["s", pts, closed]);
   },
   lobes(list) {
     const p = new Path2D();
@@ -296,7 +301,7 @@ export const shape = Object.freeze({
       y1 = Math.max(y1, y + ry);
     }
     p.union = true; // overlapping parts: outline it from behind (see shapeCel)
-    return tag(p, x0, y0, x1 - x0, y1 - y0);
+    return tag(p, x0, y0, x1 - x0, y1 - y0, undefined, ["l", list]);
   },
 });
 
@@ -434,10 +439,10 @@ export function shadowDir(ctx) {
 }
 
 // Shadow strip of an already filled shape: `tone` (at opacity `a`) over the
-// part of `path` within `d` of its edge on the (ux, uy) side, leaving the
-// first `inset` px from the opposite edge alone. Three flat fills and no
-// inverse path, so it is correct for any path, unions of lobes included.
-function shadeSide(ctx, path, fill, shadeTone, a, ux, uy, d, inset = 0) {
+// part of `path` within `d` of its edge on the (ux, uy) side. Two flat
+// fills and no inverse path, so it is correct for any path, unions of lobes
+// included.
+function shadeSide(ctx, path, fill, shadeTone, a, ux, uy, d) {
   const ga = ctx.globalAlpha;
   if (ga < 0.999) {
     // The caller is fading the object: one overlay, so nothing is blended twice.
@@ -448,78 +453,412 @@ function shadeSide(ctx, path, fill, shadeTone, a, ux, uy, d, inset = 0) {
   }
   ctx.save();
   ctx.clip(path);
-  let k = EDGE;
-  if (inset > 0) {
-    ctx.translate(ux * inset, uy * inset);
-    ctx.clip(path);
-    ctx.translate(-ux * inset, -uy * inset);
-    k += inset;
-  }
-  ctx.translate(ux * k, uy * k);
+  ctx.translate(ux * EDGE, uy * EDGE);
   ctx.globalAlpha = a;
   ctx.fillStyle = shadeTone;
   ctx.fill(path);
   ctx.globalAlpha = 1;
-  ctx.translate(-ux * (k + d), -uy * (k + d));
+  ctx.translate(-ux * (EDGE + d), -uy * (EDGE + d));
   ctx.fillStyle = fill;
   ctx.fill(path);
   ctx.restore();
 }
 
-// Highlight streak of an already filled shape: a band of `lightTone`, `l`
-// thick, running `gap` px inside the edge that faces the light, and only
-// on the part of the shape nearest the light (the far `reach` px get none).
-function lightSide(ctx, path, fill, lightTone, ux, uy, gap, l, reach) {
-  if (ctx.globalAlpha < 0.999) {
-    rimShade(ctx, path, lightTone, -ux * l, -uy * l);
-    return;
+// ---- the highlight streak
+//
+// The highlight is one stroke: a line of a single width with round ends,
+// laid parallel to the edge that faces the light. (It used to be the sliver
+// between two shifted copies of the shape, which thins to a hairline on
+// every edge that only half faces the light.) To find where the line goes,
+// the shape is filled once on a small scratch canvas turned so that the
+// light falls straight down it: each column is then a ray of light and the
+// first solid pixel in it is the lit edge. That look costs a fraction of a
+// millisecond, so what it finds is kept (see streakOf).
+const STREAK = {
+  facing: 0.5, // the streak follows the edge while it faces the light this squarely (cosine: 0.5 is 60 degrees off)
+  probe: 256, // side of the scratch canvas, px
+  res: 2, // scratch px per unit, at most (big shapes get fewer)
+  clear: 2, // px the streak keeps from everything it does not lie against: no sliver thinner than a line is left beside it
+  wall: 2.5, // the lit edge dropping faster than this from one column to the next (px per px) is a step, not a slope
+  arm: 2.5, // past a corner the streak runs on for at least this many times its width, or not at all
+  kept: 400, // streaks remembered by shape
+};
+// Twelve directions round a point, for feeling whether there is room there.
+const RING = Array.from({ length: 12 }, (_, i) => [Math.cos((i * TAU) / 12), Math.sin((i * TAU) / 12)]);
+
+let probe = null;
+function probeCtx() {
+  if (!probe && typeof document !== "undefined") {
+    const c = document.createElement("canvas");
+    c.width = c.height = STREAK.probe;
+    probe = c.getContext("2d", { willReadFrequently: true });
   }
+  return probe;
+}
+
+// The box of a path that carries none: the part of it that shows on the
+// context's canvas, in the path's own units. Two small looks at it: one at
+// the whole canvas, one closer at what the first found. Returns
+// [box, whole]; `whole` is false when the path runs off the canvas.
+function seenBox(ctx, path) {
+  const c = probeCtx();
+  const m = ctx.getTransform?.();
+  const cv = ctx.canvas;
+  if (!c || !m || !cv || !cv.width || !cv.height) return [null, false];
+  const det = m.a * m.d - m.b * m.c;
+  if (!det) return [null, false];
+  const N = 64;
+  // The window looked at, in canvas pixels.
+  let wx = 0, wy = 0, ww = cv.width, wh = cv.height;
+  let whole = true;
+  for (let pass = 0; pass < 2; pass++) {
+    const kx = N / ww;
+    const ky = N / wh;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, N, N);
+    c.setTransform(m.a * kx, m.b * ky, m.c * kx, m.d * ky, (m.e - wx) * kx, (m.f - wy) * ky);
+    c.fill(path);
+    const a = c.getImageData(0, 0, N, N).data;
+    let x0 = N, x1 = -1, y0 = N, y1 = -1;
+    for (let Y = 0, i = 3; Y < N; Y++) {
+      for (let X = 0; X < N; X++, i += 4) {
+        if (!a[i]) continue;
+        if (X < x0) x0 = X;
+        if (X > x1) x1 = X;
+        if (Y < y0) y0 = Y;
+        if (Y > y1) y1 = Y;
+      }
+    }
+    if (x1 < 0) return [null, false];
+    if (pass === 0) whole = x0 > 0 && y0 > 0 && x1 < N - 1 && y1 < N - 1;
+    // What was found, one spare pixel on every side.
+    wx += (x0 - 1) / kx;
+    wy += (y0 - 1) / ky;
+    ww = (x1 - x0 + 3) / kx;
+    wh = (y1 - y0 + 3) / ky;
+  }
+  // Back from canvas pixels to the path's units.
+  let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+  for (const [X, Y] of [[wx, wy], [wx + ww, wy], [wx, wy + wh], [wx + ww, wy + wh]]) {
+    const dx = X - m.e;
+    const dy = Y - m.f;
+    const x = (m.d * dx - m.c * dy) / det;
+    const y = (m.a * dy - m.b * dx) / det;
+    bx0 = Math.min(bx0, x);
+    bx1 = Math.max(bx1, x);
+    by0 = Math.min(by0, y);
+    by1 = Math.max(by1, y);
+  }
+  return [[bx0, by0, bx1 - bx0, by1 - by0], whole];
+}
+
+// The centre line of the highlight of `path`, as a Path2D drawn from the
+// corner of `box` (so one tracing serves the same shape anywhere), or null
+// if the shape has no edge that can carry a streak.
+//   box        [x, y, w, h] around the shape
+//   ux, uy     the direction the light travels (see shadowDir)
+//   gap, l     the streak is `l` thick and starts `gap` inside the lit edge
+//   reach      only edges with this much of the shape behind them are lit
+//   far        how far the centre line stays from every other edge
+//   shade      depth of the shadow the shape carries (0: none); the streak
+//              keeps clear of that as well
+function traceStreak(path, box, ux, uy, gap, l, reach, far, shade) {
+  const c = probeCtx();
+  if (!c) return null;
+  // The scratch frame: s runs across the light, t along it.
+  const vx = uy;
+  const vy = -ux;
+  let s0 = Infinity, s1 = -Infinity, t0 = Infinity, t1 = -Infinity;
+  for (const [x, y] of [[box[0], box[1]], [box[0] + box[2], box[1]], [box[0], box[1] + box[3]], [box[0] + box[2], box[1] + box[3]]]) {
+    const s = x * vx + y * vy;
+    const t = x * ux + y * uy;
+    s0 = Math.min(s0, s);
+    s1 = Math.max(s1, s);
+    t0 = Math.min(t0, t);
+    t1 = Math.max(t1, t);
+  }
+  const pad = 3 + 0.05 * Math.max(box[2], box[3]); // boxes given by hand are rarely exact
+  s0 -= pad;
+  t0 -= pad;
+  const N = STREAK.probe;
+  const k = Math.min(STREAK.res, N / (s1 + pad - s0), N / (t1 + pad - t0));
+  if (!(k > 0)) return null;
+  const nx = Math.min(N, Math.ceil((s1 + pad - s0) * k));
+  const ny = Math.min(N, Math.ceil((t1 + pad - t0) * k));
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, nx, ny);
+  c.setTransform(k * vx, k * ux, k * vy, k * uy, -s0 * k, -t0 * k);
+  c.fill(path);
+  const a = c.getImageData(0, 0, nx, ny).data;
+  const row = nx * 4;
+
+  // Where each ray enters the shape. The antialiased pixels of the edge
+  // say where inside a pixel it runs.
+  const front = new Float32Array(nx).fill(NaN);
+  for (let X = 0; X < nx; X++) {
+    let i = X * 4 + 3;
+    if (a[i] >= 16) continue; // cut off by the frame: this edge is out of sight
+    let Y = 0;
+    while (Y < ny && a[i] < 16) {
+      Y++;
+      i += row;
+    }
+    let part = 0;
+    const edge = Y + 8;
+    while (Y < ny && Y < edge && a[i] < 240) {
+      part += a[i];
+      Y++;
+      i += row;
+    }
+    if (Y < ny && Y < edge) front[X] = Y - part / 255;
+  }
+
+  // The streak's centre line: every point of it is gap + l / 2 from the
+  // edge, measured squarely (the far side of a disc of that radius rolled
+  // along the edge), so the streak is parallel to the edge all the way.
+  const R = (gap + l / 2) * k;
+  const m = Math.ceil(R);
+  const disc = new Float32Array(2 * m + 1);
+  for (let dx = -m; dx <= m; dx++) disc[dx + m] = dx * dx <= R * R ? Math.sqrt(R * R - dx * dx) : NaN;
+  const line = new Float32Array(nx).fill(NaN);
+  const from = new Int16Array(nx); // the column of the edge point each point of the line is measured from
+  for (let X = 0; X < nx; X++) {
+    if (Number.isNaN(front[X])) continue;
+    let deep = front[X] + R;
+    let by = X;
+    for (let dx = Math.max(-m, -X); dx <= m && X + dx < nx; dx++) {
+      const f = front[X + dx] + disc[dx + m];
+      if (f > deep) {
+        deep = f;
+        by = X + dx;
+      }
+    }
+    line[X] = deep;
+    from[X] = by;
+  }
+
+  // Room for the streak round a point of its centre line: every probe on a
+  // ring round it lands in the shape, or out through the lit edge itself
+  // (which the line is laid against on purpose).
+  const roomy = (X, T, rad) => {
+    for (const [cx, cy] of RING) {
+      const x = Math.floor(X + 0.5 + cx * rad);
+      const y = T + cy * rad;
+      if (x < 0 || x >= nx) return false;
+      if (y < front[x] + 0.5) continue;
+      if (y >= ny || a[Math.floor(y) * row + x * 4 + 3] < 128) return false;
+    }
+    return true;
+  };
+  // A step, a notch or the end of the shape within `span` columns of X, at
+  // the depth of the line: an edge the light slides along, not a lit one.
+  const walled = (X, T, span) => {
+    for (let side = -1; side <= 1; side += 2) {
+      for (let dx = 0, c0 = X; dx < span; dx++, c0 += side) {
+        const c1 = c0 + side;
+        if (c1 < 0 || c1 >= nx) return true;
+        const lo = Math.min(front[c0], front[c1]);
+        const hi = Math.max(front[c0], front[c1]);
+        if (Number.isNaN(lo + hi)) return true;
+        if (hi - lo > STREAK.wall && T > lo - 0.5 && T < hi + 0.5) return true;
+      }
+    }
+    return false;
+  };
+
+  // The columns that carry the streak: the edge faces the light, the line
+  // is not swinging round an inside corner (there it is measured from one
+  // and the same edge point for a while, and would end in a hook), the
+  // shape goes on behind the edge, and there is room: `far` from every
+  // other edge, and the streak's own half and a clear step from the shadow.
+  // Half a scratch pixel is added to each distance, to err on the safe side.
+  const W = Math.max(2, Math.round(1.5 * k)); // slopes are taken over this many columns
+  const steep = Math.sqrt(1 / STREAK.facing ** 2 - 1) * W;
+  const lit = new Uint8Array(nx);
+  for (let X = W; X < nx - W; X++) {
+    const T = line[X];
+    if (!(Math.abs(T - line[X - W]) <= steep && Math.abs(line[X + W] - T) <= steep)) continue;
+    if (from[X + W] - from[X - W] < W) continue;
+    const behind = front[X] + reach * k;
+    if (behind >= ny || a[Math.floor(behind) * row + X * 4 + 3] < 128) continue;
+    if (walled(X, T, Math.ceil(far * k + 0.5)) || !roomy(X, T, far * k + 0.5)) continue;
+    if (shade > 0 && !roomy(X, T + shade * k, (l / 2 + STREAK.clear) * k + 0.5)) continue;
+    lit[X] = 1;
+  }
+
+  // One smooth stroke for each run of lit columns. A run gives up half a
+  // line width at each end to its round cap, and a run too short to read as
+  // a streak is dropped.
+  const cap = Math.round((l / 2) * k);
+  const least = Math.max(2 * l, 5) * k;
+  const step = Math.max(1, Math.round(2 * k));
+  const at = (X) => {
+    const s = s0 + (X + 0.5) / k;
+    const t = t0 + line[X] / k;
+    return [s * vx + t * ux - box[0], s * vy + t * uy - box[1]];
+  };
+  let out = null;
+  for (let X = 0; X < nx; X++) {
+    if (!lit[X]) continue;
+    let end = X;
+    // Close gaps of a column or two: they are noise, not a break in the edge.
+    while (end + 1 < nx && (lit[end + 1] || (end + W < nx && lit[end + W] && !Number.isNaN(line[end + 1])))) end++;
+    let head = X + cap;
+    let tail = end - cap;
+    X = end;
+    // A streak that turns a corner and stops soon after reads as a hook:
+    // the short arm goes. The corner is the point farthest off the straight
+    // line between the ends.
+    const hx = tail - head;
+    const hy = line[tail] - line[head];
+    let bend = head;
+    let off = 0;
+    for (let P = head + 1; P < tail; P++) {
+      const o = Math.abs((P - head) * hy - (line[P] - line[head]) * hx);
+      if (o > off) {
+        off = o;
+        bend = P;
+      }
+    }
+    if (bend > head) {
+      const ax = head - bend;
+      const ay = line[head] - line[bend];
+      const bx = tail - bend;
+      const by = line[tail] - line[bend];
+      const la = Math.hypot(ax, ay);
+      const lb = Math.hypot(bx, by);
+      if (ax * bx + ay * by > -0.7071 * la * lb) {
+        // The arms meet at less than 135 degrees.
+        if (la < STREAK.arm * l * k && lb >= 2 * la) head = bend;
+        else if (lb < STREAK.arm * l * k && la >= 2 * lb) tail = bend;
+      }
+    }
+    if (tail - head < least) continue;
+    const pts = [];
+    for (let P = head; P < tail; P += step) pts.push(at(P));
+    pts.push(at(tail));
+    out = out || new Path2D();
+    traceSmooth(out, pts, false);
+  }
+  return out;
+}
+
+const q2 = (v) => Math.round(v * 100) / 100;
+
+// A short text that is the same for any two shape.*() paths of one form and
+// size, wherever they lie; null for a path that cannot be told that way (a
+// hand-built Path2D, or a shape of very many points).
+function sigOf(path) {
+  if (path.sig !== undefined) return path.sig;
+  const g = path.geo;
+  const b = path.bounds;
+  let s = null;
+  if (g && b) {
+    const kind = g[0];
+    if (kind === "r") s = `r${q2(b[2])},${q2(b[3])}`;
+    else if (kind === "o") s = `o${q2(b[2])},${q2(b[3])},${q2(g[1])}`;
+    else if (kind === "e") s = `e${q2(g[1])},${q2(g[2])},${Math.round(g[3] * 1e4)}`;
+    else if (g[1].length <= 24) {
+      s = kind + (g[2] === false ? "-" : "");
+      for (const v of g[1]) {
+        s += `${q2(v[0] - b[0])},${q2(v[1] - b[1])}`;
+        if (kind === "l") s += `,${q2(v[2])},${q2(v[3] ?? v[2])}`;
+        s += ";";
+      }
+    }
+  }
+  path.sig = s;
+  return s;
+}
+
+// Streaks already traced, so that a shape drawn every frame is looked at
+// once: by form for shape.*() paths (which are usually built afresh for
+// each frame, and may be anywhere), by the Path2D itself for the rest.
+const streaksByForm = new Map();
+const streaksByPath = new WeakMap();
+
+// The streak of `path` as [centre line, x, y]: stroke the line from (x, y).
+// Null if there is none.
+function streakOf(ctx, path, box, ux, uy, gap, l, reach, far, shade) {
+  const ask = `${ux.toFixed(3)},${uy.toFixed(3)},${gap},${l},${reach},${far},${shade}`;
+  const form = box && box === path.bounds ? sigOf(path) : null;
+  if (form !== null) {
+    const key = `${form}|${ask}`;
+    let streak = streaksByForm.get(key);
+    if (streak === undefined) {
+      streak = traceStreak(path, box, ux, uy, gap, l, reach, far, shade);
+      if (streaksByForm.size >= STREAK.kept) streaksByForm.delete(streaksByForm.keys().next().value);
+      streaksByForm.set(key, streak);
+    }
+    return streak && [streak, box[0], box[1]];
+  }
+  const key = `${box ? box.join() : ""}|${ask}`;
+  let memo = streaksByPath.get(path);
+  if (memo?.has(key)) return memo.get(key);
+  let whole = true;
+  if (!box) [box, whole] = seenBox(ctx, path);
+  const streak = box ? traceStreak(path, box, ux, uy, gap, l, reach, far, shade) : null;
+  const found = streak && [streak, box[0], box[1]];
+  if (whole) {
+    if (!memo || memo.size >= 8) streaksByPath.set(path, (memo = new Map()));
+    memo.set(key, found);
+  }
+  return found;
+}
+
+// Highlight streak of an already filled shape: a line of `lightTone`, `l`
+// thick with round ends, running `gap` px inside the edge that faces the
+// light, on the part of the shape nearest the light (the far `reach` px
+// get none) and only where the shape has room for it (see traceStreak).
+function lightSide(ctx, path, lightTone, box, ux, uy, gap, l, reach, far, shade) {
+  const found = streakOf(ctx, path, box, ux, uy, gap, l, reach, far, shade);
+  if (!found) return;
   ctx.save();
   ctx.clip(path);
-  if (reach > 0) {
-    ctx.translate(-ux * reach, -uy * reach);
-    ctx.clip(path);
-    ctx.translate(ux * reach, uy * reach);
-  }
-  if (gap > 0) {
-    ctx.translate(ux * gap, uy * gap);
-    ctx.clip(path);
-    ctx.translate(-ux * gap, -uy * gap);
-  }
-  ctx.translate(-ux * EDGE, -uy * EDGE);
-  ctx.fillStyle = lightTone;
-  ctx.fill(path);
-  ctx.translate(ux * (EDGE + gap + l), uy * (EDGE + gap + l));
-  ctx.fillStyle = fill;
-  ctx.fill(path);
+  ctx.translate(found[1], found[2]);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = l;
+  ctx.strokeStyle = lightTone;
+  ctx.stroke(found[0]);
   ctx.restore();
 }
 
 // Cel-shade a shape: the way EVERY object in the game is shaded.
 // Fills `path` flat with `fill`, then (optionally) adds
 //   shade  ONE crisp shadow crescent along the lower-right edge,
-//   light  one thin highlight streak just inside the upper-left edge (it
-//          stops short of the far end of long edges by itself).
+//   light  one highlight streak just inside the upper-left edge: a line of
+//          one width (2 to 4.5 px) with round ends. It follows the edge
+//          only where that faces the light, stops short of the far end of
+//          long edges by itself, and is left out where the shape is too
+//          thin to hold it clear of the shadow.
 // Options:
 //   fill    flat base colour (opaque). Default paper.
 //   shade   shadow colour, or `true` for the next darker palette tone of
 //           `fill` (paper -> silver, silver -> ash ...). Default: none.
 //   light   highlight colour, or `true` for the next lighter tone. Use
 //           C.paper on silver things. Default: none.
-//   bounds  [x, y, w, h] of the shape; sizes the shadow. Paths made with
-//           shape.*() carry their own, so you can leave it out.
+//   bounds  [x, y, w, h] of the shape; sizes the shadow and tells the
+//           highlight where to look. Paths made with shape.*() carry their
+//           own, so you can leave it out. (A path with neither still gets
+//           its highlight, found the slow way: by looking at the canvas.)
 //   amount  shadow thickness as a fraction of the shape's smaller side
 //           (default 0.16, kept between 2.5 and 18 px).
 //   depth   shadow thickness in px instead of `amount` (5 px if neither
 //           `bounds` nor `depth` is known).
 //   gap     how far inside the edge the highlight sits (0 = on the edge).
+//           It never sits under the outline, nor less than 2 px clear of
+//           it: a gap that small puts the streak against the outline.
+//   line    width of the outline the shape gets afterwards, which hides
+//           that much of the edge (shapeCel() passes its own; default
+//           LINE.prop; 0 for a shape with no outline).
 // No outline: follow with ink(), or call shapeCel() to do both.
 // Works with any path, including unions of overlapping lobes. The light is
 // fixed on screen: the shadow lands on the lower right even inside a
 // rotated or mirrored context (see shadowDir). A sprite that is painted once
 // and then drawn flipped or spun carries its shading round with it, though:
 // paint each facing, or shade it per frame over the sprite.
-export function cel(ctx, path, { fill = C.paper, shade = null, light = null, bounds = null, amount = 0.16, depth, gap } = {}) {
+export function cel(ctx, path, { fill = C.paper, shade = null, light = null, bounds = null, amount = 0.16, depth, gap, line = LINE.prop } = {}) {
   ctx.fillStyle = fill;
   ctx.fill(path);
   const sh = shade === true ? darker(fill) : shade;
@@ -528,14 +867,19 @@ export function cel(ctx, path, { fill = C.paper, shade = null, light = null, bou
   const size = bounds ? Math.min(bounds[2], bounds[3]) : path.size;
   const d = depth ?? (size > 0 ? clamp(amount * size, 2.5, 18) : 5);
   const [ux, uy] = shadowDir(ctx);
-  let inset = 0;
+  const shaded = sh && sh !== fill;
+  if (shaded) shadeSide(ctx, path, fill, sh, 1, ux, uy, d);
   if (li && li !== fill) {
-    const l = clamp(d * 0.38, 2, 4.5);
-    const g = gap ?? clamp(d * 0.55, 2.5, 7);
-    lightSide(ctx, path, fill, li, ux, uy, g, l, size > 0 ? size * 0.42 : d * 2.5);
-    inset = g + l + 1;
+    const l = clamp(d * 0.38, LINE.thin, 4.5);
+    // The outline covers its inner half (a union's is drawn behind it and
+    // covers nothing). The streak sits against that, or a clear step in.
+    const cover = path.union ? 0 : Math.max(0, line) / 2;
+    const want = gap ?? clamp(d * 0.55, 2.5, 7);
+    const g = want >= cover + STREAK.clear ? want : cover;
+    // From every other edge it keeps its own half, what the outline covers
+    // there and a clear step; from the shadow, its half and a clear step.
+    lightSide(ctx, path, li, bounds || path.bounds, ux, uy, g, l, size > 0 ? size * 0.42 : d * 2.5, l / 2 + cover + STREAK.clear, shaded ? d : 0);
   }
-  if (sh && sh !== fill) shadeSide(ctx, path, fill, sh, 1, ux, uy, d, inset);
 }
 
 // The one-call way to draw a playfield object part: cel() then ink().

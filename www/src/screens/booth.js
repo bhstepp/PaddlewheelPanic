@@ -47,14 +47,14 @@ const M = 56; // page margin
 const HEAD_Y = 64; // header centre line
 const TOP = 112; // top of the reels group
 const TILE_W = 100;
-const TILE_H = 82;
+const TILE_H = 86;
 const GAP = 10;
 const SHELF_Y = 172;
 const CARD = { x: 628, y: TOP, w: W - M - 628, h: SHELF_Y + 3 * TILE_H + 2 * GAP - TOP };
 const PILL_W = 224;
 const PILL_H = 46;
-const JUKE_Y = 504;
-const FILM_Y = 614;
+const JUKE_Y = 514;
+const FILM_Y = 628;
 const HEAD_GAP = 26; // from a group heading down to its pills
 
 function cell(zi, li) {
@@ -98,10 +98,10 @@ function frame(ctx) {
 
 // A group heading: spaced capitals and a rule running to the group's edge.
 function heading(ctx, text, x, y, right, note = "") {
-  const w = spacedText(ctx, text, x, y, 18, 4, { color: C.silver, align: "left" });
+  const w = spacedText(ctx, text, x, y, 18, 3, { color: C.silver, align: "left" });
   let end = right;
   if (note) {
-    const nw = spacedText(ctx, note, right, y, 14, 2, { color: C.ash, align: "right", weight: "normal" });
+    const nw = spacedText(ctx, note, right, y, 14, 3, { color: C.ash, align: "right", weight: "normal" });
     end = right - nw - 16;
   }
   ctx.save();
@@ -213,7 +213,7 @@ export function registerBooth(extras) {
       ctx.setLineDash([]);
       if (open) spacedText(ctx, "?", cx, y + 120, 34, 0, { color: C.ash, italic: true });
       else padlock(ctx, cx, y + 116, C.ash);
-      spacedText(ctx, open ? `REEL ${id} IS STILL MISSING` : `STOP ${id} IS STILL LOCKED`, cx, y + 214, 18, 4, { color: C.paper });
+      spacedText(ctx, open ? `REEL ${id} IS STILL MISSING` : `STOP ${id} IS STILL LOCKED`, cx, y + 214, 18, 3, { color: C.paper });
       ctx.font = `italic 18px ${SERIF}`;
       ctx.fillStyle = C.ash;
       ctx.textAlign = "center";
@@ -233,7 +233,7 @@ export function registerBooth(extras) {
     ctx.lineWidth = 2;
     roundRect(ctx, x + 20, y + 20, w - 40, h - 40, 3);
     ctx.stroke();
-    spacedText(ctx, "NOW SHOWING", x + w / 2, y + 46, 14, 5, { color: C.slate });
+    spacedText(ctx, "NOW SHOWING", x + w / 2, y + 46, 14, 3, { color: C.slate });
     // The zone's medallion on the left, the bill on the right.
     zoneVignette(ctx, zi, x + 128, y + 168, 1.08);
     const tx = x + 228;
@@ -243,7 +243,7 @@ export function registerBooth(extras) {
     ctx.font = `italic 18px ${SERIF}`;
     const lines = wrapLines(ctx, TAGLINES[id] ?? "", tw - 10);
     const top = y + 168 - (40 + 42 + lines.length * 26 + 18) / 2;
-    spacedText(ctx, `STOP ${id}`, cx, top, 14, 4, { color: C.slate });
+    spacedText(ctx, `STOP ${id}`, cx, top, 14, 3, { color: C.slate });
     ctx.font = `italic bold 34px ${SERIF}`;
     ctx.fillStyle = C.ink;
     ctx.textAlign = "center";
@@ -252,8 +252,8 @@ export function registerBooth(extras) {
     ctx.font = `italic 18px ${SERIF}`;
     ctx.fillStyle = C.charcoal;
     lines.forEach((l, i) => ctx.fillText(l, cx, top + 82 + i * 26));
-    spacedText(ctx, ZONES[zi].name.toUpperCase(), cx, top + 82 + lines.length * 26 + 18, 14, 4, { color: C.slate });
-    spacedText(ctx, "A RIVER JOURNEY IN FIVE REELS", x + w / 2, y + h - 44, 14, 4, { color: C.ink });
+    spacedText(ctx, ZONES[zi].name.toUpperCase(), cx, top + 82 + lines.length * 26 + 18, 14, 3, { color: C.slate });
+    spacedText(ctx, "A RIVER JOURNEY IN FIVE REELS", x + w / 2, y + h - 44, 14, 3, { color: C.ink });
     // A reel turning in the corner.
     reelIcon(ctx, x + w - 56, y + 54, 16, { rim: C.paper, spin: t * 1.6 });
     ctx.restore();
@@ -266,7 +266,7 @@ export function registerBooth(extras) {
     const found = store.hasReel(id);
     const open = isUnlocked(id);
     const cx = c.x + c.w / 2;
-    const cy = c.y + 34;
+    const cy = c.y + 36;
     ctx.save();
     roundRect(ctx, c.x, c.y, c.w, c.h, 10);
     ctx.fillStyle = isSel ? C.paper : found ? C.charcoal : C.ink;
@@ -289,7 +289,7 @@ export function registerBooth(extras) {
       padlock(ctx, cx, cy, isSel ? C.ash : C.charcoal);
     }
     const lc = isSel ? C.ink : found ? C.paper : open ? C.ash : C.slate;
-    spacedText(ctx, id, cx, c.y + c.h - 14, 14, 2, { color: lc });
+    spacedText(ctx, id, cx, c.y + c.h - 15, 14, 1, { color: lc });
     ctx.restore();
   }
 
@@ -316,7 +316,7 @@ export function registerBooth(extras) {
       // Film reels: the shelf (one column per zone) and the lobby card.
       heading(ctx, "FILM REELS", M, TOP + 8, M + 5 * TILE_W + 4 * GAP);
       ZONES.forEach((z, zi) => {
-        spacedText(ctx, SHORT[zi], cell(zi, 0).x + TILE_W / 2, SHELF_Y - 20, 14, 2, { color: C.ash });
+        spacedText(ctx, SHORT[zi], cell(zi, 0).x + TILE_W / 2, SHELF_Y - 20, 14, 3, { color: C.ash });
         z.levels.forEach((id, li) => tile(ctx, id, zi, li, t));
       });
       lobbyCard(ctx, selected, t);

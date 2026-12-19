@@ -145,9 +145,9 @@ function paintRiver(ctx) {
     mid.push([x + nx * 9, y + ny * 9]);
     bot.push([x + nx * 21, y + ny * 21]);
   }
-  ctx.fillStyle = tone(3.98);
+  ctx.fillStyle = tone(3.85);
   ctx.fill(shape.poly([...top, ...bot.slice().reverse()]));
-  ctx.fillStyle = tone(3.55);
+  ctx.fillStyle = tone(3.35);
   ctx.fill(shape.poly([...mid, ...bot.slice().reverse()]));
   ctx.save();
   ctx.strokeStyle = C.paper;
@@ -586,6 +586,11 @@ function capShapes() {
   return (capParts = { crown, band, visor });
 }
 
+// The box the cap is drawn in, relative to its stop (part of the stop's
+// tap target).
+const CAP_BOX = { x: -24, y: -STOP_R - 34, w: 50, h: 36 };
+let capStop = null; // [x, y, id] of the stop wearing the cap, as last drawn
+
 function capMarker(ctx, x, y, t) {
   const k = (t * 0.8) % 1;
   ctx.save();
@@ -663,18 +668,18 @@ export function drawMap(ctx, t, muted, focus) {
     ctx.fill();
     padlock(ctx, x, y - 2);
   });
-  let at = null;
+  capStop = null;
   ZONES.forEach((z, zi) => {
     z.levels.forEach((id, li) => {
       const [x, y] = nodePos(zi, li);
       if (!isUnlocked(id)) lockedStop(ctx, x, y);
       else {
         stop(ctx, x, y, id, levelRecord(id));
-        if (focus === id) at = [x, y];
+        if (focus === id) capStop = [x, y, id];
       }
     });
   });
-  if (at) capMarker(ctx, at[0], at[1], t);
+  if (capStop) capMarker(ctx, capStop[0], capStop[1], t);
   for (const b of mapButtons()) {
     const label = b.id === "sound" ? (muted ? "SOUND: OFF" : "SOUND: ON") : b.label;
     button(ctx, b, label, { style: "dark", size: 18, spacing: 3 });
@@ -684,6 +689,10 @@ export function drawMap(ctx, t, muted, focus) {
 // Returns { level } or { button } or null.
 export function mapTap(x, y) {
   for (const b of mapButtons()) if (inside(x, y, b)) return { button: b.id };
+  if (capStop && isUnlocked(capStop[2])) {
+    const [cx, cy, id] = capStop;
+    if (inside(x - cx, y - cy, CAP_BOX)) return { level: id };
+  }
   for (let zi = 0; zi < ZONES.length; zi++) {
     const levels = ZONES[zi].levels;
     for (let li = 0; li < levels.length; li++) {

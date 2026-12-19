@@ -47,8 +47,7 @@ const DOODLE = C.slate;
 const BOARD = tone(3.7);
 const BOTTLE = [tone(3.62), tone(3.82), tone(4.06)]; // dark glass, mid, clear glass
 const DESK = tone(3.56);
-const DESK_EDGE = tone(3.28);
-const DESK_LEG = tone(3.36);
+const DESK_DARK = tone(3.34); // its front edge and legs
 const DESK_SHEET = tone(4.15);
 const LAMP = tone(3.08);
 const LAMP_SHADE = tone(3.3);
@@ -60,8 +59,9 @@ const NEAR = { body: C.charcoal, lit: C.slate, trim: tone(2.7), wood: tone(2.2),
 
 // The quiet finish for tall dressing (the same as entities/deco.js): the
 // hero's cap and body pass in front of these every few seconds, so they must
-// never be as strong as he is or as the things he can stand on.
-const QUIET = { line: LINE.small, ink: C.charcoal, wood: tone(3.5), woodShade: tone(2.9), trim: C.silver, trimShade: tone(3.3), dark: C.slate, darkShade: tone(1.55) };
+// never be as strong as he is or as the things he can stand on. Slate, laid
+// flat, is the darkest they go.
+const QUIET = { line: LINE.small, ink: C.charcoal, wood: tone(3.5), woodShade: tone(2.9), trim: C.silver, trimShade: tone(3.3), dark: C.slate };
 
 // ---------------------------------------------------------------- helpers
 
@@ -215,8 +215,8 @@ function paintShafts(ctx) {
 const DOODLES = [
   // A walk in three poses.
   ["M-40 -25l2 33l-13 28m13 -28l11 28M-50 -8l11 -8l11 10M0 -25l2 33l-1 28m1 -28l9 14l-6 11M-10 -6l11 -10l11 8M40 -25l2 33l11 28m-11 -28l-11 28M30 -4l11 -12l11 6M-58 38H58", [[-40, -34, 9], [0, -34, 9], [40, -34, 9]]],
-  // A bouncing ball: its arc, and the ball squashing where it lands.
-  ["M-54 40H54M-44 -30Q-14 -32 -10 33Q4 -44 30 -20", [[-44, -30, 10], [-24, 2, 8, 12, -0.3], [-10, 33, 14, 7], [8, -6, 9, 11, 0.25], [30, -20, 10]]],
+  // A bouncing ball: its hops, and the ball squashing where it lands.
+  ["M-58 40H58M-50 -36Q-32 -36 -27 36Q-4 -52 19 36Q36 -16 53 36", [[-50, -36, 9], [-27, 32, 13, 6], [-4, -8, 9], [12, 15, 7, 10.5, -0.3], [36, 10, 8]]],
   // A circle construction: a ball with its centre lines, a body, a line of action.
   ["M-2 -52Q16 -18 -2 16M-36 -18Q-2 -6 32 -18M-34 56Q-8 10 36 -54", [[-2, -18, 34], [8, 40, 22, 17]]],
 ];
@@ -265,13 +265,13 @@ function paintDesk(ctx, mirror) {
     ctx.translate(520, 0);
     ctx.scale(-1, 1);
   }
-  flat(ctx, P("M78 268h26l-12 132h-22ZM376 268h26l8 132h-22ZM82 330h318v12h-318Z"), DESK_LEG, 1);
+  flat(ctx, P("M78 268h26l-12 132h-22ZM376 268h26l8 132h-22ZM82 330h318v12h-318Z"), DESK_DARK, 1);
   flat(ctx, P("M72 150h326l42 112h-400Z"), DESK, 3);
-  flat(ctx, P("M40 262h400v15h-400Z"), DESK_EDGE, 2);
+  flat(ctx, P("M40 262h400v15h-400Z"), DESK_DARK, 2);
   flat(ctx, P("M156 170h160l20 70h-192Z"), DESK_SHEET, 1);
   if (mirror) {
-    flat(ctx, P("M456 312h10l-6 88h-10ZM490 312h10l6 88h-10Z"), DESK_LEG, 1);
-    flat(ctx, shape.round(446, 300, 64, 13, 6), DESK_EDGE);
+    flat(ctx, P("M456 312h10l-6 88h-10ZM490 312h10l6 88h-10Z"), DESK_DARK, 1);
+    flat(ctx, shape.round(446, 300, 64, 13, 6), DESK_DARK);
   } else {
     // The lamp, clamped to the far corner: two arms, a shade and its bulb.
     ink(ctx, P("M392 152L430 78L356 30"), 7, LAMP);
@@ -690,12 +690,17 @@ function ghost(ctx, o, g) {
     pts.push([Math.cos(a) * r * sx, Math.sin(a) * r * sy]);
   }
   const parts = [shape.smooth(pts)];
-  // Two drips swelling under it, and the drops that fall from them.
+  // Two drips swelling under it, the drops that fall from them, and three
+  // spatters that hover round its head: a blot, not a note.
   for (let i = 0; i < 2 && !limp; i++) {
     const x = i * 21 - 11;
     const k = (((t * 0.8 + i * 0.5) % 1) + 1) % 1;
     parts.push(drip(x, 12, 15 + 12 * Math.min(1, k * 1.6), 5.5));
     if (k > 0.62) parts.push(shape.oval(x, 40 + ((k - 0.62) / 0.38) ** 2 * 46, 4.6 - (k - 0.62) * 6));
+  }
+  for (const [a, r] of limp ? [] : [[-2.5, 4.5], [-1.2, 3.6], [-0.35, 5]]) {
+    const far = 39 + Math.sin(t * 4 + a * 5) * 3;
+    parts.push(shape.oval(Math.cos(a) * far, Math.sin(a) * far, r));
   }
   ctx.save();
   ctx.translate(o.x, o.cy + (limp ? 12 : 0));
@@ -721,6 +726,8 @@ function ghost(ctx, o, g) {
 
 function paintRuler(ctx, w) {
   ctx.translate(6, 24);
+  ctx.fillStyle = C.charcoal; // its shadow, as under every board
+  ctx.fillRect(7, 14, w - 14, 10);
   const board = shape.round(0, 0, w, 18, 5);
   slab(ctx, board, 0, 0, w, 7, 4);
   let ticks = "";
@@ -803,7 +810,7 @@ const decoInkwell = still("st:inkwell", 130, 200, 65, 196, (ctx) => {
   ctx.translate(65, 196);
   line(ctx, [[4, -110], [52, -190]], QUIET.line + 1, QUIET.ink);
   quiet(ctx, P("M13 -128Q16 -186 56 -194Q54 -150 13 -128Z"), QUIET.trim, QUIET.trimShade, 6);
-  quiet(ctx, P("M-42 0Q-56 -60 -28 -84L-16 -96V-110H16V-96L28 -84Q56 -60 42 0Z"), QUIET.dark, QUIET.darkShade, 12);
+  quiet(ctx, P("M-42 0Q-56 -60 -28 -84L-16 -96V-110H16V-96L28 -84Q56 -60 42 0Z"), QUIET.dark);
   quiet(ctx, shape.round(-22, -122, 44, 14, 5), QUIET.wood, QUIET.woodShade, 4);
   quiet(ctx, shape.round(-26, -62, 52, 36, 6), QUIET.trim, QUIET.trimShade, 5);
   flat(ctx, drop(0, -44, 12), QUIET.ink);
@@ -842,9 +849,9 @@ const decoLamp = still("st:desklamp", 140, 260, 40, 256, (ctx) => {
   for (const p of arms) inkBehind(ctx, p, QUIET.line, QUIET.ink);
   for (const p of arms) cel(ctx, p, { fill: QUIET.wood, shade: QUIET.woodShade, depth: 4 });
   quiet(ctx, shape.oval(-14, -124, 8.5), QUIET.trim, QUIET.trimShade, 3);
-  quiet(ctx, shape.round(-32, -15, 64, 15, 7), QUIET.dark, QUIET.darkShade, 5);
+  quiet(ctx, shape.round(-32, -15, 64, 15, 7), QUIET.dark);
   quiet(ctx, shape.oval(72, -212, 10), C.paper);
-  quiet(ctx, P("M36 -232Q44 -252 62 -250Q84 -238 96 -208L52 -196Q48 -216 36 -232Z"), QUIET.dark, QUIET.darkShade, 8);
+  quiet(ctx, P("M36 -232Q44 -252 62 -250Q84 -238 96 -208L52 -196Q48 -216 36 -232Z"), QUIET.dark);
 });
 
 // A heap of crumpled drawings beside a rolled one: all round shapes, so it

@@ -155,7 +155,7 @@ function drawClouds(ctx, camX, g) {
   const span = 1020;
   const off = camX * 0.03 + g.time * 5;
   const first = Math.floor(off / span);
-  const k = 1 + g.beat * 0.04;
+  const k = 1 + (g.beat ?? 0) * 0.04;
   for (let cell = first - 1; cell < first + 3; cell++) {
     const sc = 0.62 + hash(cell, 2) * 0.26;
     const cl = L.clouds[((cell % 2) + 2) % 2];
@@ -881,14 +881,15 @@ function decoBottles(ctx, d) {
 }
 
 // The way out: the pier's gate, two posts and an arch with bulbs and a star.
-// The arch is a band 42 px deep between two curves; arch(u) is a point on
-// its middle line.
-const GATE = { w: 300, rise: 70, top: -250 };
-const arch = (u, dy = 0) => [u * GATE.w, GATE.top + 34 + dy - 4 * u * (1 - u) * GATE.rise];
+// It stands 28 px into its 300 px slot, clear of the finish pennant and of
+// the hero where he stops. The arch is a band 42 px deep between two curves;
+// arch(u) is a point on its middle line.
+const GATE = { x: 28, w: 272, rise: 70, top: -250 };
+const arch = (u, dy = 0) => [GATE.x + u * GATE.w, GATE.top + 34 + dy - 4 * u * (1 - u) * GATE.rise];
 
 function decoGate(ctx, d, g) {
   stamp(ctx, "pk:gate", 332, 352, 16, 346, d.x, d.y, (c) => {
-    for (const x of [8, 264]) {
+    for (const x of [GATE.x + 8, GATE.x + GATE.w - 36]) {
       shapeCel(c, shape.round(x, -220, 28, 220, 5), { fill: C.silver, shade: C.ash, depth: 8 });
       shapeCel(c, shape.round(x - 5, -12, 38, 12, 4), { fill: C.silver, shade: C.ash, depth: 3 });
     }
@@ -896,7 +897,7 @@ function decoGate(ctx, d, g) {
     for (let i = 0; i <= 24; i++) band.push(arch(i / 24, 21));
     for (let i = 24; i >= 0; i--) band.push(arch(i / 24, -21));
     shapeCel(c, shape.poly(band), { fill: C.paper, shade: C.silver, depth: 8, line: LINE.big });
-    star(c, GATE.w / 2, GATE.top - GATE.rise + 4, 25, true, LINE.prop);
+    star(c, GATE.x + GATE.w / 2, GATE.top - GATE.rise + 4, 25, true, LINE.prop);
   });
   bulbs(ctx, [0.1, 0.26, 0.42, 0.58, 0.74, 0.9].map((u) => [d.x + arch(u)[0], d.y + arch(u)[1]]), g, 8);
 }

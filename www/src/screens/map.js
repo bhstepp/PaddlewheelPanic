@@ -6,7 +6,7 @@
 // (buttons) sit on those margins. Medallions alternate above and below the
 // river; each zone's three stops hug its medallion on the river side.
 import { PALETTE as C, SERIF } from "../art/palette.js";
-import { TAU, makeLayer, layerRes, LINE, shape, cel, shapeCel, ink, tone, alpha } from "../art/ink.js";
+import { TAU, makeLayer, layerRes, LINE, shape, cel, shapeCel, ink, inkBehind, tone, alpha } from "../art/ink.js";
 import { spacedText } from "../art/draw.js";
 import { CONFIG } from "../config.js";
 import { ZONES } from "../zones/index.js";
@@ -80,6 +80,7 @@ function paintMap() {
     banner(ctx, z.name, x, y > 400 ? y + MED_R + 2 : y - MED_R - 2);
   });
   compass(ctx, 150, 512, 40);
+  helm(ctx, W - 150, 512, 40);
   paintBorder(ctx);
   spacedText(ctx, "THE RIVER JOURNEY", W / 2, TITLE_Y, 34, 8, { color: C.ink });
   return lay;
@@ -113,6 +114,38 @@ function compass(ctx, x, y, r) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("N", 0, -r - 16);
+  ctx.restore();
+}
+
+// A ship's wheel in the compass's quiet finish, balancing it on the right.
+// One silhouette (rim, spokes and handles outlined from behind), then a
+// single line round the hub.
+function helm(ctx, x, y, r) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(0.2);
+  const rim = new Path2D();
+  rim.arc(0, 0, r * 0.74, 0, TAU);
+  rim.moveTo(r * 0.56, 0);
+  rim.arc(0, 0, r * 0.56, 0, TAU);
+  const parts = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i * TAU) / 8;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    const w = 2.4;
+    const len = r * 1.02;
+    parts.push(shape.poly([[-sn * w, c * w], [c * len - sn * w, sn * len + c * w], [c * len + sn * w, sn * len - c * w], [sn * w, -c * w]]));
+    parts.push(shape.oval(c * r * 1.08, sn * r * 1.08, 6.5, 4.2, a));
+  }
+  const hub = shape.oval(0, 0, r * 0.22);
+  for (const p of [...parts, rim, hub]) inkBehind(ctx, p, LINE.detail, C.slate);
+  ctx.fillStyle = tone(4.35);
+  for (const p of parts) ctx.fill(p);
+  ctx.fill(rim, "evenodd");
+  ctx.fillStyle = tone(3.4);
+  ctx.fill(hub);
+  ink(ctx, shape.oval(0, 0, r * 0.1), 2, C.slate);
   ctx.restore();
 }
 
@@ -457,30 +490,42 @@ function trailDots() {
       pts.push(nodePos(zi, li));
     }),
   );
-  // Dense samples along a smooth curve through every stop.
-  const samples = [];
+  // A smooth curve through every stop; each leg between two stops gets its
+  // own evenly spaced dots, centred on the free stretch between the stops.
   const n = pts.length;
+  const clear = STOP_R + 8;
+  // Room kept round each stop: its token, its reel badge and its stars.
+  const keep = pts.flatMap(([px, py]) => [[px, py, clear], [px + 20, py + 15, 17], [px, py + STOP_R + 16, 33]]);
+  const dots = [];
   for (let i = 0; i < n - 1; i++) {
     const p0 = pts[Math.max(0, i - 1)];
     const p1 = pts[i];
     const p2 = pts[i + 1];
     const p3 = pts[Math.min(n - 1, i + 2)];
-    for (let k = 0; k < 60; k++) {
+    const leg = [];
+    let len = 0;
+    for (let k = 0; k <= 60; k++) {
       const t = k / 60;
       const f = (a, b, c, d) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
-      samples.push([f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1]), i]);
+      const x = f(p0[0], p1[0], p2[0], p3[0]);
+      const y = f(p0[1], p1[1], p2[1], p3[1]);
+      if (k) len += Math.hypot(x - leg[k - 1][0], y - leg[k - 1][1]);
+      leg.push([x, y, len]);
     }
-  }
-  samples.push([pts[n - 1][0], pts[n - 1][1], n - 2]);
-  const dots = [];
-  let acc = 0;
-  for (let j = 1; j < samples.length; j++) {
-    acc += Math.hypot(samples[j][0] - samples[j - 1][0], samples[j][1] - samples[j - 1][1]);
-    if (acc < 12) continue;
-    acc = 0;
-    const [x, y, i] = samples[j];
-    if (pts.some(([px, py]) => Math.hypot(px - x, py - y) < STOP_R + 7)) continue;
-    dots.push([x, y, i]);
+    const free = leg.filter(([x, y]) => keep.every(([kx, ky, kr]) => Math.hypot(kx - x, ky - y) >= kr));
+    if (!free.length) continue;
+    const from = free[0][2];
+    const to = free[free.length - 1][2];
+    const count = Math.floor((to - from) / 12) + 1;
+    const first = (from + to) / 2 - ((count - 1) * 12) / 2;
+    for (let d = 0; d < count; d++) {
+      const at = first + d * 12;
+      const j = Math.max(1, leg.findIndex((q) => q[2] >= at));
+      const [x0, y0, s0] = leg[j - 1];
+      const [x1, y1, s1] = leg[j];
+      const u = (at - s0) / (s1 - s0 || 1);
+      dots.push([x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, i]);
+    }
   }
   trail = { ids, dots };
   return trail;

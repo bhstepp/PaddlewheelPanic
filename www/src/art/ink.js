@@ -833,11 +833,16 @@ export function plank(ctx, x, y, w, h, r, { fill = C.silver, horizontal = true, 
 
 // A bold two-tone rope along a line of points: an ink casing, a light core
 // and a few clean strand ticks. Three or more points give a smooth curve.
-//   w   width of the light core (the ink casing adds 2 px a side). Ropes
-//       under 4.5 px get no ticks: at that size they would only be noise.
+//   w   width of the light core. The casing adds the rope's outline on
+//       each side of it, in the weight of the props a rope hangs from,
+//       lashes or sticks out of: LINE.small (3 px) on a rope of 4.5 px or
+//       more, LINE.prop (4 px) on a hawser of 8 px or more. A thin rope
+//       (under 4.5 px) stays thin: 2 px a side and no strand ticks, which
+//       at that size would only be noise.
 //   core, casing   colours (default silver inside ink)
 export function rope(ctx, pts, w = 6, { core = C.silver, casing = C.ink } = {}) {
   const p = pts.length < 3 ? pts : spline(pts, 6);
+  const side = w < 4.5 ? LINE.thin : w < 8 ? LINE.small : LINE.prop;
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -845,7 +850,7 @@ export function rope(ctx, pts, w = 6, { core = C.silver, casing = C.ink } = {}) 
   ctx.moveTo(p[0][0], p[0][1]);
   for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]);
   ctx.strokeStyle = casing;
-  ctx.lineWidth = w + 4;
+  ctx.lineWidth = w + side * 2;
   ctx.stroke();
   ctx.strokeStyle = core;
   ctx.lineWidth = w;

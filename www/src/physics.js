@@ -70,7 +70,11 @@ function tryGrab(h, hooks, events) {
     const vx = h.speed + h.boost;
     // Project the current velocity onto the swing's tangent.
     let omega = (vx * Math.cos(theta) - h.vy * Math.sin(theta)) / L;
-    omega = Math.max(omega, CONFIG.hookMinOmega);
+    // Every swing carries at least the same energy: hookSwingSpeed at the
+    // bottom of the arc, wherever the hook was caught. So a swing held to
+    // the end always flings him the same way.
+    const v2 = CONFIG.hookSwingSpeed ** 2 - 2 * CONFIG.gravity * L * (1 - Math.cos(theta));
+    omega = Math.max(omega, Math.sqrt(Math.max(0, v2)) / L, CONFIG.hookMinOmega);
     h.swing = { hook: k, L, theta, omega, t: 0 };
     h.vy = 0;
     h.boost = 0;

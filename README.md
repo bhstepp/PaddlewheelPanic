@@ -20,12 +20,12 @@ Fifteen levels in five zones. Each zone has its own hand-drawn scenery, an origi
 |---|---|---|
 | Jump | Tap anywhere | Space or click |
 | Higher jump | Hold the tap | Hold Space |
-| Grab a hook, rope or trapeze | Keep holding as you jump past it; let go to fling | Hold Space |
+| Grab a hook, rope or trapeze | Keep holding as you jump past it; let go to fling, or hold on and the swing lets go at the top | Hold Space |
 | Whistle (stuns critters and ghosts, pops barrels, pulls levers) | Swipe up | W or Up arrow |
 | Pause | Pause button, top right | Escape or P |
 
 - **The Captain meter** (top right) rises when a critter hits you (25%) or you fall (35%), and drains slowly while you run cleanly. At 100% the Captain catches you. In chase levels it keeps rising; whistle at levers to send cargo crashing into him.
-- **Rhythm.** Land on the beat for bonus notes. Chain on-beat landings for a combo of up to ×8. Paint steps blink out for the last half beat of each bar, so be in the air then.
+- **Rhythm.** Land on the beat for bonus notes. Chain on-beat landings for a combo of up to ×8. Paint steps tremble, then blink out for the last quarter beat of each bar, so be in the air then.
 - **Instruments.** Pick one up for a power: the trombone lets you hold to glide, the bass drum booms walls apart (swipe up), the tuba bubble saves you from one fall, and the washboard is a dash that nothing can stop.
 - **Stars.** Reach the landing, collect 80% of the notes, and finish without a spill or a bump.
 
@@ -89,7 +89,7 @@ tools/                  dev-only preview pages, the level checker and the
 
 ### Making levels
 
-A level is a list of chunks, each with a difficulty from 0 to 1 and sometimes options (`levels/1-1.js`), or hand-placed objects. The chunks live in `levels/chunks.js` and are authored in time, not pixels: each chunk runs at one speed from the level's speed profile (`speed: [start, end]` in px/s, else its zone's default in `config.js`), and its gaps and spacings come from that speed, the zone song's tempo and jumps simulated with the game's own physics. Serve the repo root and open `tools/level-check.html` to have the planning bot play every level and a week of daily matinees. Each one should be won.
+A level is a list of chunks, each with a difficulty from 0 to 1 and sometimes options (`levels/1-1.js`), or hand-placed objects. The chunks live in `levels/chunks.js` and are authored in time, not pixels: each chunk runs at one speed from the level's speed profile (`speed: [start, end]` in px/s, else its zone's default in `config.js`), and its gaps and spacings come from that speed, the zone song's tempo and jumps, bounces, glides and swings simulated with the game's own physics. Serve the repo root and open `tools/level-check.html` to have the planning bot play every level and a week of daily matinees. Each one should be won.
 
 ## Art and audio
 

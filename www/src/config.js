@@ -65,19 +65,20 @@ export const CONFIG = {
   hookMinLength: 100,
   hookMaxLength: 190,
   hookMinOmega: 2.6,
-  hookPump: 0.35,
-  hookAutoRelease: 1.15,
+  hookSwingSpeed: 1150, // px/s at the bottom of every swing, at least (so each swing flings the same)
+  hookPump: 0,
+  hookAutoRelease: 0.9, // rad past the vertical: a swing held to the end lets go here, flinging forward
   hookMaxTime: 2.4,
   boostDecay: 0.6,
 
   // Springs, balloons and crumbling ledges.
   springVelocity: 1400,  // ~266 px high before any hold
   balloonVelocity: 1150, // ~180 px high before any hold
-  crumbleDelay: 0.6,
+  crumbleDelay: 0.42,   // s after landing: a crumbling ledge drops about as he hops off it
   barrelBobFreq: 2.4,   // rad/s of a barrel's bob
 
   // Instrument power-ups.
-  powerTime: { trombone: 9, drum: 12, tuba: 20, washboard: 5 },
+  powerTime: { trombone: 9, drum: 12, tuba: 20, washboard: 2.4 }, // the dash ends on its own chunk's run-out
   drumUses: 3,
   drumRadius: 640,
   dashMultiplier: 1.35,
@@ -88,7 +89,8 @@ export const CONFIG = {
   comboMax: 8,
 
   // Boss chase levels: the Captain gains steadily; switches knock him back.
-  boss: { meterStart: 30, meterRise: 0.8, switchKnock: 25 },
+  // meterRise: %/s, so a clean run with no lever pulled ends near 80-90.
+  boss: { meterStart: 30, meterRise: 1.15, switchKnock: 25 },
 
   // Captain meter (percent).
   meterStart: 20,

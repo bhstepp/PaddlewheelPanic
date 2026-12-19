@@ -25,6 +25,8 @@ import { CONFIG } from "../config.js";
 import { createHero, stepHero, startJump } from "../physics.js";
 
 export const LEDGE_Y = 520;
+const HOOK_Y = 200; // hooks hang this high: above his hand at the top of a full jump
+const TAU = Math.PI * 2;
 
 const DT = CONFIG.step;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -57,13 +59,14 @@ function holdOf(kind) {
  * every physics step until landing. He moves b.v * DT px a step meanwhile.
  * Cached; depends only on CONFIG.
  */
-export function flight(kind = "full", { vy = 0, drop = 0 } = {}) {
-  const key = `${kind}|${vy}|${drop}`;
+export function flight(kind = "full", { vy = 0, drop = 0, glide = false } = {}) {
+  const key = `${kind}|${vy}|${drop}|${glide}`;
   let f = flights.get(key);
   if (f) return f;
   const hold = holdOf(kind);
   const floor = { type: "dock", x: -1e9, y: 0, w: 2e9, h: 1000, solid: "full", safe: true, dx: 0, dy: 0 };
   const h = createHero(0, 0);
+  if (glide) h.power = { kind: "trombone", t: Infinity, uses: 1 }; // held on the way down: a glide
   if (vy) startJump(h, {}, vy);
   else {
     h.ground = floor;
@@ -88,6 +91,57 @@ export function flight(kind = "full", { vy = 0, drop = 0 } = {}) {
   f ??= { t: path.length * DT, apex, tApex, path };
   flights.set(key, f);
   return f;
+}
+
+const swings = new Map();
+
+/**
+ * A run at hooks, simulated with physics.js: the hero runs at v px/s along a
+ * ledge (top LEDGE_Y) that ends at x 0, presses jump at feet-x `at` and
+ * holds on from then on, so he catches each hook he comes near and swings
+ * until it lets him go. Hooks: [[x, y], ...]. Returns { grabs, land, path,
+ * rel, free }: the hooks he caught (in order), where his feet come back down
+ * to LEDGE_Y after the last swing (null if he never caught one), his feet
+ * [x, y] after every physics step, the step at which the first hook let go
+ * of him, and the first step after that at which he could grab again. Cached.
+ */
+function swingRun(v, hooks, at) {
+  const key = `${v}|${hooks.join(";")}|${at}`;
+  let s = swings.get(key);
+  if (s) return s;
+  const ledge = { type: "dock", x: -1e5, y: LEDGE_Y, w: 1e5, h: 200, solid: "full", safe: true, dx: 0, dy: 0 };
+  const ks = hooks.map(([x, y]) => ({ x, y, grabbed: 0 }));
+  const h = createHero(Math.min(at, 0) - 40, LEDGE_Y);
+  h.ground = ledge;
+  const path = [];
+  const grabs = [];
+  let land = null;
+  let rel = null; // the step at which the first hook lets go of him
+  let free = null; // ...and the first step after that at which he may grab again
+  let pressed = false;
+  let flew = false;
+  for (let n = 0; n < 1200; n++) {
+    if (!pressed && h.x >= at) {
+      pressed = true;
+      h.buffer = CONFIG.jumpBuffer;
+    }
+    const prevY = h.y;
+    stepHero(h, DT, pressed, [ledge], v, {}, ks);
+    if (pressed) path.push([h.x, h.y]);
+    if (!h.ground) flew = pressed;
+    else if (flew) break; // came back down on the ledge: no hook caught
+    if (h.swing && grabs[grabs.length - 1] !== h.swing.hook) grabs.push(h.swing.hook);
+    if (grabs.length && !h.swing && rel === null) rel = path.length - 1;
+    if (rel !== null && free === null && h.grabCD <= 0) free = path.length - 1;
+    if (grabs.length && !h.swing && h.vy > 0 && prevY < LEDGE_Y && h.y >= LEDGE_Y) {
+      land = h.x;
+      break;
+    }
+    if (h.y > LEDGE_Y + 200) break;
+  }
+  s = { grabs: grabs.map((k) => ks.indexOf(k)), land, path, rel, free };
+  swings.set(key, s);
+  return s;
 }
 
 // ---------------------------------------------------------------- builder
@@ -197,6 +251,44 @@ export class Builder {
     const kind = g + Math.max(0, -drop) * 0.5 <= this.hop - 50 ? "tap" : "full";
     const span = this.flight(kind, { drop }).dist;
     return this.notesJump(Math.round(this.x + g / 2 - span / 2), kind, { y, drop, count });
+  }
+
+  /**
+   * Hooks [[dx, y], ...] hung past the end of a ledge (dx from its end),
+   * tried at this speed for take-offs every 8 px (see swingRun): returns
+   * { lo, hi } the take-off feet-x range, relative to the ledge's end, that
+   * catches every hook when the jump is held on, `land` the earliest
+   * distance from the ledge's end at which such a swing comes back down to
+   * the ledge's height, and for the take-off in the middle of the range
+   * `path` (feet positions), `rel` (the step at which the first hook lets
+   * go) and `free` (the first step after that at which he may grab again).
+   * Null if no take-off catches them all.
+   */
+  swing(hooks) {
+    let lo = null;
+    let hi = null;
+    let land = Infinity;
+    for (let at = -this.sec(1.0); at <= this.sec(0.15); at += 8) {
+      const s = swingRun(this.v, hooks, at);
+      if (s.grabs.length !== hooks.length || s.land === null) continue;
+      lo ??= at;
+      hi = at;
+      land = Math.min(land, s.land);
+    }
+    if (lo === null) return null;
+    const mid = lo + Math.round((hi - lo) / 16) * 8;
+    return { ...swingRun(this.v, hooks, mid), lo, hi, land: Math.round(land) };
+  }
+
+  // Notes along a simulated path of feet positions (shifted by x0), at
+  // even steps between the fractions from and to of it, at mid-body height.
+  notesPath(path, x0, { from = 0.1, to = 0.9, count = 5, lift = CONFIG.heroHeight / 2 } = {}) {
+    const n = path.length;
+    for (let i = 0; i < count; i++) {
+      const u = count === 1 ? (from + to) / 2 : from + ((to - from) * i) / (count - 1);
+      const [px, py] = path[Math.min(n - 1, Math.max(0, Math.round(u * (n - 1))))];
+      this.add({ type: "note", x: Math.round(x0 + px), y: Math.round(py - lift) });
+    }
   }
 
   // ---- placing things
@@ -388,7 +480,8 @@ export const CHUNKS = {
     b.add({ type: "power", kind: "tuba", x: x0 + b.sec(0.65), y: 470 });
   },
 
-  // The washboard: dash through a row of critters (WHAM!).
+  // The washboard: dash through a row of critters (WHAM!). The dash ends
+  // on this chunk's run-out, so the next chunk is played at its own speed.
   dashRun(b) {
     const g = b.jumpGap(0.3);
     b.arcOver(g);
@@ -397,7 +490,8 @@ export const CHUNKS = {
     const dash = b.v * CONFIG.dashMultiplier; // px/s while it lasts
     const first = lead + Math.round(dash * 0.75);
     const sp = Math.round(dash * 0.32);
-    const { x0 } = b.ledge(first + 3 * sp + b.sec(1.0));
+    const left = Math.max(0, CONFIG.powerTime.washboard - 0.75 - 3 * 0.32); // seconds of dash past the last critter
+    const { x0 } = b.ledge(first + 3 * sp + Math.round(dash * left) + b.sec(0.3));
     b.add({ type: "power", kind: "washboard", x: x0 + lead, y: 470 });
     for (let k = 0; k < 4; k++) b.add({ type: "critter", x: x0 + first + k * sp, y: LEDGE_Y });
     b.notesRow(x0 + first - Math.round(sp / 2), LEDGE_Y - 50, 4 * sp, 7);
@@ -480,121 +574,228 @@ export const CHUNKS = {
     b.add({ type: "deco", kind: b.perch, x: shed + 460, y: LEDGE_Y });
   },
 
-  // ---- Not ported yet: the pieces below still use pixel distances made for
-  // the old 240-330 px/s run.
+  // ---- Hooks: hold to grab, let go to fling. Every swing carries the same
+  // energy (CONFIG.hookSwingSpeed), so held to the end it always flings him
+  // the same way; the gaps are laid out by simulating that.
 
-  // A wide gap with a hook: jump, keep holding to grab, let go to fling.
+  // A gap too wide to jump, with a hook over it: jump and keep holding.
   hookSwing(b, d) {
-    const x0 = b.x;
-    b.add({ type: "hook", x: x0 + 140, y: 285 });
-    b.notesArc(x0 + 60, 470, 300, 110, 5);
-    b.gap(Math.round(lerp(330, 360, d)));
-    b.ledge(560);
+    const g = b.jumpGap(d * 0.5);
+    b.arcOver(g);
+    b.gap(g);
+    const { x1 } = b.ledge(b.sec(1.0));
+    const hx = b.sec(0.45);
+    const s = b.swing([[hx, HOOK_Y]]);
+    b.add({ type: "hook", x: x1 + hx, y: HOOK_Y });
+    b.notesPath(s.path, x1, { from: 0.42, to: 0.92, count: 5 });
+    const margin = Math.round(lerp(b.sec(0.32), b.sec(0.14), d));
+    b.gap(s.land - margin);
+    b.ledge(margin + b.sec(0.8));
   },
-  // Two hooks in a row: grab, fling, grab again.
+
+  // Two hooks in a row: the second hangs where he can catch it as soon as
+  // the first has flung him, if he holds on (or lets go and grabs again).
   hookChain(b, d) {
-    const x0 = b.x;
-    b.add({ type: "hook", x: x0 + 140, y: 285 });
-    b.add({ type: "hook", x: x0 + 480, y: 285 });
-    b.notesArc(x0 + 220, 400, 260, 70, 4);
-    b.gap(Math.round(lerp(660, 690, d)));
-    b.ledge(560);
+    const g = b.jumpGap(d * 0.5);
+    b.arcOver(g);
+    b.gap(g);
+    const { x1 } = b.ledge(b.sec(1.0));
+    const h1 = [b.sec(0.45), HOOK_Y];
+    const one = b.swing([h1]);
+    const [fx] = one.path[one.free];
+    const h2 = [Math.round(fx + lerp(150, 175, d)), HOOK_Y];
+    const s = b.swing([h1, h2]);
+    b.add({ type: "hook", x: x1 + h1[0], y: HOOK_Y });
+    b.add({ type: "hook", x: x1 + h2[0], y: HOOK_Y });
+    b.notesPath(s.path.slice(s.rel), x1, { from: 0.05, to: 0.9, count: 6 });
+    const margin = Math.round(lerp(b.sec(0.32), b.sec(0.14), d));
+    b.gap(s.land - margin);
+    b.ledge(margin + b.sec(0.8));
   },
-  // Ledges that give way a moment after you land: keep moving.
+
+  // Ledges that give way a moment after you land: hop along them, one a beat.
   crumbleRun(b, d) {
     const n = 3 + Math.round(d * 2);
-    b.gap(120);
+    const pitch = b.cadence(0.45, 0.6);
+    const g = Math.round(b.hop * lerp(0.3, 0.45, d));
+    const w = Math.max(110, pitch - g);
+    const g0 = b.jumpGap(d * 0.5);
+    b.arcOver(g0);
+    b.gap(g0);
     for (let i = 0; i < n; i++) {
-      b.add({ type: "crumble", x: b.x, y: LEDGE_Y, w: 150 });
-      b.notesArc(b.x + 100, 420, 160, 60, 2);
-      b.x += 150 + Math.round(lerp(100, 125, d));
+      b.add({ type: "crumble", x: b.x, y: LEDGE_Y, w });
+      b.x += w;
+      const gg = i < n - 1 ? g : b.jumpGap(d * 0.5);
+      b.arcOver(gg, { count: i < n - 1 ? 2 : 3 });
+      b.gap(gg);
     }
-    b.ledge(520);
+    b.ledge(b.sec(1.0));
   },
-  // A springboard launches you over a tall wall of crates.
+
+  // A springboard launches you over a tall wall of crates (no input needed;
+  // the notes show the arc).
   springWall(b, d) {
-    b.gap(Math.round(lerp(110, 140, d)));
-    const { x0 } = b.ledge(1000, { dress: false });
-    b.add({ type: "spring", x: x0 + 300, y: LEDGE_Y });
-    for (let k = 0; k < 3; k++) b.crate(x0 + 470, 80, LEDGE_Y - k * 80);
-    b.notesArc(x0 + 330, 240, 220, 60, 4);
+    const g = b.jumpGap(d * 0.5);
+    b.arcOver(g);
+    b.gap(g);
+    const lead = b.sec(lerp(0.9, 0.7, d));
+    const vy = CONFIG.springVelocity;
+    const low = flight("tap", { vy });
+    // The wall stands where a plain bounce has just cleared its corner.
+    const up = low.path.findIndex((y) => y >= 3 * CW + 6);
+    const wallDx = 8 + CONFIG.heroHalfWidth + b.sec((up + 1) * DT) + b.sec(0.06);
+    const landDx = 8 + b.sec(low.t);
+    const { x0 } = b.ledge(lead + Math.max(wallDx + CW, landDx) + b.sec(0.6), { dress: false });
+    const sx = x0 + lead;
+    b.add({ type: "spring", x: sx, y: LEDGE_Y });
+    for (let k = 0; k < 3; k++) b.crate(sx + wallDx, 80, LEDGE_Y - k * CW);
+    b.notesJump(sx + 8, "tap", { vy, count: 5, from: 0.12, to: 0.88 });
   },
-  // Paint-stroke steps that come and go on the beat.
+
+  // Paint-stroke steps that blink out together for the last quarter beat of
+  // every bar (so it works at any tempo and speed): hop the gaps between
+  // them, and be in the air when they tremble. A step and its gap last
+  // three beats, which leaves room for both hops wherever the bar falls.
   beatSteps(b, d) {
-    const n = 3 + Math.round(d * 2);
-    // Every step blinks out together for the last half beat of each bar,
-    // so the player keeps time by being in the air then. One shared phase
-    // works at any tempo and any run speed; harder sets are just longer.
-    const on = 3.5;
-    // Wide steps with short gaps leave room to pick the moment to jump.
-    const gap = 80;
-    b.gap(110);
+    const n = 2 + Math.round(d);
+    const pitch = b.sec((3 * 60) / b.bpm);
+    const g = b.jumpGap(lerp(0.05, 0.4, d));
+    const g0 = b.jumpGap(d * 0.5);
+    b.arcOver(g0);
+    b.gap(g0);
     for (let i = 0; i < n; i++) {
-      b.add({ type: "beat", x: b.x, y: LEDGE_Y, w: 200, period: 4, on, offset: 0 });
-      b.notesArc(b.x + 150, 440, 130, 60, 2);
-      b.x += 200 + gap;
+      b.add({ type: "beat", x: b.x, y: LEDGE_Y, w: pitch - g, period: 4, on: 3.75, offset: 0 });
+      b.x += pitch - g;
+      const gg = i < n - 1 ? g : b.jumpGap(d * 0.5);
+      b.arcOver(gg, { count: 3 });
+      b.gap(gg);
     }
-    b.x -= gap;
-    b.gap(140);
-    b.ledge(520);
+    b.ledge(b.sec(1.0));
   },
-  // Platforms riding up and down on chains.
+
+  // Platforms riding up and down on chains, a hop apart. They move in a
+  // swell that travels with the hero (each one hop's time behind the one
+  // before), so every lift he lands on is where the last one was.
   liftHop(b, d) {
     const n = 2 + Math.round(d);
-    b.gap(150);
+    const w = Math.max(160, b.sec(0.38));
+    const range = Math.round(lerp(36, 64, d));
+    const speed = lerp(1.6, 2.2, d);
+    const baseY = 480;
+    const pitch = Math.max(w + 60, b.cadence(0.6, 0.8));
+    const g0 = b.jumpGap(lerp(0.2, 0.5, d));
+    b.arcOver(g0, { drop: baseY - LEDGE_Y, count: 3 });
+    b.gap(g0);
+    const phase0 = b.r() * TAU;
     for (let i = 0; i < n; i++) {
-      b.add({ type: "lift", x: b.x, y: 470, w: 160, range: Math.round(lerp(50, 80, d)), speed: 1.3 + d * 0.5, phase: i * 1.7 });
-      b.notesArc(b.x + 40, 380, 120, 40, 2);
-      b.x += 160 + 150;
+      const phase = (((phase0 - (speed * i * pitch) / b.v) % TAU) + TAU) % TAU;
+      b.add({ type: "lift", x: b.x, y: baseY, w, range, speed, phase });
+      if (i === n - 1) break;
+      b.x += w;
+      b.arcOver(pitch - w, { y: baseY, count: 3 });
+      b.x += pitch - w;
     }
-    b.x -= 150;
-    b.gap(150);
-    b.ledge(520);
+    b.x += w;
+    const g1 = b.jumpGap(lerp(0.2, 0.5, d));
+    b.arcOver(g1, { y: baseY, drop: LEDGE_Y - baseY, count: 3 });
+    b.gap(g1);
+    b.ledge(b.sec(1.0));
   },
-  // Bounce from balloon to balloon across open water.
+
+  // Bounce from balloon to balloon across open water. They hang one plain
+  // bounce apart, so after the jump onto the first the bounces carry him;
+  // in harder rows one gap is a held bounce long (the notes show which).
   balloonHop(b, d) {
     const n = 2 + Math.round(d * 2);
-    b.gap(170);
+    const vy = CONFIG.balloonVelocity;
+    const top = 440; // balloon tops bob around this
+    const rise = LEDGE_Y - top;
+    const g = b.jumpGap(d * 0.4);
+    b.arcOver(g);
+    b.gap(g);
+    const { x1 } = b.ledge(b.sec(0.9));
+    // The first balloon is where a full jump from just before the ledge's
+    // end comes down on it.
+    const t0 = x1 - b.sec(0.12);
+    let mid = b.notesJump(t0, "full", { drop: -rise, count: 3 });
     for (let i = 0; i < n; i++) {
-      b.add({ type: "balloon", x: b.x, y: 440 });
-      b.notesArc(b.x + 40, 300, 220, 80, 3);
-      b.x += 250;
+      b.add({ type: "balloon", x: Math.round(mid - 28), y: top });
+      if (i === n - 1) break;
+      const kind = d >= 0.6 && i === n - 2 ? "full" : "tap";
+      mid = b.notesJump(mid, kind, { vy, y: top, count: 3 });
     }
-    b.x += 30;
-    b.ledge(560);
+    // Down from the last one to a ledge.
+    const end = b.notesJump(mid, "tap", { vy, y: top, drop: rise, count: 3 });
+    b.x = Math.round(end - b.sec(0.3));
+    b.ledge(b.sec(1.1));
   },
-  // A hall with floating ghosts at head height: whistle to spook them.
+
+  // A hall with floating ghosts at head height: whistle to spook them (and
+  // collect the notes under them), or jump high over them.
   ghostHall(b, d) {
-    b.gap(Math.round(lerp(110, 140, d)));
-    const { x0 } = b.ledge(d > 0.5 ? 1100 : 900);
-    b.add({ type: "ghost", x: x0 + 450, y: 450 });
-    if (d > 0.5) b.add({ type: "ghost", x: x0 + 780, y: 450, range: 60 });
-    b.notesRow(x0 + 300, 470, 500, 5);
+    const g = b.jumpGap(d * 0.6);
+    b.arcOver(g);
+    b.gap(g);
+    const two = d > 0.5;
+    const lead = b.sec(1.0);
+    const sp = two ? b.sec(lerp(0.6, 0.8, d)) : 0;
+    const { x0 } = b.ledge(lead + sp + b.sec(0.9));
+    b.add({ type: "ghost", x: x0 + lead, y: 450 });
+    if (two) b.add({ type: "ghost", x: x0 + lead + sp, y: 450, range: 60 });
+    b.notesRow(x0 + lead - b.sec(0.3), 470, sp + b.sec(0.6), two ? 6 : 4);
   },
+
+  // The bass drum: BOOM the wall of crates (and the critter past it) away.
   drumWall(b) {
-    b.gap(120);
-    const { x0 } = b.ledge(1000, { dress: false });
-    b.add({ type: "power", kind: "drum", x: x0 + 160, y: 470 });
-    b.add({ type: "crate", x: x0 + 520, y: LEDGE_Y, w: 90, h: 90, breakable: true });
-    b.add({ type: "crate", x: x0 + 520, y: LEDGE_Y - 90, w: 90, h: 70, breakable: true });
-    b.add({ type: "critter", x: x0 + 820, y: LEDGE_Y });
-    b.notesRow(x0 + 520, 470, 200, 3);
+    const g = b.jumpGap(0.3);
+    b.arcOver(g);
+    b.gap(g);
+    const lead = b.sec(0.5);
+    const wall = lead + b.sec(1.1);
+    const crit = wall + 90 + b.sec(0.8);
+    const { x0 } = b.ledge(crit + b.sec(0.9), { dress: false });
+    b.add({ type: "power", kind: "drum", x: x0 + lead, y: 470 });
+    b.add({ type: "crate", x: x0 + wall, y: LEDGE_Y, w: 90, h: 90, breakable: true });
+    b.add({ type: "crate", x: x0 + wall, y: LEDGE_Y - 90, w: 90, h: 70, breakable: true });
+    b.add({ type: "critter", x: x0 + crit, y: LEDGE_Y });
+    b.notesRow(x0 + wall - b.sec(0.1), 470, 90 + b.sec(0.2), 3);
   },
+
+  // The slide trombone: a gap far too wide to jump, glided across.
   tromboneGap(b) {
-    b.gap(120);
-    const { x0, x1 } = b.ledge(600);
-    b.add({ type: "power", kind: "trombone", x: x0 + 250, y: 470 });
-    b.add({ type: "hint", x: x0 + 240, text: "JUMP, THEN HOLD TO GLIDE", desktop: "JUMP, THEN HOLD SPACE TO GLIDE" });
-    b.notesArc(x1 - 40, 360, 420, 40, 6);
-    b.gap(380);
-    b.ledge(600);
+    const g = b.jumpGap(0.3);
+    b.arcOver(g);
+    b.gap(g);
+    const lead = b.sec(0.5);
+    const { x0, x1 } = b.ledge(lead + b.sec(1.1));
+    b.add({ type: "power", kind: "trombone", x: x0 + lead, y: 470 });
+    b.add({ type: "hint", x: x0 + lead + b.sec(0.05), text: "JUMP, THEN HOLD TO GLIDE", desktop: "JUMP, THEN HOLD SPACE TO GLIDE" });
+    // A jump held all the way glides this far; the gap takes about two thirds of it.
+    const glide = b.flight("full", { glide: true });
+    const gap = Math.max(Math.round(b.leap * 1.45), Math.round(glide.dist * 0.65));
+    const at = x1 - Math.round((glide.dist - gap) / 2); // the middle of the take-offs that make it
+    const f = flight("full", { glide: true });
+    b.notesPath(f.path.map((y, k) => [b.v * (k + 1) * DT, LEDGE_Y - y]), at, { from: 0.2, to: 0.85, count: 6 });
+    b.gap(gap);
+    // Long enough that a glide held all the way from the last moment lands on it.
+    b.ledge(Math.max(b.sec(1.1), glide.dist - gap + b.sec(0.55)));
   },
+
+  // A hook over a gap; the reel floats at the top of the fling.
   reelHook(b) {
-    const x0 = b.x;
-    b.add({ type: "hook", x: x0 + 140, y: 285 });
-    b.add({ type: "reel", x: x0 + 345, y: 330 });
-    b.gap(340);
-    b.ledge(600);
+    const g = b.jumpGap(0.3);
+    b.arcOver(g);
+    b.gap(g);
+    const { x1 } = b.ledge(b.sec(1.0));
+    const hx = b.sec(0.45);
+    const s = b.swing([[hx, HOOK_Y]]);
+    b.add({ type: "hook", x: x1 + hx, y: HOOK_Y });
+    b.notesPath(s.path.slice(0, s.rel), x1, { from: 0.45, to: 0.95, count: 3 });
+    const top = s.path.slice(s.rel).reduce((a, p) => (p[1] < a[1] ? p : a));
+    b.add({ type: "reel", x: Math.round(x1 + top[0]), y: Math.round(top[1] - CONFIG.heroHeight / 2) });
+    const margin = b.sec(0.25);
+    b.gap(s.land - margin);
+    b.ledge(margin + b.sec(0.8));
   },
 };
 

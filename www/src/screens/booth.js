@@ -14,11 +14,10 @@ import { levelDef } from "../levels/index.js";
 import { SONGS } from "../music/songs.js";
 import { FILTERS } from "../art/film.js";
 import { noteGlyph } from "../art/draw.js";
-import { button, inside, reelIcon, TAP_PAD } from "./common.js";
-import { isUnlocked, zoneVignette, pageBorder } from "./map.js";
+import { button, inside, reelIcon, TAP_PAD, boldFrame, PAGE, fitLabel } from "./common.js";
+import { isUnlocked, zoneVignette } from "./map.js";
 
 const W = CONFIG.width;
-const H = CONFIG.height;
 const TAU = Math.PI * 2;
 
 // One line of ballyhoo per lobby card.
@@ -39,7 +38,8 @@ const TAGLINES = {
   "5-2": "The greatest little show on the pier!",
   "5-3": "One last ride on the big coaster!",
 };
-const SHORT = ["RIVER", "PEAKS", "MANOR", "STUDIO", "PIER"];
+// Each zone's column label on the shelf (the map's names, shortened).
+const SHORT = ["RIVER", "MOUNTAINS", "MANOR", "STUDIO", "PIER"];
 
 // ---------------------------------------------------------------- layout
 
@@ -83,18 +83,14 @@ export function boothLayout() {
 
 // ---------------------------------------------------------------- drawing helpers
 
-// The poster's frame: the map's double rule with round corner bosses, in
-// paper.
-function frame(ctx) {
-  pageBorder(ctx, C.paper);
-}
-
-// A group heading: spaced capitals and a rule running to the group's edge.
+// A group heading: spaced capitals and a rule running to the group's edge,
+// or to a note at its right end (a hint the player needs, so it is as
+// readable as the heading, a step smaller).
 function heading(ctx, text, x, y, right, note = "") {
   const w = spacedText(ctx, text, x, y, 18, 3, { color: C.silver, align: "left" });
   let end = right;
   if (note) {
-    const nw = spacedText(ctx, note, right, y, 14, 3, { color: C.ash, align: "right", weight: "normal" });
+    const nw = spacedText(ctx, note, right, y, 16, 2, { color: C.silver, align: "right" });
     end = right - nw - 16;
   }
   ctx.save();
@@ -224,11 +220,11 @@ export function registerBooth(extras) {
       if (open) spacedText(ctx, "?", cx, y + 120, 34, 0, { color: C.ash, italic: true });
       else padlock(ctx, cx, y + 116, C.ash);
       spacedText(ctx, open ? `REEL ${id} IS STILL MISSING` : `STOP ${id} IS STILL LOCKED`, cx, y + 214, 18, 3, { color: C.paper });
-      ctx.font = `italic 18px ${SERIF}`;
-      ctx.fillStyle = C.ash;
+      ctx.font = `italic 20px ${SERIF}`;
+      ctx.fillStyle = C.silver;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      wrap(ctx, open ? `Look high and low in \u201c${def.name}\u201d` : "Keep traveling along the river", cx, y + 254, w - 120, 26);
+      wrap(ctx, open ? `Look high and low in \u201c${def.name}\u201d` : "Keep traveling along the river", cx, y + 254, w - 120, 28);
       ctx.restore();
       return;
     }
@@ -313,9 +309,8 @@ export function registerBooth(extras) {
 
     draw(ctx, t) {
       now = t;
-      ctx.fillStyle = C.ink;
-      ctx.fillRect(0, 0, W, H);
-      frame(ctx);
+      // The poster: black, in the menus' frame (the map's, in paper).
+      boldFrame(ctx, PAGE, { color: C.paper, fill: C.ink });
 
       // Header.
       button(ctx, BACK, "MAP", { size: 18, spacing: 3, pressed: pressed("back") });
@@ -326,7 +321,9 @@ export function registerBooth(extras) {
       // Film reels: the shelf (one column per zone) and the lobby card.
       heading(ctx, "FILM REELS", M, TOP + 8, M + 5 * TILE_W + 4 * GAP);
       ZONES.forEach((z, zi) => {
-        spacedText(ctx, SHORT[zi], cell(zi, 0).x + TILE_W / 2, SHELF_Y - 20, 14, 3, { color: C.ash });
+        // A label keeps to its column (a long one closes up its spacing).
+        const [size, spacing] = fitLabel(ctx, SHORT[zi], TILE_W + GAP - 4, 14, 3);
+        spacedText(ctx, SHORT[zi], cell(zi, 0).x + TILE_W / 2, SHELF_Y - 20, size, spacing, { color: C.silver });
         z.levels.forEach((id, li) => tile(ctx, id, zi, li, t));
       });
       lobbyCard(ctx, selected, t);

@@ -1,0 +1,244 @@
+<!doctype html><meta charset="utf-8"><title>Bot self-test</title>
+<body style="margin:24px;background:#f8f6f0;color:#171614;font:15px/1.5 Georgia,serif">
+<h1 style="font-size:22px">Bot self-test</h1>
+<p style="max-width:60em">The planning bot (tools/bot.js) stands on two things: the game plays out the same way every time it is
+given the same inputs, and a copy of a running game (tools/clone.js) goes on exactly like the original.
+This page checks both on real runs.</p>
+<pre id="out" style="font:12px/1.5 ui-monospace,Menlo,Consolas,monospace">Running…</pre>
+<script type="module">
+// ?levels=1-1,3-2   levels to test (default: one from every zone; "all" for every level)
+// ?seconds=20       how long each copy is compared with the original
+// ?every=5          a new copy is made this often (seconds of play)
+import { Game } from "../www/src/game.js";
+import { LEVELS, levelDef } from "../www/src/levels/index.js";
+import { ZONES } from "../www/src/zones/index.js";
+import { deepClone, cloneGame, fingerprints } from "./clone.js";
+import { DEFAULTS, lab } from "./bot.js";
+
+const q = new URLSearchParams(location.search);
+const out = document.getElementById("out");
+const lines = [];
+let failed = 0;
+const say = (ok, text) => {
+  if (!ok) failed++;
+  lines.push(`${ok ? "ok  " : "FAIL"} ${text}`);
+  out.textContent = lines.join("\n");
+};
+const pause = () => new Promise((r) => setTimeout(r));
+
+const SECONDS = Math.max(1, Number(q.get("seconds")) || 20);
+const EVERY = Math.max(1, Number(q.get("every")) || 5);
+const DT = lab.DT;
+const ask = q.get("levels");
+const ids = ask === "all" ? Object.keys(LEVELS) : ask ? ask.split(",").filter(Boolean) : ZONES.map((z) => z.levels[Math.min(1, z.levels.length - 1)]);
+
+// ---- copying, on its own
+
+{
+  class Thing {
+    constructor() {
+      this.n = 1;
+    }
+    twice() {
+      return this.n * 2;
+    }
+  }
+  const shared = { v: 1 };
+  const a = { thing: new Thing(), list: [shared, shared], p: shared, def: { big: true }, when: new Date(5), bytes: new Uint8Array([1, 2]), map: new Map([["k", shared]]), set: new Set([shared]) };
+  a.self = a;
+  const b = deepClone(a);
+  const problems = [];
+  if (b === a || b.self !== b) problems.push("a cycle is not kept");
+  if (!(b.thing instanceof Thing) || b.thing === a.thing || b.thing.twice() !== 2) problems.push("a class instance loses its class");
+  if (b.p === shared || b.list[0] !== b.p || b.list[1] !== b.p || b.map.get("k") !== b.p || !b.set.has(b.p)) problems.push("one object referred to twice becomes two");
+  if (b.def !== a.def) problems.push("level data (def) is copied instead of shared");
+  if (b.bytes === a.bytes || b.bytes[1] !== 2 || b.when === a.when || b.when.getTime() !== 5) problems.push("typed arrays or dates are not copied");
+  b.thing.n = 7;
+  b.list.push(1);
+  if (a.thing.n !== 1 || a.list.length !== 2) problems.push("changing the copy changes the original");
+  say(!problems.length, `deepClone keeps classes, cycles and shared references${problems.length ? `: ${problems.join("; ")}` : ""}`);
+}
+
+// ---- the game and its copies, on real runs
+
+// What is compared after every step.
+const FIELDS = ["x", "y", "vy", "state", "meter", "notes", "falls", "hits", "bonks", "game"];
+function sig(g) {
+  const h = g.hero;
+  return [h.x, h.y, h.vy, h.state, g.meter, g.notes, g.falls, g.hits, g.bonks, g.state];
+}
+function differ(a, b) {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return `${FIELDS[i]} ${b[i]} instead of ${a[i]}`;
+  return "";
+}
+
+// A game that writes down every call made to the one instance being played
+// (the bot's copies are of this class too, and stay silent). Every MARK
+// steps it also takes fingerprints of its whole state (the hero, the game's
+// own fields and every list of the level): state that copies lose, or
+// wrongly share with the game, shows up there even while the hero is not
+// yet affected.
+const MARK = 64;
+const tape = { of: null, calls: [], sigs: [], marks: [] };
+class Taped extends Game {
+  setMusicTime(t) {
+    if (this === tape.of) tape.calls.push(["setMusicTime", t]);
+    super.setMusicTime(t);
+  }
+  press() {
+    if (this === tape.of) tape.calls.push(["press"]);
+    super.press();
+  }
+  whistle() {
+    if (this === tape.of) tape.calls.push(["whistle"]);
+    super.whistle();
+  }
+  step(dt, held) {
+    if (this === tape.of) tape.calls.push(["step", dt, held]);
+    super.step(dt, held);
+    if (this !== tape.of) return;
+    tape.sigs.push(sig(this));
+    if (tape.sigs.length % MARK === 0) tape.marks.push(fingerprints(this));
+  }
+}
+if (typeof Game.prototype.down === "function") {
+  Taped.prototype.down = function () {
+    if (this === tape.of) tape.calls.push(["down"]);
+    Game.prototype.down.call(this);
+  };
+}
+
+function newGame(Class, id, count) {
+  const hooks = { sfx: () => count.calls++, haptic: () => count.calls++, musicTime: () => 0, win: (r) => (count.result = r), lose: (r) => (count.result = r) };
+  const g = new Class(hooks);
+  g.load(levelDef(id), {});
+  return g;
+}
+
+for (const id of ids) {
+  await pause();
+  // 1. The bot plays the level; every call it makes is written down.
+  const first = { calls: 0, result: null };
+  const g0 = newGame(Taped, id, first);
+  tape.of = g0;
+  tape.calls = [];
+  tape.sigs = [];
+  tape.marks = [];
+  const bot = new lab.Planner(g0, { ...DEFAULTS, windows: false });
+  const witness = new lab.Witness(bot); // the checks every run of the bot makes on itself
+  while (!first.result && bot.time < DEFAULTS.maxTime) {
+    bot.step();
+    witness.step();
+  }
+  tape.of = null;
+  const calls = tape.calls;
+  const sigs = tape.sigs;
+  const marks = tape.marks;
+  const secs = (sigs.length * DT).toFixed(1);
+  if (!first.result) {
+    say(false, `${id}: the bot did not finish the level`);
+    continue;
+  }
+  witness.again(levelDef(id), undefined, first.result);
+  say(!witness.problem, `${id}: the bot's own checks on its copies find nothing wrong${witness.problem ? `: ${witness.problem}` : ""}`);
+
+  // 2. The same calls on a fresh game: the same run, step for step.
+  await pause();
+  const second = { calls: 0, result: null };
+  const g1 = newGame(Game, id, second);
+  let n = 0;
+  let diff = "";
+  for (const c of calls) {
+    g1[c[0]](c[1], c[2]);
+    if (c[0] !== "step") continue;
+    diff = differ(sigs[n++], sig(g1));
+    if (!diff && n % MARK === 0) {
+      const was = marks[n / MARK - 1];
+      const now = fingerprints(g1);
+      for (const k in was) if (was[k] !== now[k]) diff ||= `${k} is not the same (the bot's copies share it with the game, or it is random)`;
+    }
+    if (diff) break;
+  }
+  if (!diff && JSON.stringify(second.result) !== JSON.stringify(first.result)) diff = "a different result at the end";
+  say(!diff, `${id}: the same inputs give the same run (${sigs.length} steps, ${secs} s, ${first.result.won ? "won" : "lost"})${diff ? `: step ${n}: ${diff}` : ""}`);
+  if (diff) continue;
+
+  // 3. Again, now making copies along the way and playing them side by side
+  //    with the original: full copies for SECONDS each, and the cut-down
+  //    views the planner uses for as long as it would use them.
+  await pause();
+  const third = { calls: 0, result: null };
+  const A = newGame(Game, id, third);
+  const planner = new lab.Planner(A, { ...DEFAULTS });
+  const live = [];
+  const tally = { copy: 0, view: 0, copySteps: Infinity, viewSteps: Infinity, longest: 0 };
+  let wrong = "";
+  let disturbed = "";
+  const retire = (c) => {
+    live.splice(live.indexOf(c), 1);
+    const steps = n - c.from;
+    tally[c.kind]++;
+    if (c.kind === "copy") {
+      tally.copySteps = Math.min(tally.copySteps, steps);
+      tally.longest = Math.max(tally.longest, steps);
+    } else tally.viewSteps = Math.min(tally.viewSteps, steps);
+  };
+  const add = () => {
+    const B = cloneGame(A);
+    live.push({ kind: "copy", g: B, from: n, until: n + Math.round(SECONDS / DT), limit: Infinity });
+    const v = planner.view();
+    live.push({ kind: "view", g: v.g, from: n, until: Infinity, limit: v.limit });
+    // A copy must not share anything the original changes, and must keep quiet.
+    const problems = [];
+    if (B.hero === A.hero || B.level === A.level || B.level.platforms === A.level.platforms) problems.push("shares state with the original");
+    if (B.def !== A.def || B.theme !== A.theme) problems.push("copies level data or art instead of sharing it");
+    if (B.hooks === A.hooks || B.fx === A.fx || B.boat === A.boat) problems.push("keeps the real hooks, effects or Captain vehicle");
+    if (B.boat && B.boat.extra !== 0) problems.push("its stand-in vehicle has no `extra`");
+    if (A.record && A.record.length && B.record.length) problems.push("still records a ghost");
+    if (v.g.level.decos.length || v.g.level.platforms.length > A.level.platforms.length) problems.push("the cut-down view is not cut down");
+    if (problems.length && !wrong) wrong = `copy made at ${(n * DT).toFixed(1)} s ${problems.join(", ")}`;
+  };
+  n = 0;
+  add();
+  for (const c of calls) {
+    A[c[0]](c[1], c[2]);
+    for (const k of live) k.g[c[0]](c[1], c[2]);
+    if (c[0] !== "step") continue;
+    const now = sig(A);
+    if (!disturbed) disturbed = differ(sigs[n], now);
+    n++;
+    // Every MARK steps the whole state is compared, by fingerprint: the
+    // original with the first run, and every full copy with the original.
+    const prints = n % MARK === 0 ? fingerprints(A) : null;
+    if (prints && !disturbed) {
+      const was = marks[n / MARK - 1];
+      for (const k in was) if (was[k] !== prints[k]) disturbed ||= `${k} is not the same after ${(n * DT).toFixed(1)} s (a copy shares it with the original)`;
+    }
+    for (const k of live.slice()) {
+      // A view is only good until the hero reaches the end of its stretch of level.
+      if (k.kind === "view" && A.hero.x > k.limit) {
+        retire(k);
+        continue;
+      }
+      let d = differ(now, sig(k.g));
+      if (!d && prints && k.kind === "copy") {
+        const own = fingerprints(k.g);
+        for (const p in prints) if (prints[p] !== own[p]) d ||= `${p} is not the same`;
+      }
+      if (d && !wrong) wrong = `${k.kind === "copy" ? "copy" : "cut-down view"} made at ${(k.from * DT).toFixed(1)} s differs ${((n - k.from) * DT).toFixed(2)} s later: ${d}`;
+      if (d || n >= k.until) retire(k);
+    }
+    if (wrong) break;
+    if (n % Math.round(EVERY / DT) === 0 && A.state === "play") add();
+  }
+  const short = Math.round(SECONDS / DT);
+  if (!wrong && tally.longest < Math.min(short, sigs.length)) wrong = `no copy was compared for ${SECONDS} s`;
+  say(!wrong, `${id}: ${tally.copy + live.filter((k) => k.kind === "copy").length} copies went on like the original, each compared for up to ${(Math.min(short, tally.longest) * DT).toFixed(0)} s; so did ${tally.view + live.filter((k) => k.kind === "view").length} cut-down views${wrong ? `: ${wrong}` : ""}`);
+  const noise = third.calls !== second.calls ? `the original's hooks were called ${third.calls} times instead of ${second.calls}` : "";
+  say(!disturbed && !noise, `${id}: playing the copies leaves the original alone${disturbed ? `: ${disturbed}` : ""}${noise ? `: ${noise}` : ""}`);
+}
+
+lines.push("", failed ? `${failed} FAILED` : "ALL PASSED");
+out.textContent = lines.join("\n");
+window.done = { failed };
+</script>

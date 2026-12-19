@@ -23,7 +23,7 @@ import { CONFIG } from "../../config.js";
 import { TAU, LINE, rng, makeLayer, layerRes, cached, shape, cel, shapeCel, ink, inkBehind, rope, tone, alpha } from "../ink.js";
 import { registerChaser } from "../../entities/chasers.js";
 import { Chaser, captain, drawSmoke } from "../../entities/chaser.js";
-import { W, H, tile, sunDisc, drawMist } from "./common.js";
+import { W, H, tile, sunDisc, drawMist, leverGlow, leverKnob, ghostShadow } from "./common.js";
 
 // The far wall: one plane, a quarter of the camera's speed.
 const WALL = { w: 2720, parallax: 0.25 };
@@ -1011,31 +1011,13 @@ function spiral(ctx, x, y, r, a) {
   ctx.stroke();
 }
 
-// A flat floor shadow on o.floorY under each awake ghost, its size and
-// darkness telling how high it floats (o.heightClass; without one, its
-// height over the floor): LOW, a wide dark pool (jump it); HIGH, a medium
-// grey one (slide under it); CEILING, a small pale smudge (it floats over
-// the hero: run on). It lies on the floor's paper tread and shrinks a little
-// as the ghost bobs up.
-const GHOST_SHADOW = { low: [44, 6, 0.72], high: [28, 4.8, 0.42], ceiling: [13, 3.2, 0.2] }; // half width, half height, darkness
-
-function ghostShadow(ctx, o) {
-  if (typeof o.floorY !== "number" || o.stun > 0) return;
-  const y0 = o.y0 ?? o.cy;
-  const up = o.floorY - y0;
-  const cls = GHOST_SHADOW[o.heightClass] ? o.heightClass : up < 70 ? "low" : up < 140 ? "high" : "ceiling";
-  const [rx, ry, a] = GHOST_SHADOW[cls];
-  const k = Math.min(1.15, Math.max(0.85, 1 - (y0 - o.cy) / 120));
-  const y = o.floorY + 5; // on the tread, the floor's top
-  fill(ctx, shape.oval(o.x, y, rx * k + 7, ry * k + 1), alpha(C.ink, a * 0.4));
-  fill(ctx, shape.oval(o.x, y, rx * k, ry * k), alpha(C.ink, a));
-}
-
+// Awake, a ghost casts the shared floor shadow (ghostShadow in
+// themes/common.js) whose size and darkness say how high it floats.
 function ghost(ctx, o, g) {
+  ghostShadow(ctx, o, g);
   const t = g.time;
   const seed = (o.x0 ?? o.x) * 0.01;
   const body = ghostBody(t, seed);
-  ghostShadow(ctx, o);
   ctx.save();
   ctx.translate(o.x, o.cy);
   ctx.rotate(Math.sin(t * 2.6 + seed) * 0.06);
@@ -1130,11 +1112,9 @@ function bar(ctx, b, g) {
 
 // The boss level's lever, the one thing that holds the Captain off: a
 // little steamer trunk (the trunks' paper lid, silver body and dark straps)
-// with a long ink handle and a knob. No words: lit only while a whistle
-// would pull it right now (s.lit; until the engine gives it, while the hero
-// is coming up on it), when the knob turns paper in a bold outline with a
-// paper glow round it, throbs on the beat, and two rings of noise pulse
-// round it like the train's own whistle. Unlit, the knob is quiet silver.
+// with a long ink handle and a knob. No words: the knob lights up only
+// while a whistle would pull it right now, the same way in every zone
+// (leverGlow and leverKnob in themes/common.js); unlit, it is quiet silver.
 const LEVER = { w: 58, h: 36, lid: 11, len: 56, knob: 10 };
 
 function paintLeverBase(ctx) {
@@ -1155,30 +1135,10 @@ function lever(ctx, s, g) {
   const kx = x + Math.sin(a) * len;
   const ky = py - Math.cos(a) * len;
   stamp(ctx, "hm:lever", LEVER.w + 12, h + 12, LEVER.w / 2 + 6, h + 6, x, y, paintLeverBase);
+  leverGlow(ctx, s, g, kx, ky);
   stroke(ctx, [[x, py], [kx, ky]], 6);
   shapeCel(ctx, shape.oval(x, py, 6), { fill: C.silver, shade: C.ash, depth: 2.5, line: LINE.small });
-  const lit = s.lit ?? (!s.used && !!g?.hero && g.hero.x < x && x - g.hero.x < 500);
-  const r = knob * (1 + (lit ? 0.16 * (g?.beat ?? 0) : 0));
-  if (!lit) {
-    shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.silver, shade: C.ash, depth: 3, line: LINE.small });
-    return;
-  }
-  fill(ctx, shape.oval(kx, ky, r + 6), alpha(C.paper, 0.8));
-  shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.paper, shade: C.silver, depth: 3.5, line: LINE.big });
-  ctx.save();
-  ctx.globalAlpha = 0.55 + 0.45 * Math.sin(g.time * 6);
-  ctx.lineCap = "round";
-  for (const [w, color] of [[LINE.small + 3, C.ink], [LINE.small, C.paper]]) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = w;
-    ctx.beginPath();
-    for (const side of [0, Math.PI]) {
-      ctx.moveTo(kx + Math.cos(side - 0.6) * (r + 10), ky + Math.sin(side - 0.6) * (r + 10));
-      ctx.arc(kx, ky, r + 10, side - 0.6, side + 0.6);
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
+  leverKnob(ctx, s, g, kx, ky, knob);
 }
 
 // A bedspring: a little striped mattress on two fat coils that stand in two

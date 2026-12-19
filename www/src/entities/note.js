@@ -7,10 +7,14 @@ import { noteGlyph } from "../art/draw.js";
 const SIZE = 34;
 
 // The glint on a prize-chord note (o.prize): a four-point paper sparkle in
-// a thin ink line, off the note's upper left (the side the light comes
-// from), clear of the flag of the note before it in the chord. It swells
-// on every beat, so a greedy player spots the chord from a screen away.
-const GLINT = { x: -8, y: -26, r: 9.5, swell: 0.4, waist: 0.26, line: 2.6 };
+// a thin ink line, beside the note's own head on its open left side (the
+// side the light comes from). The level stacks a chord's three notes at one
+// x, 34 px apart, so nothing may stand above a head: the next note's head
+// is there. Level with the top of its own head, the glint stays clear of
+// both heads even at the top of its swell (3.5 px from its own head's rim,
+// 8.5 px from the head above). It swells on every beat, so a greedy player
+// spots the chord from a screen away.
+const GLINT = { x: -28, y: 0, r: 8, swell: 0.3, waist: 0.26, line: 2.6 };
 
 export class Note {
   constructor(o) {

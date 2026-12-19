@@ -18,7 +18,7 @@ import { CONFIG } from "../../config.js";
 import { LINE, rng, cached, makeLayer, layerRes, shape, cel, shapeCel, ink, inkBehind, rope, tone, alpha } from "../ink.js";
 import { registerChaser } from "../../entities/chasers.js";
 import { Chaser, captain } from "../../entities/chaser.js";
-import { C, TAU, W, H, periodic, paintSky, sunDisc, paintCloud, crow } from "./common.js";
+import { C, TAU, W, H, periodic, paintSky, sunDisc, paintCloud, crow, leverGlow, leverKnob } from "./common.js";
 
 // The value plan, far to near. tone(): 5 paper, 4 silver, 3 ash, 2 slate,
 // 1 charcoal, 0 ink.
@@ -1323,11 +1323,10 @@ function paintPlank(ctx, w) {
 
 // The boss level's lever, the one thing that holds the Captain's cart off: a
 // mine switch-stand. A squat slate stone (no paper top: nothing to stand
-// on) bound by an ash iron band, a 6 px ink arm and a big paper knob; the
-// same footprint and arm as the game's own lever. No words. While the hero
-// comes up to it the knob throbs on the beat between two rings of noise;
-// while a whistle would pull it right now (s.lit), a paper glow swells
-// behind the knob and the rings turn bold and steady.
+// on) bound by an ash iron band, a 6 px ink arm and a knob; the same
+// footprint and arm as the game's own lever. No words. The knob lights up
+// only while a whistle would pull it right now, the same way in every zone
+// (leverGlow and leverKnob in themes/common.js).
 const LEVER = { w: 44, h: 34, arm: 40, pivot: 30, knob: 9 };
 
 function paintSwitchStand(ctx) {
@@ -1362,43 +1361,11 @@ function lever(ctx, s, g) {
   const py = y - pivot;
   const kx = x + Math.sin(a) * arm;
   const ky = py - Math.cos(a) * arm;
-  const beat = g?.beat ?? 0;
-  const lit = !s.used && !!s.lit;
-  const waiting = !s.used && (lit || (g?.hero && g.hero.x < x && x - g.hero.x < 500));
   stamp(ctx, "mtn:switchstand", LEVER.w + 14, LEVER.h + 14, LEVER.w / 2 + 7, LEVER.h + 7, x, y, paintSwitchStand);
-  const r = knob * (1 + (waiting ? 0.16 * beat : 0));
-  if (lit) {
-    // The glow: a paper disc behind the knob that swells on the beat.
-    ctx.beginPath();
-    ctx.arc(kx, ky, 24 + beat * 6, 0, TAU);
-    ctx.fillStyle = alpha(C.paper, 0.9);
-    ctx.fill();
-    ctx.strokeStyle = C.silver;
-    ctx.lineWidth = LINE.small;
-    ctx.stroke();
-  }
+  leverGlow(ctx, s, g, kx, ky);
   stroke(ctx, [[x, py], [kx, ky]], 6);
   shapeCel(ctx, shape.oval(x, py, 5.5), { fill: C.silver, shade: C.ash, depth: 2.5, line: LINE.small });
-  shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.paper, shade: C.silver, depth: 3.5, line: lit ? LINE.big : LINE.prop });
-  if (!waiting) return;
-  // Rings of noise either side of the knob: pulsing while the hero comes
-  // up to it, bold and steady (and one more) while it is lit.
-  ctx.save();
-  if (!lit) ctx.globalAlpha *= 0.55 + 0.45 * Math.sin(g.time * 6);
-  ctx.lineCap = "round";
-  for (const [w, color] of [[LINE.small + (lit ? 4 : 3), C.ink], [LINE.small, C.paper]]) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = w;
-    ctx.beginPath();
-    for (const side of [0, Math.PI]) {
-      for (const d of lit ? [10, 19] : [10]) {
-        ctx.moveTo(kx + Math.cos(side - 0.6) * (r + d), ky + Math.sin(side - 0.6) * (r + d));
-        ctx.arc(kx, ky, r + d, side - 0.6, side + 0.6);
-      }
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
+  leverKnob(ctx, s, g, kx, ky, knob);
 }
 
 // ---------------------------------------------------------------- dressing

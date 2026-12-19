@@ -6,6 +6,7 @@
 import { drawBackground as sceneryBackground, drawForeground as sceneryForeground, paintShallows } from "../scenery.js";
 import { PALETTE as C } from "../palette.js";
 import { LINE, rng, cached, shape, cel, shapeCel, ink, rimShade, rope } from "../ink.js";
+import { leverGlow, leverKnob } from "./common.js";
 
 const TAU = Math.PI * 2;
 
@@ -377,9 +378,9 @@ function springCoil(ctx, cx, y0, y1) {
 // The boss level's lever, the one thing that holds the Captain off: a dock
 // capstan (a waisted silver drum between two flanges, two turns of ash rope
 // round its waist, its shadow side charcoal) with a fat ink handle and a
-// paper knob. No paper on top: a lever is not a place to land. No words
-// either: while a whistle would pull it, the knob throbs on the beat and two
-// rings of sound pulse round it, as on the Manor's trunk lever.
+// knob. No paper on top: a lever is not a place to land. No words either:
+// the knob lights up only while a whistle would pull it right now, the
+// same way in every zone (leverGlow and leverKnob in themes/common.js).
 const LEVER = {
   len: 40, // pivot to knob
   pivot: 30, // the pivot's height above the base
@@ -435,6 +436,7 @@ function lever(ctx, s, g) {
   const py = y - LEVER.pivot;
   const kx = x + Math.sin(a) * LEVER.len;
   const ky = py - Math.cos(a) * LEVER.len;
+  leverGlow(ctx, s, g, kx, ky);
   ctx.save();
   ctx.strokeStyle = C.ink;
   ctx.lineWidth = LEVER.arm;
@@ -445,33 +447,7 @@ function lever(ctx, s, g) {
   ctx.stroke();
   ctx.restore();
   shapeCel(ctx, shape.oval(x, py, 5.5), { fill: C.silver, shade: C.ash, depth: 2.5, line: LINE.small });
-  // Lit only while a whistle would pull it right now. Until the engine says
-  // so (s.lit), it is lit while it waits within reach ahead of the hero.
-  const lit = s.lit ?? (!s.used && !!g?.hero && g.hero.x < x && x - g.hero.x < 500);
-  const r = LEVER.knob * (1 + (lit ? 0.16 * (g?.beat ?? 0) : 0));
-  if (lit) {
-    // A paper glow round the knob.
-    ctx.fillStyle = C.paper;
-    ctx.beginPath();
-    ctx.arc(kx, ky, r + 5, 0, TAU);
-    ctx.fill();
-  }
-  shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.paper, shade: C.silver, depth: 3.5, line: LINE.small });
-  if (!lit) return;
-  ctx.save();
-  ctx.globalAlpha = 0.55 + 0.45 * Math.sin((g?.time ?? 0) * 6);
-  ctx.lineCap = "round";
-  for (const [lw, color] of [[LINE.small + 3, C.ink], [LINE.small, C.paper]]) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = lw;
-    ctx.beginPath();
-    for (const side of [0, Math.PI]) {
-      ctx.moveTo(kx + Math.cos(side - 0.6) * (r + 11), ky + Math.sin(side - 0.6) * (r + 11));
-      ctx.arc(kx, ky, r + 11, side - 0.6, side + 0.6);
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
+  leverKnob(ctx, s, g, kx, ky, LEVER.knob);
 }
 
 // ---------------------------------------------------------------- shallows

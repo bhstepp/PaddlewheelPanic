@@ -21,7 +21,7 @@ import { TAU, LINE, rng, makeLayer, layerRes, cached, shape, cel, shapeCel, ink,
 import { star, puff } from "../draw.js";
 import { registerChaser } from "../../entities/chasers.js";
 import { Chaser, captain } from "../../entities/chaser.js";
-import { W, H, tile, periodic, paintSky, paintCloud } from "./common.js";
+import { W, H, tile, periodic, paintSky, paintCloud, leverGlow, leverKnob, ghostShadow } from "./common.js";
 
 const WATER = CONFIG.waterY;
 const SHORE = 462; // top of the quay the fair stands on
@@ -994,11 +994,9 @@ function bar(ctx, b) {
 // slate lid with the slot the handle comes out of, all inside one 4 px
 // outline. No paper on top: a lever is not a place to land. No words
 // either. It keeps the game's own lever geometry (a 44 x 34 box, the pivot
-// 30 px up, the knob 40 px from it), with a 6 px ink handle and a paper
-// knob. While the hero comes up to it the knob throbs on the beat between
-// two rings of sound, as on the Manor's trunk; while a whistle would pull
-// it right now (s.lit) a paper glow swells behind the knob, the knob's
-// outline turns bold and the rings hold steady, one more each side.
+// 30 px up, the knob 40 px from it), with a 6 px ink handle and a knob that
+// lights up only while a whistle would pull it right now, the same way in
+// every zone (leverGlow and leverKnob in themes/common.js).
 const LEVER = { w: 44, h: 34, lid: 9, pivot: 30, len: 40, knob: 9, arm: 6 };
 
 // Painted with the middle of the box's foot at the origin.
@@ -1037,43 +1035,11 @@ function lever(ctx, s, g) {
   const py = y - pivot;
   const kx = x + Math.sin(a) * len;
   const ky = py - Math.cos(a) * len;
-  const beat = g?.beat ?? 0;
-  const lit = !s.used && !!s.lit;
-  const waiting = !s.used && (lit || (!!g?.hero && g.hero.x < x && x - g.hero.x < 500));
   stamp(ctx, "pk:ticketbox:2", LEVER.w + 44, LEVER.h + 14, LEVER.w / 2 + 26, LEVER.h + 8, x, y, paintTicketBox);
-  const r = knob * (1 + (waiting ? 0.16 * beat : 0));
-  if (lit) {
-    // The glow: a paper disc behind the knob that swells on the beat.
-    ctx.beginPath();
-    ctx.arc(kx, ky, 22 + beat * 6, 0, TAU);
-    ctx.fillStyle = alpha(C.paper, 0.92);
-    ctx.fill();
-    ctx.strokeStyle = C.silver;
-    ctx.lineWidth = LINE.small;
-    ctx.stroke();
-  }
+  leverGlow(ctx, s, g, kx, ky);
   stroke(ctx, [[x, py], [kx, ky]], arm);
   shapeCel(ctx, shape.oval(x, py, 5.5), { fill: C.silver, shade: C.ash, depth: 2.5, line: LINE.small });
-  shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.paper, shade: C.silver, depth: 3.5, line: lit ? LINE.big : LINE.prop });
-  if (!waiting) return;
-  // Rings of sound either side of the knob: pulsing while the hero comes up
-  // to it, bold and steady (and one more) while it is lit.
-  ctx.save();
-  if (!lit) ctx.globalAlpha *= 0.55 + 0.45 * Math.sin((g?.time ?? 0) * 6);
-  ctx.lineCap = "round";
-  for (const [lw, color] of [[LINE.small + (lit ? 4 : 3), C.ink], [LINE.small, C.paper]]) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = lw;
-    ctx.beginPath();
-    for (const side of [0, Math.PI]) {
-      for (const d of lit ? [10, 19] : [10]) {
-        ctx.moveTo(kx + Math.cos(side - 0.6) * (r + d), ky + Math.sin(side - 0.6) * (r + d));
-        ctx.arc(kx, ky, r + d, side - 0.6, side + 0.6);
-      }
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
+  leverKnob(ctx, s, g, kx, ky, knob);
 }
 
 // ---------------------------------------------------------------- the ghost-train ghost
@@ -1082,19 +1048,12 @@ function lever(ctx, s, g) {
 // its 24 px body: the sheet thrown over two raised arms ("boo!"), a hem
 // that flaps, big pie-cut eyes that look the hero's way and a small round
 // mouth; paper with a silver cel on the lower right, inside one 4.5 px ink
-// outline. While awake it casts a soft flat shadow on the floor under it
-// (o.floorY): wide and dark when it floats low (jump it), medium when high
-// (slide under it), small and pale up by the ceiling (let it be).
+// outline. While awake it casts the shared floor shadow (ghostShadow in
+// themes/common.js) whose size and darkness say how high it floats.
 // Whistled at, it fades to a quarter and shuts its eyes: harmless. A
 // practice ghost (o.soft) is drawn at half strength, and once touched
 // (o.puff) it goes up in a puff of paper smoke.
 const SPOOK = { line: 4.5, eye: [6, 9.5], eyeX: 9, eyeY: -21, cut: 0.62 };
-// The shadow's [half width, half height, ink opacity] for each height class
-// (the Studio's): low, high, ceiling.
-const SPOOK_SHADOW = { low: [36, 6, 0.46], high: [25, 4.5, 0.27], ceiling: [14, 3, 0.13] };
-// Until the level gives a height class, it is the nearest of these heights
-// of its middle over the floor (as the level sets it).
-const SPOOK_HEIGHT = { low: 40, high: 96, ceiling: 180 };
 
 function spookBody(t, seed) {
   const arm = Math.sin(t * 5 + seed) * 2.5; // the arms bob, out of step with the hem
@@ -1134,21 +1093,8 @@ function pieEye(ctx, x, y, dir) {
   ctx.fill();
 }
 
-function spookShadow(ctx, o) {
-  const floor = o.floorY;
-  if (typeof floor !== "number") return;
-  const up = floor - (o.y0 ?? o.cy);
-  const near = Object.keys(SPOOK_HEIGHT).reduce((a, k) => (Math.abs(SPOOK_HEIGHT[k] - up) < Math.abs(SPOOK_HEIGHT[a] - up) ? k : a));
-  const [rx, ry, a] = SPOOK_SHADOW[o.heightClass] ?? SPOOK_SHADOW[near];
-  const bob = Math.max(-1, Math.min(1, ((o.cy ?? 0) - (o.y0 ?? o.cy ?? 0)) / 18)); // -1 up .. 1 down
-  const k = 1 + bob * 0.08;
-  ctx.fillStyle = alpha(C.ink, a * (1 + bob * 0.15));
-  ctx.beginPath();
-  ctx.ellipse(o.x, floor + 1.5, rx * k, ry * k, 0, 0, TAU);
-  ctx.fill();
-}
-
 function ghost(ctx, o, g) {
+  ghostShadow(ctx, o, g);
   const t = g.time ?? 0;
   if (o.puff > 0) {
     // A practice ghost, touched: it goes up in a puff of paper smoke.
@@ -1165,7 +1111,6 @@ function ghost(ctx, o, g) {
   const body = spookBody(t, seed);
   ctx.save();
   if (o.soft) ctx.globalAlpha *= 0.5; // a practice ghost is pale, as the game draws it
-  if (stun <= 0) spookShadow(ctx, o);
   ctx.translate(o.x, o.cy);
   ctx.rotate(Math.sin(t * 2.6 + seed) * 0.06);
   if (stun > 0) {

@@ -24,7 +24,7 @@ import { TAU, LINE, rng, makeLayer, layerRes, cached, shape, cel, shapeCel, ink,
 import { puff } from "../draw.js";
 import { registerChaser } from "../../entities/chasers.js";
 import { Chaser, captain } from "../../entities/chaser.js";
-import { W, H, paintSky } from "./common.js";
+import { W, H, paintSky, leverGlow, leverKnob, leverLit, LEVER_LIGHT, ghostShadow } from "./common.js";
 
 const WATER = CONFIG.waterY;
 
@@ -991,14 +991,13 @@ function spring(ctx, s, g) {
 // ---------------------------------------------------------------- switch: a lever in a paint tin
 
 // The boss level's lever, the one thing that holds the Captain off: an ink
-// rod with a paper knob (a pencil's eraser end) standing in a tin of paint.
+// rod with a round knob (a pencil's eraser end) standing in a tin of paint.
 // The tin is silver with its shadow side charcoal, a lip of slate paint
 // round its rim that has run once down the front, and one 4 px outline; no
-// paper on top: a lever is not a place to land. No words either: while a
-// whistle would pull it right now (s.lit), the knob swells on the beat in a
-// paper glow and two rings of sound pulse round it, as on the River's and
-// the Manor's levers. The default lever's box (44 x 34) and arm (40 px from
-// a pivot 30 px up).
+// paper on top: a lever is not a place to land. No words either: the knob
+// lights up only while a whistle would pull it right now, the same way in
+// every zone (leverGlow and leverKnob in themes/common.js). The default
+// lever's box (44 x 34) and arm (40 px from a pivot 30 px up).
 const LEVER = { w: 44, h: 34, pivot: 30, len: 40, knob: 9, arm: 6 };
 
 // Painted with the middle of the tin's foot at the origin.
@@ -1036,68 +1035,28 @@ function lever(ctx, s, g) {
   const py = y - pivot;
   const kx = x + Math.sin(a) * len;
   const ky = py - Math.cos(a) * len;
+  leverGlow(ctx, s, g, kx, ky);
   line(ctx, [[x, py], [kx, ky]], arm);
   shapeCel(ctx, shape.oval(x, py, 5.5), { fill: C.silver, shade: C.ash, depth: 2.5, line: LINE.small });
-  // Lit only while a whistle would pull it right now. Until the engine says
-  // so (s.lit), it is lit while it waits within reach ahead of the hero.
-  const lit = !s.used && !!(s.lit ?? (g?.hero && g.hero.x < x && x - g.hero.x < 500));
-  const r = knob * (1 + (lit ? 0.16 * (g?.beat ?? 0) : 0));
-  if (lit) dot(ctx, kx, ky, r + 5, C.paper);
-  // The eraser's ferrule, where the rod meets the knob.
+  // The eraser's ferrule, where the rod meets the knob (it rides out with
+  // the lit knob's swell).
+  const r = knob * (1 + (leverLit(s) ? LEVER_LIGHT.swell * (g?.beat ?? 0) : 0));
   ctx.save();
   ctx.translate(kx, ky);
   ctx.rotate(a);
   shapeCel(ctx, shape.round(-6.5, r - 3, 13, 7, 2), { fill: C.slate, line: LINE.small });
   ctx.restore();
-  shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.paper, shade: C.silver, depth: 3.5, line: lit ? LINE.prop : LINE.small });
-  if (!lit) return;
-  ctx.save();
-  ctx.globalAlpha = 0.55 + 0.45 * Math.sin((g?.time ?? 0) * 6);
-  ctx.lineCap = "round";
-  for (const [lw, color] of [[LINE.small + 3, C.ink], [LINE.small, C.paper]]) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = lw;
-    ctx.beginPath();
-    for (const side of [0, Math.PI]) {
-      ctx.moveTo(kx + Math.cos(side - 0.6) * (r + 11), ky + Math.sin(side - 0.6) * (r + 11));
-      ctx.arc(kx, ky, r + 11, side - 0.6, side + 0.6);
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
+  leverKnob(ctx, s, g, kx, ky, knob);
 }
 
 // ---------------------------------------------------------------- ghost: a living ink blot
 
-// The soft flat shadow an awake blot casts on the floor under it
-// (o.floorY): its size and darkness say how high it floats, so the player
-// can tell at a glance whether to jump it, slide under it or let it be.
-// Low: wide and dark. High: medium. Ceiling: small and pale. It breathes a
-// little as the blot bobs. [half width, half height, ink opacity]
-const BLOT_SHADOW = { low: [36, 6, 0.46], high: [25, 4.5, 0.27], ceiling: [14, 3, 0.13] };
-
-// Until the level gives a height class, it is read from the height.
-const heightClassOf = (o, floor) => {
-  const up = floor - (o.y0 ?? o.cy);
-  return up < 95 ? "low" : up < 190 ? "high" : "ceiling";
-};
-
-function blotShadow(ctx, o) {
-  const floor = o.floorY;
-  if (typeof floor !== "number") return;
-  const [rx, ry, a] = BLOT_SHADOW[o.heightClass] ?? BLOT_SHADOW[heightClassOf(o, floor)];
-  const bob = Math.max(-1, Math.min(1, ((o.cy ?? 0) - (o.y0 ?? o.cy ?? 0)) / 18)); // -1 up .. 1 down
-  const k = 1 + bob * 0.08;
-  ctx.fillStyle = alpha(C.ink, a * (1 + bob * 0.15));
-  ctx.beginPath();
-  ctx.ellipse(o.x, floor + 1.5, rx * k, ry * k, 0, 0, TAU);
-  ctx.fill();
-}
-
+// Awake, it casts the shared floor shadow (ghostShadow in themes/common.js)
+// whose size and darkness say how high it floats.
 function ghost(ctx, o, g) {
+  ghostShadow(ctx, o, g);
   const t = g.time;
   const limp = o.stun > 0; // whistled: it sags into a harmless grey puddle
-  if (!limp) blotShadow(ctx, o);
   const [sx, sy] = limp ? [1.3, 0.43] : [1, 0.94];
   const pts = [];
   for (let i = 0; i < 9; i++) {

@@ -1,10 +1,11 @@
 // Shared painting helpers for zone themes: tiled parallax layers, skies,
-// suns, clouds, birds, rock and tree shapes, and drifting mist. All in the
-// kit's finish (see ../ink.js): flat tones, one crisp shadow shape, clean
-// uniform lines, no texture.
+// suns, clouds, birds, rock and tree shapes, drifting mist, and the two
+// gameplay cues every zone must draw the same way: the boss lever's light
+// and the ghost's floor shadow. All in the kit's finish (see ../ink.js):
+// flat tones, one crisp shadow shape, clean uniform lines, no texture.
 import { PALETTE as C } from "../palette.js";
 import { CONFIG } from "../../config.js";
-import { TAU, LINE, rng, makeLayer, wash, paperTexture, roughStroke, shape, cel, inkBehind, mix, alpha, darker, tone } from "../ink.js";
+import { TAU, LINE, rng, makeLayer, wash, paperTexture, roughStroke, shape, cel, shapeCel, inkBehind, mix, alpha, darker, tone } from "../ink.js";
 
 export const W = CONFIG.width;
 export const H = CONFIG.height;
@@ -438,6 +439,96 @@ export function drawMist(ctx, camX, g, { top = 610, color = C.silver, dark = C.i
     ctx.closePath();
     ctx.fill();
   }
+}
+
+// ---------------------------------------------------------------- the boss lever's light
+
+// Every zone's boss lever keeps one rule: it is lit only while a whistle
+// would pull it right now (s.lit) and it has not been thrown (s.used). Lit,
+// a paper glow swells on the beat behind the knob inside a silver ring, the
+// knob turns paper in a bold outline and swells with it, and two pairs of
+// bold sound rings stand steady either side of it. Nothing flickers: the
+// beat swell is the motion. Unlit, waiting or thrown, the knob is plain
+// silver: no glow, no rings, no swell. Each zone draws its own base and
+// handle, calling leverGlow() before the handle and leverKnob() after it.
+//   glow, glowSwell   the glow disc's radius at rest, and its swell on the beat
+//   rings             how far each ring stands outside the knob
+//   swell             how much the lit knob swells on the beat (a fraction)
+export const LEVER_LIGHT = Object.freeze({ glow: 22, glowSwell: 6, rings: Object.freeze([10, 19]), swell: 0.16 });
+
+export function leverLit(s) {
+  return !s.used && !!s.lit;
+}
+
+// The glow behind a lit knob whose middle is (kx, ky).
+export function leverGlow(ctx, s, g, kx, ky) {
+  if (!leverLit(s)) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(kx, ky, LEVER_LIGHT.glow + LEVER_LIGHT.glowSwell * (g?.beat ?? 0), 0, TAU);
+  ctx.fillStyle = alpha(C.paper, 0.92);
+  ctx.fill();
+  ctx.strokeStyle = C.silver;
+  ctx.lineWidth = LINE.small;
+  ctx.stroke();
+  ctx.restore();
+}
+
+// The knob, `knob` px in radius at rest, and the rings round it while lit.
+export function leverKnob(ctx, s, g, kx, ky, knob = 9) {
+  if (!leverLit(s)) {
+    shapeCel(ctx, shape.oval(kx, ky, knob), { fill: C.silver, shade: C.ash, depth: 3, line: LINE.small });
+    return;
+  }
+  const r = knob * (1 + LEVER_LIGHT.swell * (g?.beat ?? 0));
+  shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.paper, shade: C.silver, depth: 3.5, line: LINE.big });
+  ctx.save();
+  ctx.lineCap = "round";
+  for (const [lw, color] of [[LINE.small + 4, C.ink], [LINE.small, C.paper]]) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    for (const side of [0, Math.PI]) {
+      for (const d of LEVER_LIGHT.rings) {
+        ctx.moveTo(kx + Math.cos(side - 0.6) * (r + d), ky + Math.sin(side - 0.6) * (r + d));
+        ctx.arc(kx, ky, r + d, side - 0.6, side + 0.6);
+      }
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- the ghost's floor shadow
+
+// The flat shadow an awake ghost casts on the floor under it, the same in
+// every zone that has ghosts: its size and darkness say how high the ghost
+// floats (o.heightClass), so the player can tell at a glance what to do.
+// LOW: a wide dark pool (jump it). HIGH: a medium grey one (slide under
+// it). CEILING: a small pale smudge (it floats over the hero: run on). It
+// lies on the floor's paper tread, 5 px under the floor's top (o.floorY), a
+// crisp core in a faint wider rim, and shrinks a little as the ghost bobs
+// up. None while the ghost is whistled at (o.stun) or going up in a puff
+// (o.puff); half as dark under a practice ghost (o.soft). Each ghost skin
+// calls it first, before anything else it draws. A ghost without a height
+// class is taken as HIGH, the engine's default.
+//   [half width, half height, ink opacity] for each height class
+export const GHOST_SHADOW = Object.freeze({ low: [44, 6, 0.72], high: [28, 4.8, 0.42], ceiling: [13, 3.2, 0.2] });
+
+export function ghostShadow(ctx, o, g) {
+  if (typeof o.floorY !== "number" || o.stun > 0 || o.puff > 0) return;
+  const cls = o.heightClass === "low" || o.heightClass === "ceiling" ? o.heightClass : "high";
+  const [rx, ry, dark] = GHOST_SHADOW[cls];
+  const a = o.soft ? dark / 2 : dark;
+  const y0 = o.y0 ?? o.cy;
+  const k = Math.min(1.15, Math.max(0.85, 1 - (y0 - o.cy) / 120));
+  const y = o.floorY + 5;
+  ctx.save();
+  ctx.fillStyle = alpha(C.ink, a * 0.4);
+  ctx.fill(shape.oval(o.x, y, rx * k + 7, ry * k + 1));
+  ctx.fillStyle = alpha(C.ink, a);
+  ctx.fill(shape.oval(o.x, y, rx * k, ry * k));
+  ctx.restore();
 }
 
 export { C, TAU, rng, makeLayer, wash, paperTexture, roughStroke };

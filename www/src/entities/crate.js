@@ -1,6 +1,6 @@
 // Crates: solid boxes; stack them to make steps.
 import { PALETTE as C } from "../art/palette.js";
-import { LINE, rng, cached, shape, ink } from "../art/ink.js";
+import { LINE, rng, cached, shape, cel, ink } from "../art/ink.js";
 
 export class Crate {
   constructor(o) {
@@ -12,6 +12,8 @@ export class Crate {
     this.solid = "full";
     this.safe = true;
     this.breakable = !!o.breakable; // a drum BOOM or a washboard dash smashes it
+    this.legs = !!o.legs; // a raised block: drawn on legs, its crawl space open
+    this.footY = o.footY ?? null; // the top of the surface the legs stand on
     this.broken = false;
     this.seed = o.x * 7 + this.y;
     this.dx = 0;
@@ -29,6 +31,16 @@ export class Crate {
 
   draw(ctx, g) {
     if (this.broken) return;
+    // A raised block (legs: true) stands on legs down to the surface under
+    // it (footY), with an open crawl space to slide through. The legs go in
+    // first, behind the block: every zone's block skin gets them. A zone
+    // can draw its own with skins.blockLegs(ctx, crate, g).
+    if (this.legs) {
+      const foot = this.footY ?? this.y + this.h + LEGS.clear;
+      const lg = g?.theme?.skins?.blockLegs;
+      if (lg) lg(ctx, this, g);
+      else if (foot > this.y + this.h + 2) drawLegs(ctx, this.x, this.y + this.h, this.w, foot - this.y - this.h);
+    }
     const sk = g?.theme?.skins?.block;
     if (sk) return sk(ctx, this, g);
     // The key carries everything the sprite depends on: sprites outlive the
@@ -40,6 +52,54 @@ export class Crate {
 }
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// ---------------------------------------------------------------- legs
+
+// The crawl space under a raised block says "slide under here" at a glance:
+// it is backed in shadow (a slate hollow with the block's charcoal shadow
+// across its top), framed by two sturdy silver legs at the block's ends
+// with flared feet, and the floor's paper tread runs on underneath.
+// Nothing crosses the opening: no rail, no brace. The legs are drawn behind
+// the hero, who slides in front of them as under a table. A zone can draw
+// its own (skins.blockLegs; the Mountains' trestle does).
+const LEGS = {
+  clear: 56, // the crawl space's height when the level does not give footY
+  w: 15, // a leg's width
+  inset: 7, // from the block's ends to the legs' outer edges
+  foot: 5, // how far a foot flares past its leg at each side
+  hollow: C.slate, // the shadow behind the opening (as under the Mountains' boulders)
+  deep: C.charcoal, // and the block's own shadow across its top
+  band: 12,
+};
+
+function drawLegs(ctx, x, top, w, depth) {
+  const key = `crate:legs:${w}:${Math.round(depth)}`;
+  const spr = cached(key, w + 24, Math.round(depth) + 12, (c) => paintLegs(c, w, Math.round(depth)));
+  ctx.drawImage(spr.canvas, x - 12, top - 6, spr.w, spr.h);
+}
+
+// Local coordinates: the block's bottom left corner is (12, 6); the floor
+// is `depth` below it.
+function paintLegs(ctx, w, depth) {
+  ctx.translate(12, 6);
+  const { inset, foot } = LEGS;
+  const lw = Math.min(LEGS.w, w * 0.16);
+  // The hollow: the shadow under the block, from leg to leg, behind them.
+  ctx.fillStyle = LEGS.hollow;
+  ctx.fillRect(inset + 2, -2, w - inset * 2 - 4, depth + 2);
+  ctx.fillStyle = LEGS.deep;
+  ctx.fillRect(inset + 2, -2, w - inset * 2 - 4, LEGS.band + 2);
+  // The legs: a post a little wider at the foot, on a flared foot.
+  for (const side of [0, 1]) {
+    const x0 = side ? w - inset - lw : inset;
+    const post = shape.poly([[x0 + 1, -4], [x0 + lw - 1, -4], [x0 + lw + 1.5, depth - 6], [x0 - 1.5, depth - 6]]);
+    const pad = shape.round(x0 - foot, depth - 8, lw + foot * 2, 8, 3.5);
+    ink(ctx, post, LINE.prop * 2);
+    ink(ctx, pad, LINE.prop * 2);
+    cel(ctx, post, { fill: C.silver, shade: C.ash, depth: lw * 0.4 });
+    cel(ctx, pad, { fill: C.silver, shade: C.ash, depth: 4 });
+  }
+}
 
 // A chunky crate. It speaks the dock's language from the top down: a PAPER
 // top board from edge to edge (the surface you land on) with a line under

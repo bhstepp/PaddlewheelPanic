@@ -816,12 +816,125 @@ function swellLine(ctx, y0, wx0, a1, k1, p1, a2, k2, p2) {
   }
 }
 
-export function drawForeground(ctx, camX, g) {
+// ---------------------------------------------------------------- shallows
+
+// A sand bar 30 px under the water line, where a missed jump wades instead
+// of falling: wet sand seen through clear water. The bar's top is a pale
+// band with a soft wavy edge, a step darker where it goes down into the
+// deep; its ends slope away under the water. The water over it is a light,
+// see-through strip in place of the dark near water, so the legs of a
+// wading hero and the feet of the floats show through it, tinted.
+const SHOAL = {
+  depth: 30, // the sand's top below the water line
+  shoulder: 30, // how far each end slopes away past the bar's edge
+  wet: 15, // depth of the pale band before the sand turns darker
+  sand: tone(4.3),
+  wetSand: tone(3.85),
+  water: tone(3.95), // the clear water, laid over everything in it
+  clear: 0.5, // its opacity
+  ripple: 120, // spacing of the ripples on it
+  ripples: tone(4.6),
+};
+
+// The clear water (where the near water is left out) and the sand, in
+// screen space. The clear water's top is the near water's own swell line
+// (see drawForeground), so the two meet without a seam.
+function shoalShapes(s, camX, t) {
+  const Y = s.y ?? WATER;
+  const x0 = s.x - camX;
+  const x1 = x0 + s.w;
+  const sh = SHOAL.shoulder;
+  const top = Y + SHOAL.depth;
+  const foot = WATER + 78; // under the deep band's top edge, which hides it
+  const sand = new Path2D();
+  sand.moveTo(x0 - sh, foot);
+  sand.bezierCurveTo(x0 - sh * 0.55, foot - 6, x0 - sh * 0.45, top, x0, top);
+  // A soft wavy top, fixed to the level so it does not swim.
+  for (let x = x0 + 10; x < x1 - 4; x += 10) sand.lineTo(x, top + Math.sin((x + camX) * 0.07) * 1.3);
+  sand.lineTo(x1, top);
+  sand.bezierCurveTo(x1 + sh * 0.45, top, x1 + sh * 0.55, foot - 6, x1 + sh, foot);
+  sand.closePath();
+  const water = new Path2D();
+  const xa = x0 - sh * 0.6;
+  const xb = x1 + sh * 0.6;
+  const surf = (x) => nearSwell(x, camX, t) - 1;
+  water.moveTo(xa, surf(xa));
+  for (let x = xa + 8; x < xb; x += 8) water.lineTo(x, surf(x));
+  water.lineTo(xb, surf(xb));
+  water.quadraticCurveTo(x1 + sh * 0.75, top + 10, x1 + sh + 2, foot);
+  water.lineTo(x0 - sh - 2, foot);
+  water.quadraticCurveTo(x0 - sh * 0.75, top + 10, xa, surf(xa));
+  water.closePath();
+  return { sand, water, x0, x1, top };
+}
+
+// The near water's top edge at screen x: the swell line drawForeground
+// fills from and rims (keep the numbers in step with it).
+function nearSwell(sx, camX, t) {
+  const wx = sx + camX;
+  return WATER + 8 + Math.sin(wx * 0.03 + t * 3) * 2.5 + Math.sin(wx * 0.011 - t * 1.7) * 1.5;
+}
+
+// Paint sand bars ({ x, w, y }, y the water line), shifted left by camX:
+// the foreground passes the camera; a caller already in level coordinates
+// passes 0.
+export function paintShallows(ctx, bars, camX, g) {
+  const t = g?.time ?? 0;
+  for (const s of bars) {
+    const { sand, water, x0, x1, top } = shoalShapes(s, camX, t);
+    ctx.save();
+    ctx.fillStyle = SHOAL.sand;
+    ctx.fill(sand);
+    ctx.clip(sand);
+    ctx.fillStyle = SHOAL.wetSand;
+    ctx.beginPath();
+    ctx.moveTo(x0 - SHOAL.shoulder - 10, top + SHOAL.wet + 4);
+    for (let x = x0 - SHOAL.shoulder; x <= x1 + SHOAL.shoulder + 10; x += 12) ctx.lineTo(x, top + SHOAL.wet + Math.sin((x + camX) * 0.05 + 1) * 2.5);
+    ctx.lineTo(x1 + SHOAL.shoulder + 10, H);
+    ctx.lineTo(x0 - SHOAL.shoulder - 10, H);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.globalAlpha *= SHOAL.clear;
+    ctx.fillStyle = SHOAL.water;
+    ctx.fill(water);
+    ctx.restore();
+    // A few short ripples on the clear water, drifting like the waves
+    // around them: short, so no paper line runs along the bar.
+    ctx.save();
+    ctx.clip(water);
+    const sp = SHOAL.ripple;
+    const off = camX + t * 16;
+    const first = Math.floor((x0 - 40 + off) / sp);
+    for (let cell = first; cell * sp - off < x1 + 40; cell++) {
+      const h = hash(cell, 7);
+      if (h < 0.3) continue;
+      dash(ctx, cell * sp - off + h * sp * 0.5, WATER + 18 + (h - 0.5) * 6, 16 + h * 12, 2.6, SHOAL.ripples);
+    }
+    ctx.restore();
+  }
+}
+
+// The near water, in front of the playfield. `shallows` (optional) lists the
+// sand bars ({ x, w, y } in level coordinates, y the water line) to show
+// through it: the dark water is left out over each one and the sand bar
+// and its clear water are painted there instead, behind the mooring posts.
+export function drawForeground(ctx, camX, g, shallows = null) {
   if (!L) paintAll();
   readGrid(ctx);
   const t = g.time;
+  const bars = shallows?.length ? shallows : null;
   ctx.save();
   ctx.lineJoin = "round";
+  if (bars) {
+    // Everything but the clear water over the sand bars.
+    const keep = new Path2D();
+    keep.rect(-100, -100, W + 200, H + 200);
+    for (const s of bars) keep.addPath(shoalShapes(s, camX, t).water);
+    ctx.save();
+    ctx.clip(keep, "evenodd");
+  }
   // Near water: a dark flat band in front of the hulls, barrels and pilings
   // that stand in it, and a deeper band along the bottom of the frame.
   ctx.fillStyle = NEAR_WATER;
@@ -831,15 +944,9 @@ export function drawForeground(ctx, camX, g) {
   ctx.lineTo(-16, H);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = DEEP_WATER;
-  ctx.beginPath();
-  swellLine(ctx, WATER + 66, camX * 1.2, 4, 0.016, t * 1.9, 2, 0.007, -t * 1.1);
-  ctx.lineTo(W + 16, H);
-  ctx.lineTo(-16, H);
-  ctx.closePath();
-  ctx.fill();
-  // A few crisp wave lines, drifting past faster than the camera.
-  for (let row = 0; row < 3; row++) {
+  // A few crisp wave lines, drifting past faster than the camera. The top
+  // row lies over the sand bars' depth, so it is left out there too.
+  const waves = (row) => {
     const y0 = WATER + 36 + row * 36;
     const sp = 230 + row * 50;
     const off = camX * (1 + row * 0.08) + t * 16 * (row + 1);
@@ -850,7 +957,20 @@ export function drawForeground(ctx, camX, g) {
       const len = (44 + row * 14) * (0.7 + hsh * 0.6);
       dash(ctx, cell * sp - off + hsh * sp * 0.6, y0 + (hsh - 0.5) * 10, len, 3.6 + row * 0.5, NEAR_WAVES[row]);
     }
+  };
+  waves(0);
+  if (bars) {
+    ctx.restore();
+    paintShallows(ctx, bars, camX, g);
   }
+  ctx.fillStyle = DEEP_WATER;
+  ctx.beginPath();
+  swellLine(ctx, WATER + 66, camX * 1.2, 4, 0.016, t * 1.9, 2, 0.007, -t * 1.1);
+  ctx.lineTo(W + 16, H);
+  ctx.lineTo(-16, H);
+  ctx.closePath();
+  ctx.fill();
+  for (let row = 1; row < 3; row++) waves(row);
   // The rim of the near water: one quiet line, lighter than the river
   // behind it. Not paper: an unbroken paper line reads as a ledge to land on,
   // and this one runs under every gap and every raft.

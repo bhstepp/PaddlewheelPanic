@@ -240,13 +240,17 @@ export function pine(ctx, x, base, h, r, { fill = C.slate, ink = C.ink, lw = 0, 
   }
 }
 
-// The crow's two finishes. Perched, it is a playfield thing: a bold little
-// ink shape with a paper eye. In the air it belongs to the backdrop (see
-// drawAirborne in entities/deco.js, which shrinks and fades every bird that
-// has taken off): one flat silhouette in the backdrop's darkest tone, its
-// far wing a step paler, and no line anywhere.
+// The crow's two finishes. Perched, it is dressing in the playfield finish,
+// like the River's gull and the Studio's pigeon: a two-tone bird under one
+// 3 px ink outline (a slate body, its folded wing and its beak charcoal,
+// and a paper eye in a charcoal ring). It is the darkest perched bird, but
+// never one solid black mass, which would be as heavy as the hero. In the
+// air it belongs to the backdrop (see drawAirborne in entities/deco.js,
+// which shrinks and fades every bird that has taken off): one flat
+// silhouette in the backdrop's darkest tone, its far wing a step paler, and
+// no line anywhere.
 const CROW = {
-  perched: { body: C.ink, wing: C.slate, beak: C.slate, eye: C.paper },
+  perched: { body: C.slate, wing: C.charcoal, beak: C.charcoal, eye: C.paper, ring: C.charcoal, line: C.ink },
   air: { body: C.ash, far: tone(3.5) },
 };
 
@@ -263,9 +267,13 @@ function crowPaths() {
   body.moveTo(19.5, -29);
   body.arc(11, -29, 8.5, 0, TAU);
   const beak = shape.poly([[17, -33], [30, -27], [17, -24]]);
-  const fold = new Path2D(); // the folded wing's edge
+  const fold = new Path2D(); // the folded wing: the back above this edge, clipped to the body
   fold.moveTo(3, -22.5);
   fold.bezierCurveTo(3.5, -15, -7, -11.5, -18, -12.5);
+  fold.lineTo(-31, -8.5);
+  fold.lineTo(-31, -40);
+  fold.lineTo(-1, -40);
+  fold.closePath();
   const legs = new Path2D();
   legs.moveTo(-3, -9);
   legs.lineTo(-4, 0);
@@ -346,19 +354,29 @@ export function crow(ctx, x, y, t, fly, gx = 0, gy = 0) {
   ctx.translate(x, y + Math.sin(t * 2 + x) * 1.2);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.strokeStyle = look.body;
+  ctx.strokeStyle = look.wing;
   ctx.lineWidth = LINE.detail;
   ctx.stroke(P.legs);
+  // One silhouette: body, head and beak outlined from behind, then filled,
+  // so no line shows where they join.
+  inkBehind(ctx, P.body, LINE.small, look.line);
+  inkBehind(ctx, P.beak, LINE.small, look.line);
   ctx.fillStyle = look.beak;
   ctx.fill(P.beak);
   ctx.fillStyle = look.body;
   ctx.fill(P.body);
-  ctx.strokeStyle = look.wing;
-  ctx.lineWidth = LINE.thin;
-  ctx.stroke(P.fold);
+  ctx.save();
+  ctx.clip(P.body);
+  ctx.fillStyle = look.wing;
+  ctx.fill(P.fold);
+  ctx.restore();
+  ctx.fillStyle = look.ring;
+  ctx.beginPath();
+  ctx.arc(13, -31, 3.6, 0, TAU);
+  ctx.fill();
   ctx.fillStyle = look.eye;
   ctx.beginPath();
-  ctx.arc(13, -31, 2.6, 0, TAU);
+  ctx.arc(13, -31, 2.1, 0, TAU);
   ctx.fill();
   ctx.restore();
 }

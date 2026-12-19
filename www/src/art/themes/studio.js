@@ -432,24 +432,26 @@ function book(ctx, p, fill, shade, trim) {
 }
 
 // Paint a ledge once: a drawing board with a paper top and a few ruler
-// ticks on its edge, laid across stacks of fat books that stand in the ink.
+// ticks on its edge, laid across piles of fat books that stand in the ink.
 // The board's top left corner is at (6, 6); `depth` is how far the ink is
 // below its top.
 function paintLedge(ctx, w, depth) {
   const r = rng(w * 7 + 17);
   const under = 6 + SLAB;
-  const n = Math.max(2, Math.round(w / 420) + 1);
+  const n = w < 300 ? 1 : Math.max(2, Math.round(w / 420) + 1);
   const inset = Math.min(64, w * 0.25);
+  const tops = []; // where each book of a pile starts, from the board down
+  for (let y = under - 6; y < depth + 2; y += 44) tops.push(y);
   for (let i = 0; i < n; i++) {
-    const cx = 6 + inset + ((w - inset * 2) * i) / (n - 1);
-    const w1 = r.range(82, 94);
-    const w2 = w1 + r.range(16, 24);
-    const low = shape.round(cx - w2 / 2, under + 38, w2, depth - 32, 6);
-    const high = shape.round(cx - w1 / 2 + r.range(-5, 5), under - 6, w1, 44, 6);
-    inkBehind(ctx, low);
-    book(ctx, low, tone(3.5), tone(2.9), i % 2 ? C.silver : C.slate);
-    inkBehind(ctx, high);
-    book(ctx, high, C.silver, C.ash, i % 2 ? C.slate : C.ash);
+    const cx = n > 1 ? 6 + inset + ((w - inset * 2) * i) / (n - 1) : 6 + w / 2;
+    const wide = Math.min(w - 8, r.range(100, 116));
+    // From the bottom up, alternately wide and narrow.
+    for (let k = tops.length - 1; k >= 0; k--) {
+      const bw = k % 2 ? wide : wide - r.range(14, 22);
+      const p = shape.round(cx - bw / 2 + (k ? 0 : r.range(-5, 5)), tops[k], bw, (tops[k + 1] ?? depth + 36) - tops[k], 6);
+      inkBehind(ctx, p);
+      book(ctx, p, k % 2 ? tone(3.5) : C.silver, k % 2 ? tone(2.9) : C.ash, (i + k) % 2 ? C.slate : k % 2 ? C.silver : C.ash);
+    }
   }
   // The board's shadow: one flat dark band across everything under it.
   ctx.fillStyle = C.charcoal;

@@ -32,7 +32,8 @@ export class Critter {
   }
 
   draw(ctx, g) {
-    const r = this.r;
+    // Drawn at a radius of 19 and scaled up to the real size.
+    const r = 19;
     const x = this.x;
     const cy = this.cy;
     const stunned = this.stun > 0;
@@ -40,6 +41,7 @@ export class Critter {
     ctx.translate(x, cy);
     const s = 1 - this.squish * 0.35;
     ctx.scale(1 / s, s);
+    ctx.scale(this.r / r, this.r / r);
     if (stunned) ctx.rotate(Math.PI);
     ctx.lineCap = "round";
 
@@ -124,7 +126,7 @@ export class Critter {
     if (stunned) {
       for (let i = 0; i < 3; i++) {
         const a = g.time * 5 + (i * TAU) / 3;
-        star(ctx, x + Math.cos(a) * 22, cy - r - 10 + Math.sin(a) * 6, 6, true, 2);
+        star(ctx, x + Math.cos(a) * 22, cy - this.r - 10 + Math.sin(a) * 6, 6, true, 2);
       }
     }
   }

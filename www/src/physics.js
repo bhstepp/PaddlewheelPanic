@@ -40,13 +40,6 @@ function overlapsX(h, p) {
   return h.x + CONFIG.heroHalfWidth > p.x && h.x - CONFIG.heroHalfWidth < p.x + p.w;
 }
 
-export function runSpeed(x, landingX) {
-  const p = Math.max(0, x / landingX);
-  const c = CONFIG;
-  if (p < c.dashAt) return c.runSpeedStart + (c.runSpeedMid - c.runSpeedStart) * (p / c.dashAt);
-  return c.runSpeedMid + (c.runSpeedDash - c.runSpeedMid) * Math.min(1, (p - c.dashAt) / 0.08);
-}
-
 export function startJump(h, events, vy = CONFIG.jumpVelocity) {
   h.vy = -vy;
   h.ground = null;
@@ -60,7 +53,7 @@ export function startJump(h, events, vy = CONFIG.jumpVelocity) {
 }
 
 // How far above the feet the hero hangs from a hook (the raised hand).
-export const GRIP = 62;
+export const GRIP = Math.round(CONFIG.hookGrip * CONFIG.heroScale);
 
 function tryGrab(h, hooks, events) {
   if (h.grabCD > 0 || h.ground || h.state !== "run") return false;
@@ -77,7 +70,11 @@ function tryGrab(h, hooks, events) {
     const vx = h.speed + h.boost;
     // Project the current velocity onto the swing's tangent.
     let omega = (vx * Math.cos(theta) - h.vy * Math.sin(theta)) / L;
-    omega = Math.max(omega, CONFIG.hookMinOmega);
+    // Every swing carries at least the same energy: hookSwingSpeed at the
+    // bottom of the arc, wherever the hook was caught. So a swing held to
+    // the end always flings him the same way.
+    const v2 = CONFIG.hookSwingSpeed ** 2 - 2 * CONFIG.gravity * L * (1 - Math.cos(theta));
+    omega = Math.max(omega, Math.sqrt(Math.max(0, v2)) / L, CONFIG.hookMinOmega);
     h.swing = { hook: k, L, theta, omega, t: 0 };
     h.vy = 0;
     h.boost = 0;
@@ -133,9 +130,10 @@ function stepSwing(h, dt, held, platforms, events) {
 /**
  * Advance the hero by dt.
  * held: is the jump input held. platforms: solid things. hooks: grab points.
+ * baseSpeed: the level's run speed where he is (px/s, see level.speedAt).
  * events: { jump(h), land(h, p), grab(h, hook), release(h) } callbacks.
  */
-export function stepHero(h, dt, held, platforms, landingX, events, hooks = []) {
+export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = []) {
   const c = CONFIG;
   h.squash += (1 - h.squash) * Math.min(1, dt * 11);
   h.invuln = Math.max(0, h.invuln - dt);
@@ -148,11 +146,11 @@ export function stepHero(h, dt, held, platforms, landingX, events, hooks = []) {
   h.stateT += dt;
 
   if (h.state === "won") {
-    h.speed = Math.max(0, h.speed - 700 * dt);
+    h.speed = Math.max(0, h.speed - c.winBrake * dt);
   } else if (h.state === "caught") {
     h.speed = 0;
   } else {
-    h.speed = runSpeed(h.x, landingX) * (h.power?.kind === "washboard" ? c.dashMultiplier : 1);
+    h.speed = baseSpeed * (h.power?.kind === "washboard" ? c.dashMultiplier : 1);
   }
 
   if (h.swing) {
@@ -226,7 +224,9 @@ export function stepHero(h, dt, held, platforms, landingX, events, hooks = []) {
     if (!p.solid || !overlapsX(h, p)) continue;
     if (h.vy >= 0) {
       const prevTop = p.y - p.dy;
-      if (prevY <= prevTop + 3 && h.y >= p.y) {
+      // The side check above lets feet up to 6 px below a full solid's top
+      // past its corner: they land on it (else he would sink into it).
+      if (prevY <= prevTop + (p.solid === "full" ? 6 : 3) && h.y >= p.y) {
         h.y = p.y;
         h.vy = 0;
         h.ground = p;

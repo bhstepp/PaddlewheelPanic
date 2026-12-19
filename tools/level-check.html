@@ -8,8 +8,10 @@ A window is a lower bound: outside it an input may still do no harm.</p>
 <pre id="out" style="font:12px/1.5 ui-monospace,Menlo,Consolas,monospace">Running…</pre>
 <script type="module">
 // ?levels=2-1,2-2   check only these levels        ?daily=0   skip the matinees
-// ?gate=130         also fail a course that has an input with less than 130 ms, a fall, a hit, a bonk or a
-//                   failure the bot found no clean way past. Courses can have their own: ?gate=130,1-1:180,1-2:180
+// ?gate=130         also fail a course that has an input with less than 130 ms, a fall, a hit, a bonk, a
+//                   failure the bot found no clean way past, or an input due sooner after a landing than
+//                   rule 2 allows (the bot's `rest`, outside rhythmic rows). Courses can have their own
+//                   window: ?gate=130,1-1:180,1-2:180
 // ?noise=60         also play every course three times with each input up to 60 ms early or late
 // ?windows=0        skip the timing windows (faster)
 // ?date=2026-01-31  first of the seven matinee days (default: today)
@@ -46,6 +48,7 @@ const noise = Math.max(0, Number(q.get("noise")) || 0);
 const SEEDS = [1, 2, 3];
 const windows = base.windows !== false;
 const tightMs = Math.round((base.tight ?? DEFAULTS.tight) * 1000);
+const restMs = Math.round((base.rest ?? DEFAULTS.rest) * 1000);
 
 // ---- what to play
 
@@ -143,6 +146,7 @@ function trouble(row) {
     if (slips) why.push(plural(slips, "fall, hit or bonk", "falls, hits and bonks"));
     if (r.unfixed) why.push(`${r.unfixed} with no clean way through`);
     if (r.minWindow !== null && r.minWindow < gateFor(row)) why.push(`an input with ${r.minWindow} ms, under the gate of ${gateFor(row)} ms`);
+    if (r.rushed) why.push(`${plural(r.rushed, "input")} due less than ${restMs} ms after a landing`);
     if (why.length) return why.join(", ");
   }
   return "";
@@ -162,6 +166,7 @@ function line(row) {
     lpad(r.apm.toFixed(1), 6),
     lpad(r.minWindow === null ? "-" : `${r.minWindow} ms @ ${r.minWindowAt}`, 16),
     lpad(windows ? r.tight : "-", 5),
+    lpad(r.rest === null || r.rest === undefined ? "-" : `${Math.round(r.rest)} ms @ ${r.restAt}`, 16),
     lpad(r.falls, 5),
     lpad(r.hits, 4),
   );
@@ -176,6 +181,7 @@ function line(row) {
   if (r.unsure) notes.push(`${r.unsure} made on trust`);
   if (r.cramped) notes.push(`${r.cramped} tight for being close after the input before`);
   if (r.seenLate) notes.push(`${r.seenLate} tight for being seen late`);
+  if (r.rushed) notes.push(`${r.rushed} due less than ${restMs} ms after a landing`);
   if (r.cut) notes.push(`${plural(r.cut, "search", "searches")} cut short`);
   if (r.desync) notes.push(`${r.desync} mispredicted`);
   if (why) notes.push(why);
@@ -184,7 +190,7 @@ function line(row) {
 }
 
 function report(finished) {
-  const head = `     ${pad("course", nameWidth)} ${lpad("stars", 5)} ${lpad("notes", 11)} ${lpad("time", 6)} ${lpad("inputs", 6)} ${lpad("/min", 6)} ${lpad("min window", 16)} ${lpad("tight", 5)} ${lpad("falls", 5)} ${lpad("hits", 4)}`;
+  const head = `     ${pad("course", nameWidth)} ${lpad("stars", 5)} ${lpad("notes", 11)} ${lpad("time", 6)} ${lpad("inputs", 6)} ${lpad("/min", 6)} ${lpad("min window", 16)} ${lpad("tight", 5)} ${lpad("least rest", 16)} ${lpad("falls", 5)} ${lpad("hits", 4)}`;
   const lines = [head, ...rows.map(line)];
   if (!finished) return { lines, failed: 0 };
 
@@ -206,6 +212,11 @@ function report(finished) {
       lines.push(`narrowest window: ${worst.result.minWindow} ms (${worst.name} at x=${worst.result.minWindowAt}); inputs with less than ${tightMs} ms: ${sum(good, (r) => r.tight)}`);
     }
   }
+  const rested = good.filter((row) => row.result.rest !== null && row.result.rest !== undefined);
+  if (rested.length) {
+    const least = rested.reduce((a, b) => (b.result.rest < a.result.rest ? b : a));
+    lines.push(`least rest after a landing before an input is due (rule 2, rhythmic rows apart): ${Math.round(least.result.rest)} ms (${least.name} at x=${least.result.restAt}); inputs due less than ${restMs} ms after one: ${sum(good, (r) => r.rushed)}`);
+  }
   const near = good.filter((row) => row.result.nearest !== null);
   if (near.length) {
     const closest = near.reduce((a, b) => (b.result.nearest < a.result.nearest ? b : a));
@@ -219,7 +230,7 @@ function report(finished) {
   }
   if (gated) {
     const own = [...gates].filter(([name]) => name !== "").map(([name, v]) => `${v} ms in ${name}`);
-    lines.push(`gate: every input needs ${gates.get("") ?? 0} ms${own.length ? ` (${own.join(", ")})`: ""}, and a run no falls, hits, bonks or failures without a clean way through`);
+    lines.push(`gate: every input needs ${gates.get("") ?? 0} ms${own.length ? ` (${own.join(", ")})`: ""} and ${restMs} ms of running after a landing (rhythmic rows apart), and a run no falls, hits, bonks or failures without a clean way through`);
   }
   const runs = [...good.map((row) => row.result), ...rows.flatMap(noisyRuns)];
   const botMs = runs.reduce((a, r) => a + (r.ms || 0), 0);

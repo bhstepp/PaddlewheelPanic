@@ -4,7 +4,7 @@
 // uniform lines, no texture.
 import { PALETTE as C } from "../palette.js";
 import { CONFIG } from "../../config.js";
-import { TAU, LINE, rng, makeLayer, wash, paperTexture, roughStroke, shape, cel, inkBehind, mix, alpha, darker } from "../ink.js";
+import { TAU, LINE, rng, makeLayer, wash, paperTexture, roughStroke, shape, cel, inkBehind, mix, alpha, darker, tone } from "../ink.js";
 
 export const W = CONFIG.width;
 export const H = CONFIG.height;
@@ -199,65 +199,123 @@ export function pine(ctx, x, base, h, r, { fill = C.slate, ink = C.ink, lw = 0, 
   }
 }
 
-// A perched black bird (crow) or, when flying, a flapping silhouette: a
-// bold little ink shape with a paper eye.
-export function crow(ctx, x, y, t, fly, gx = 0, gy = 0) {
+// The crow's two finishes. Perched, it is a playfield thing: a bold little
+// ink shape with a paper eye. In the air it belongs to the backdrop (see
+// drawAirborne in entities/deco.js, which shrinks and fades every bird that
+// has taken off): one flat silhouette in the backdrop's darkest tone, its
+// far wing a step paler, and no line anywhere.
+const CROW = {
+  perched: { body: C.ink, wing: C.slate, beak: C.slate, eye: C.paper },
+  air: { body: C.ash, far: tone(3.5) },
+};
+
+let crowParts = null;
+function crowPaths() {
+  if (crowParts) return crowParts;
+  // Perched, feet at (0, 0): a fat body running back to a tail, and a round head.
+  const body = new Path2D();
+  body.moveTo(-28, -8);
+  body.quadraticCurveTo(-20, -18, -14, -22);
+  body.bezierCurveTo(-6, -33, 12, -32, 14, -19);
+  body.bezierCurveTo(15, -10, 4, -6, -8, -7);
+  body.closePath();
+  body.moveTo(19.5, -29);
+  body.arc(11, -29, 8.5, 0, TAU);
+  const beak = shape.poly([[17, -33], [30, -27], [17, -24]]);
+  const fold = new Path2D(); // the folded wing's edge
+  fold.moveTo(3, -22.5);
+  fold.bezierCurveTo(3.5, -15, -7, -11.5, -18, -12.5);
+  const legs = new Path2D();
+  legs.moveTo(-3, -9);
+  legs.lineTo(-4, 0);
+  legs.moveTo(4, -9);
+  legs.lineTo(5, 0);
+  // Flying right, centred on (0, 0): a plump teardrop running back into a
+  // short fan of tail, a ball on its front and a stout bill. All three are
+  // wound the same way, so one fill covers the parts where they overlap.
+  const flier = new Path2D();
+  flier.moveTo(-27, -6);
+  flier.quadraticCurveTo(-20, -4, -13, -4.5);
+  flier.bezierCurveTo(-7, -8, 0, -8.5, 5, -8);
+  flier.bezierCurveTo(10.5, -7.5, 13.5, -3.5, 13.5, 0.5);
+  flier.bezierCurveTo(13.5, 6, 7, 9.5, 0, 9.5);
+  flier.bezierCurveTo(-6, 9.5, -10, 4.5, -13, 1.5);
+  flier.quadraticCurveTo(-20, 2.5, -26, 6);
+  flier.quadraticCurveTo(-29.5, 0, -27, -6);
+  flier.closePath();
+  flier.moveTo(19.3, -5);
+  flier.arc(12.5, -5, 6.8, 0, TAU);
+  flier.moveTo(16, -9.6);
+  flier.quadraticCurveTo(23.5, -8.6, 27.5, -3.6);
+  flier.lineTo(16, 0.4);
+  flier.closePath();
+  crowParts = { body, beak, fold, legs, flier };
+  return crowParts;
+}
+
+// One wing of the flying crow, filled flat. The shoulder is at (x, y); flap
+// runs -1..1 (down..up). A wing swings between up and down through
+// "straight back", where it is shortest: seen from the side, a wing in
+// mid-stroke points at the viewer.
+function crowWing(ctx, x, y, len, flap, fill) {
+  const up = Math.min(1, Math.abs(flap));
+  const l = len * (0.6 + 0.4 * up);
+  const k = (0.8 + 0.2 * up) * (len / 30); // slimmer in mid-stroke
+  const back = (25 + 65 * (1 - up)) * (Math.PI / 180); // raised, it leans 25 degrees back from upright
   ctx.save();
-  ctx.fillStyle = C.ink;
+  ctx.translate(x, y + 1.5 * (1 - up));
+  if (flap < 0) ctx.scale(1, -1); // the down stroke is the up stroke mirrored
+  ctx.rotate(-Math.PI / 2 - back);
+  // In the wing's own frame (+x along the wing, +y its leading edge): a
+  // broad leaf with a round root on the shoulder, a full trailing edge and
+  // a blunt tip swept back.
+  ctx.beginPath();
+  ctx.moveTo(0, 5.5 * k);
+  ctx.bezierCurveTo(l * 0.35, 8.5 * k, l * 0.75, 7 * k, l * 0.96, 1.5 * k);
+  ctx.quadraticCurveTo(l * 1.05, -3.5 * k, l * 0.9, -7 * k);
+  ctx.bezierCurveTo(l * 0.7, -12.5 * k, l * 0.28, -13 * k, 0, -5.5 * k);
+  ctx.arc(0, 0, 5.5 * k, -Math.PI / 2, Math.PI / 2, true);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.restore();
+}
+
+// A crow. Perched (fly = 0), it stands with its feet on (x, y) and bobs a
+// little: the playfield finish. Once it has taken off (fly = seconds in
+// the air), it is painted flying right, centred on (x + gx, y - 24 + gy)
+// and within 32 px of that point, in the backdrop finish. The game makes
+// it recede and fade (drawAirborne in entities/deco.js): there is no fade
+// or scale in here.
+export function crow(ctx, x, y, t, fly, gx = 0, gy = 0) {
+  const P = crowPaths();
+  ctx.save();
   if (fly) {
+    const look = CROW.air;
+    const flap = Math.cos(fly * 16); // it leaves the perch with its wings up
     ctx.translate(x + gx, y - 24 + gy);
-    const f = Math.sin(fly * 16) * 10;
-    ctx.beginPath();
-    ctx.moveTo(-27, -f);
-    ctx.quadraticCurveTo(-13, -11 - f * 0.4, -2, -3);
-    ctx.quadraticCurveTo(0, -5, 2, -3);
-    ctx.quadraticCurveTo(13, -11 - f * 0.4, 27, -f);
-    ctx.quadraticCurveTo(13, 3, 5, 7);
-    ctx.quadraticCurveTo(0, 10, -5, 7);
-    ctx.quadraticCurveTo(-13, 3, -27, -f);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(6, -3, 5, 0, TAU);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(9, -6);
-    ctx.lineTo(18, -2);
-    ctx.lineTo(9, 0);
-    ctx.closePath();
-    ctx.fill();
+    crowWing(ctx, 6.5, -4.5, 26, flap, look.far);
+    ctx.fillStyle = look.body;
+    ctx.fill(P.flier);
+    crowWing(ctx, 2, -3, 30, flap, look.body);
     ctx.restore();
     return;
   }
-  const bob = Math.sin(t * 2 + x) * 1.2;
-  ctx.translate(x, y + bob);
-  line(ctx, C.ink, 2.4);
-  ctx.beginPath();
-  ctx.moveTo(-3, -9);
-  ctx.lineTo(-4, 0);
-  ctx.moveTo(4, -9);
-  ctx.lineTo(5, 0);
-  ctx.stroke();
-  // Fat body with a tail, and a round head.
-  ctx.beginPath();
-  ctx.moveTo(-28, -8);
-  ctx.quadraticCurveTo(-20, -18, -14, -22);
-  ctx.bezierCurveTo(-6, -33, 12, -32, 14, -19);
-  ctx.bezierCurveTo(15, -10, 4, -6, -8, -7);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(11, -29, 8.5, 0, TAU);
-  ctx.fill();
-  // Beak.
-  ctx.beginPath();
-  ctx.moveTo(17, -33);
-  ctx.lineTo(30, -27);
-  ctx.lineTo(17, -24);
-  ctx.closePath();
-  ctx.fillStyle = C.slate;
-  ctx.fill();
-  // Eye.
-  ctx.fillStyle = C.paper;
+  const look = CROW.perched;
+  ctx.translate(x, y + Math.sin(t * 2 + x) * 1.2);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = look.body;
+  ctx.lineWidth = LINE.detail;
+  ctx.stroke(P.legs);
+  ctx.fillStyle = look.beak;
+  ctx.fill(P.beak);
+  ctx.fillStyle = look.body;
+  ctx.fill(P.body);
+  ctx.strokeStyle = look.wing;
+  ctx.lineWidth = LINE.thin;
+  ctx.stroke(P.fold);
+  ctx.fillStyle = look.eye;
   ctx.beginPath();
   ctx.arc(13, -31, 2.6, 0, TAU);
   ctx.fill();

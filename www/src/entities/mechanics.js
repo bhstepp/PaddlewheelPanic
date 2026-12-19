@@ -69,9 +69,11 @@ export class Spring {
 
   update(dt, g) {
     this.squish = Math.max(0, this.squish - dt * 5);
-    // Running onto the springboard fires it too.
+    // Running onto the springboard fires it too: a hero on the ground it
+    // stands on (not one on a shelf above it, or on the floor under a shelf
+    // it stands on), as for the spring catch (physics.js springAhead).
     const h = g.hero;
-    if (h.ground && h.ground !== this && h.state === "run" && h.x > this.x + 8 && h.x < this.x + this.w - 8 && this.squish < 0.2) {
+    if (h.ground && h.ground !== this && h.state === "run" && Math.abs(h.y - this.base) <= 2 && h.x > this.x + 8 && h.x < this.x + this.w - 8 && this.squish < 0.2) {
       this.onLand(h, g);
     }
   }
@@ -839,13 +841,17 @@ function paintShelf(ctx, w, h) {
 // A low hanging bar: everything from above the screen down to its bottom
 // edge y is in the way, so it can only be slid under. Touching it standing
 // or in the air is a bonk (game.js). x: left edge, w: 50-140 px. soft: a
-// practice bar (a touch only puffs it).
+// practice bar (a touch only puffs it). top: null, or the underside of a
+// shelf (or other solid) right over the whole bar that it hangs from
+// (level.js finds it): then it fills only top..y, and a hero on that shelf
+// runs over it. Skins draw it from top when top is a number.
 export class Bar {
   constructor(o) {
     this.type = "bar";
     this.x = o.x;
     this.w = o.w ?? 90;
     this.y = o.y ?? 520 - CONFIG.barClearance; // level.js puts it barClearance over the floor under it
+    this.top = o.top ?? null;
     this.soft = !!o.soft;
     this.puff = 0; // s left of the puff after a practice touch (0 when not)
     this.touching = false;
@@ -869,21 +875,23 @@ export class Bar {
       drawPuff(ctx, x + w / 2, y - 22, Math.max(40, w * 0.5), this.puff);
       return;
     }
-    // A heavy beam on two chains, its bottom edge striped ink and paper so
-    // it reads as "duck!".
-    const top = y - 44;
+    // A heavy beam on two chains (up to whatever it hangs from), its bottom
+    // edge striped ink and paper so it reads as "duck!".
+    const hang = this.top ?? -20;
+    const bh = Math.min(44, Math.max(14, y - hang));
+    const top = y - bh;
     stroke(ctx, C.ink, 2.2);
     for (const cx of [x + 14, x + w - 14]) {
       ctx.beginPath();
-      for (let yy = top; yy > -20; yy -= 10) {
+      for (let yy = top; yy > hang; yy -= 10) {
         ctx.moveTo(cx + 3, yy - 5);
         ctx.ellipse(cx, yy - 5, 3, 5, 0, 0, TAU);
       }
       ctx.stroke();
     }
     const beam = new Path2D();
-    beam.rect(x, top, w, 44);
-    wash(ctx, beam, this.soft ? C.silver : C.slate, C.charcoal, { dir: "down", strength: 0.5, x, y: top, w, h: 44 });
+    beam.rect(x, top, w, bh);
+    wash(ctx, beam, this.soft ? C.silver : C.slate, C.charcoal, { dir: "down", strength: 0.5, x, y: top, w, h: bh });
     ctx.save();
     ctx.clip(beam);
     ctx.fillStyle = C.paper;
@@ -912,10 +920,11 @@ export class Bar {
 // ---------------------------------------------------------------- shallows
 
 // Shallow water: y is the water line; a sand bar lies `depth` under it
-// (CONFIG.shallowsDepth; a Sand platform, made with it by level.js), so a
-// miss wades instead of falling in, and a tap climbs out onto the ledge.
-// Floats over it stay top-solid: he wades past under them. Skins draw the
-// sand's top at y + depth, where he stands.
+// (CONFIG.shallowsDepth, 30 px; a Sand platform, made with it by level.js),
+// so a miss wades instead of falling in, and a tap climbs out onto the
+// ledge (a jump off the firm sand kicks harder, see Sand). Floats over it
+// stay top-solid: he wades past under them. Skins draw the sand's top at
+// y + depth, where he stands.
 export class Shallows {
   constructor(o) {
     this.type = "shallows";
@@ -953,7 +962,10 @@ export class Shallows {
 }
 
 // The sand bar under shallows: an unseen top-solid floor (its Shallows
-// draws it). Landing on it wades: a splash puff, no fall.
+// draws it). Landing on it wades: a splash puff, no fall. A jump off it
+// leaves at jumpVelocity (CONFIG.sandJumpVelocity), so a tap climbs the
+// 110 px back up onto a dock; pinned against one, he climbs out by himself
+// (game.js climbOut).
 export class Sand {
   constructor(o) {
     this.type = "sand";
@@ -965,6 +977,7 @@ export class Sand {
     this.safe = false;
     this.dx = 0;
     this.dy = 0;
+    this.jumpVelocity = CONFIG.sandJumpVelocity;
   }
 
   update() {}

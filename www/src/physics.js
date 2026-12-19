@@ -19,11 +19,14 @@ export function createHero(x, y) {
     holdOn: false,  // ...and the jump input has been down for it
     holdGrace: 0,   // a bounce's hold may still begin this long after contact
     holdForce: false, // this bounce gets the full hold whatever the input does (spring catch)
+    pendT: -1,      // a finger that is not yet a jump went down this long after the bounce's contact (-1: none)
+    pendJump: false, // ...and it has just become a jump (game.press): the hold it would have had is given now
     springPress: false, // a grounded press is being kept for the springboard just ahead
     sliding: false, // swiped down on the ground: the low box (slideHeight) for slideTime
     slideT: 0,      // s since the slide began
     slideSwiped: false, // ...a swipe began it (not a dive roll or a bonk): only then can an edge turn it into a dive
     slideCD: 0,
+    slideBuf: 0,    // a swipe down made during the slide cooldown, kept this long (slideBuffer)
     diving: false,  // swiped down in the air: falling fast until he lands or bounces
     squash: 1,
     invuln: 0,
@@ -59,9 +62,11 @@ function overlapsX(h, p) {
 
 /**
  * Could he stand up here? False while anything solid is in the part of the
- * standing box above the slide box: a bar (bars: { x, w, y } hanging down to
- * y), a full solid, or the underside of a top-solid plank. Bouncers (springs
- * and balloons) do not count. A slide lasts while this is false.
+ * standing box above the slide box: a bar (bars: { x, w, y, top } filling
+ * top..y: from above the screen, or from the underside of what it hangs
+ * from, down to its bottom edge y), a full solid, or the underside of a
+ * top-solid plank. Bouncers (springs and balloons) do not count. A slide
+ * lasts while this is false.
  */
 export function headroom(h, platforms, bars = NONE) {
   const top = h.y - CONFIG.heroHeight;
@@ -70,8 +75,14 @@ export function headroom(h, platforms, bars = NONE) {
     if (!p.solid || p.type === "spring" || p.type === "balloon" || !overlapsX(h, p)) continue;
     if (p.y < low && p.y + p.h > top) return false;
   }
-  for (const b of bars) if (b.y > top && overlapsX(h, b)) return false;
+  for (const b of bars) if (b.y > top && barTop(b) < low && overlapsX(h, b)) return false;
   return true;
+}
+
+// The top of the space a bar fills: the underside of what it hangs from, or
+// (top null) above the screen.
+export function barTop(b) {
+  return b.top ?? -Infinity;
 }
 
 // Take off: a jump (a press) or, with vy, a bounce. A bounce's hold may begin
@@ -86,7 +97,10 @@ export function startJump(h, events, vy = CONFIG.jumpVelocity, grace = 0) {
   h.holdOn = false;
   h.holdGrace = grace;
   h.holdForce = false;
+  h.pendT = -1;
+  h.pendJump = false;
   h.springPress = false;
+  h.slideBuf = 0;
   if (h.sliding) endSlide(h);
   h.diving = false;
   h.squash = 1.28;
@@ -103,7 +117,7 @@ export function startSlide(h, events = {}, swiped = false) {
   h.slideT = 0;
   h.slideSwiped = swiped;
   h.squash = 1;
-  events.slide?.(h);
+  events.slide?.(h, swiped);
 }
 
 export function endSlide(h) {
@@ -125,6 +139,8 @@ export function startDive(h, events = {}) {
   h.diving = true;
   h.vy = Math.max(h.vy, CONFIG.diveVelocity);
   h.holding = false;
+  h.pendT = -1;
+  h.pendJump = false;
   h.coyote = 0;
   h.buffer = 0;
   h.gliding = false;
@@ -139,6 +155,7 @@ export function dropFromHook(h) {
   h.vy = 0;
   h.grabCD = CONFIG.hookRegrab;
   h.holding = false;
+  h.pendT = -1;
   h.airT = 0;
 }
 
@@ -181,6 +198,7 @@ function tryGrab(h, hooks, events) {
     h.vy = 0;
     h.boost = 0;
     h.holding = false;
+    h.pendT = -1;
     k.grabbed = 1;
     events.grab?.(h, k);
     return true;
@@ -229,22 +247,69 @@ function stepSwing(h, dt, held, platforms, events) {
   }
 }
 
+// A finger that went down pendT s after a bounce's contact, within its hold
+// grace, has become a jump now, `late` s after contact (held: it is still
+// down; else it was a quick tap, already lifted). Nothing has been added for
+// it so far: he has risen as if no input had come. He is given the hold a
+// key pressed when the finger went down (and lifted now, or still held to
+// contact + jumpHoldMax) would have given him: its speed now, plus enough to
+// make up the height that key would have gained meanwhile, so he reaches the
+// same top. A finger that became a swipe instead never adds any hold.
+function lateHold(h, late, held) {
+  const c = CONFIG;
+  const g = c.gravity;
+  const gh = c.jumpHoldGravity * g;
+  const k = g - gh; // px/s of speed a held step keeps per s, over a free one
+  const H = c.jumpHoldMax;
+  const t0 = Math.min(h.pendT, late);
+  const a = Math.min(late, H);
+  const ahead = k * ((a * a - t0 * t0) / 2 + H * (late - a)); // the key would be this much higher now
+  const vKey = k * a - h.vy; // ...and rising this fast
+  const T = held ? Math.max(0, H - late) : 0; // hold left to run (none for a tap)
+  const want = ahead + rise(vKey, T, g, gh);
+  h.vy = -speedToRise(want, T, g, gh);
+  h.holdOn = true;
+}
+
+// How far he rises from upward speed v with hold gravity gh for T s, then
+// gravity g; and its inverse.
+function rise(v, T, g, gh) {
+  if (v <= 0) return 0;
+  if (v <= gh * T) return (v * v) / (2 * gh);
+  const u = v - gh * T;
+  return v * T - (gh * T * T) / 2 + (u * u) / (2 * g);
+}
+
+function speedToRise(R, T, g, gh) {
+  if (R <= 0) return 0;
+  if (R <= (gh * T * T) / 2) return Math.sqrt(2 * gh * R);
+  const u = -g * T + Math.sqrt(g * g * T * T - g * gh * T * T + 2 * g * R);
+  return u + gh * T;
+}
+
 /**
  * Advance the hero by dt.
  * held: is the jump input held. platforms: solid things. hooks: grab points.
- * bars: low hanging bars ({ x, w, y }: y is the bottom edge), which keep a
- * slide going while they are overhead.
+ * bars: low hanging bars ({ x, w, y, top }: y is the bottom edge), which keep
+ * a slide going while they are overhead.
  * baseSpeed: the level's run speed where he is (px/s, see level.speedAt).
  * events: { jump(h), land(h, p), grab(h, hook), release(h, swing),
- * bump(h, p), slide(h), dive(h) } callbacks (release gets the swing that
- * ended: its t is the time he hung on).
+ * bump(h, p), slide(h, swiped), dive(h), swipeDive(h) } callbacks (release
+ * gets the swing that ended: its t is the time he hung on; slide's swiped:
+ * a kept swipe down started it; swipeDive: a kept swipe down turned into a
+ * dive at an edge).
  * pressing: a finger is down that is not yet a jump or a swipe (a touch
- * waits tapCommitMs before it is one, see input.js). It counts as held for
- * the hold of a jump or bounce, and only for that: the bounce hold grace
- * (E11) runs from the moment the finger goes down, as it does for a key.
+ * waits tapCommitMs before it is one, see input.js). It does nothing until
+ * it is decided: if it becomes a jump (game.press marks pendJump) within a
+ * bounce's hold grace, counted from the moment it went down, the bounce gets
+ * the hold a key pressed then would have given it; if it becomes a swipe it
+ * never adds any hold.
+ * hang: a finger that was a jump is still down although a newer tap took
+ * the jump over (input.js): it keeps a swing or a glide going, nothing else.
  */
-export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE, bars = NONE, pressing = false) {
+export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE, bars = NONE, pressing = false, hang = held) {
   const c = CONFIG;
+  h.blocked = false; // set again below if he is pushed against a wall this step
   h.squash += (1 - h.squash) * Math.min(1, dt * 11);
   if (h.sliding) {
     h.squash = 1; // the slide is drawn to fit its box
@@ -259,6 +324,7 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
   h.coyote = Math.max(0, h.coyote - dt);
   h.grabCD = Math.max(0, h.grabCD - dt);
   h.slideCD = Math.max(0, h.slideCD - dt);
+  h.slideBuf = Math.max(0, h.slideBuf - dt);
   h.stateT += dt;
 
   if (h.state === "won") {
@@ -270,7 +336,7 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
   }
 
   if (h.swing) {
-    stepSwing(h, dt, held, platforms, events);
+    stepSwing(h, dt, held || hang, platforms, events);
     return;
   }
 
@@ -284,7 +350,6 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
   const prevX = h.x;
   h.x += (h.speed + (h.ground ? 0 : h.boost)) * dt;
   if (!h.ground) h.boost *= Math.exp(-c.boostDecay * dt);
-  h.blocked = false;
   const tall = boxHeight(h); // a sliding hero passes under what would stop him standing
   for (const p of platforms) {
     if (p.solid !== "full") continue;
@@ -309,7 +374,7 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
     else if (h.ground && springAhead(h, platforms)) {
       h.buffer = c.jumpBuffer;
       h.springPress = true;
-    } else startJump(h, events);
+    } else startJump(h, events, h.ground?.jumpVelocity ?? c.jumpVelocity);
   }
 
   if (h.ground) {
@@ -319,6 +384,10 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
       h.coyote = c.coyoteTime;
       h.vy = 0;
       h.airT = 0;
+      // A swipe down kept from the slide cooldown and still waiting to
+      // slide, as he runs off an edge: a dive, as a young slide's would be.
+      const kept = h.slideBuf > 0;
+      h.slideBuf = 0;
       if (h.sliding) {
         // Running off an edge ends a slide (E3: a dive roll's, or the one a
         // bonk forces, keeps its coyote time). A slide a swipe began only
@@ -327,11 +396,19 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
         const young = h.slideSwiped && h.slideT < c.diveBuffer;
         endSlide(h);
         if (young) startDive(h, events);
+      } else if (kept && h.state === "run") {
+        startDive(h);
+        events.swipeDive?.(h);
       }
     } else {
       if (h.ground.safe) {
         h.lastSafe = h.ground;
         h.safeX = h.x;
+      }
+      // A swipe down kept from the slide cooldown: it slides now.
+      if (h.slideBuf > 0 && !h.sliding && h.slideCD <= 0 && h.state === "run") {
+        h.slideBuf = 0;
+        startSlide(h, events, true);
       }
       // The slide ends on time unless something solid is still overhead.
       if (h.sliding && h.slideT >= c.slideTime && headroom(h, platforms, bars)) endSlide(h);
@@ -339,29 +416,45 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
     }
   }
   if (h.sliding) endSlide(h); // knocked into the air
+  h.slideBuf = 0; // a swipe kept for a slide is gone once he is in the air
 
   h.airT += dt;
   // Airborne: variable jump height while held. A bounce's hold may begin up
   // to holdGrace after contact: the speed lost since contact is made up at
   // once and the hold then runs to contact + jumpHoldMax, exactly as if the
-  // input had been down from contact. Letting go ends it. A finger counts
-  // from the moment it goes down (pressing).
+  // input had been down from contact. Letting go ends it. A finger that goes
+  // down within the grace but is not yet a jump (pressing) keeps the hold
+  // open until it is decided (see lateHold).
   let gScale = 1;
   if (h.holding) {
     h.holdT += dt;
     const late = h.holdT - dt; // a hold starting now would have started this long after take-off
-    const down = held || pressing || h.holdForce;
-    if (h.holdT >= c.jumpHoldMax || h.vy >= 0 || h.diving) h.holding = false;
-    else if (down && (h.holdOn || late <= h.holdGrace + 1e-6)) {
-      if (!h.holdOn) {
-        h.holdOn = true;
-        h.vy -= (1 - c.jumpHoldGravity) * c.gravity * late;
-      }
+    if (h.pendT >= 0 && (h.pendJump || !pressing)) {
+      // The finger has been decided: a jump gets its hold now, a swipe none.
+      if (h.pendJump && !h.holdOn && h.vy < 0 && !h.diving) lateHold(h, late, held);
+      h.pendT = -1;
+      h.pendJump = false;
+    }
+    const down = held || h.holdForce;
+    if (h.vy >= 0 || h.diving) h.holding = false;
+    else if (h.holdOn) {
+      if (down && h.holdT < c.jumpHoldMax) gScale = c.jumpHoldGravity;
+      else h.holding = false;
+    } else if (down && late <= h.holdGrace + 1e-6 && h.holdT < c.jumpHoldMax) {
+      h.holdOn = true;
+      h.vy -= (1 - c.jumpHoldGravity) * c.gravity * late;
       gScale = c.jumpHoldGravity;
-    } else if (h.holdOn || late >= h.holdGrace - 1e-6) h.holding = false;
+    } else if (pressing && h.pendT < 0 && late <= h.holdGrace + 1e-6) {
+      h.pendT = late; // a finger went down: wait to see whether it becomes a jump
+    } else if (h.pendT < 0 && late >= h.holdGrace - 1e-6) h.holding = false;
+    if (!h.holding) {
+      h.pendT = -1;
+      h.pendJump = false;
+    }
   }
-  // Trombone: hold to glide on the way down (not in a dive).
-  const gliding = h.power?.kind === "trombone" && held && h.vy > 0 && !h.diving;
+  // Trombone: hold to glide on the way down (not in a dive); a finger a
+  // newer tap took the jump over from keeps a glide it holds going (hang).
+  const gliding = h.power?.kind === "trombone" && (held || (hang && h.gliding)) && h.vy > 0 && !h.diving;
   h.gliding = gliding;
   if (gliding) gScale = c.glideGravity;
   h.vy = Math.min(gliding ? c.glideMaxFall : c.maxFallSpeed, h.vy + c.gravity * gScale * dt);
@@ -379,6 +472,8 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
         h.vy = 0;
         h.ground = p;
         h.holding = false;
+        h.pendT = -1;
+        h.pendJump = false;
         h.boost = 0;
         const dived = h.diving; // still set while the landing is handled
         events.land?.(h, p);
@@ -396,6 +491,8 @@ export function stepHero(h, dt, held, platforms, baseSpeed, events, hooks = NONE
         h.y = bottom + c.heroHeight;
         h.vy = 0;
         h.holding = false;
+        h.pendT = -1;
+        h.pendJump = false;
       }
     }
   }

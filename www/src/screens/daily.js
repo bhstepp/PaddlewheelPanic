@@ -62,7 +62,7 @@ export function registerDaily(extras) {
 
   function bestRecord(key) {
     const rec = store.dailyRecord(key);
-    return rec ? { done: rec.won, stars: rec.stars ?? 0, notes: rec.notes, timeSec: rec.timeSec } : null;
+    return rec ? { done: rec.won, stars: rec.stars ?? 0, score: store.scoreOf(rec), notes: rec.notes, timeSec: rec.timeSec } : null;
   }
 
   extras.register("daily", {
@@ -79,12 +79,12 @@ export function registerDaily(extras) {
         onBack: () => app.openMap(),
         onFinish(r) {
           r.daily = true;
-          const better = r.won && store.recordDaily(key, { notes: r.notes, timeSec: r.timeSec, won: r.won, stars: r.stars });
+          const better = r.won && store.recordDaily(key, { score: r.score, notes: r.notes, timeSec: r.timeSec, won: r.won, stars: r.stars });
           if (better && r.ghost) {
             store.saveGhost(`daily.${key}`, r.ghost);
             opts.ghost = r.ghost;
           }
-          if (r.won) app.platform.submitScore({ board: `daily.${key}`, value: r.notes, timeSec: r.timeSec, stars: r.stars });
+          if (r.won) app.platform.submitScore({ board: `daily.${key}`, value: r.score, timeSec: r.timeSec, stars: r.stars });
           opts.record = bestRecord(key);
           opts.lines = linesFor(opts.record);
           return better;
@@ -99,5 +99,5 @@ export function registerDaily(extras) {
 
 function linesFor(rec) {
   if (!rec) return ["A NEW SHOW EVERY DAY", "BEAT IT ONCE AND RACE YOUR OWN GHOST"];
-  return [`TODAY'S BEST  ·  ${rec.notes} NOTES  ·  ${rec.timeSec.toFixed(1)} S`, "YOUR BEST RUN RACES ALONG AS A GHOST"];
+  return [`TODAY'S BEST  ·  SCORE ${rec.score ?? rec.notes}  ·  ${rec.timeSec.toFixed(1)} S`, "YOUR BEST RUN RACES ALONG AS A GHOST"];
 }

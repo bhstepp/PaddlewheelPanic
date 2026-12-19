@@ -39,7 +39,7 @@ export function drawIntro(ctx, def, zone, rec, t, opts = {}) {
   if (opts.lines) {
     opts.lines.forEach((l, i) => spacedText(ctx, l, W / 2, 452 + i * 34, 20, 3, { color: C.silver, weight: "normal" }));
   } else if (rec?.done) {
-    spacedText(ctx, `BEST  ${starText(rec.stars)}  ·  ${rec.notes} NOTES  ·  ${rec.timeSec.toFixed(1)} S`, W / 2, 458, 20, 3, { color: C.silver, weight: "normal" });
+    spacedText(ctx, `BEST  ${starText(rec.stars)}  ·  SCORE ${rec.score ?? rec.notes}  ·  ${rec.timeSec.toFixed(1)} S`, W / 2, 458, 20, 3, { color: C.silver, weight: "normal" });
     spacedText(ctx, rec.reel ? "FILM REEL FOUND" : "A FILM REEL IS HIDDEN HERE", W / 2, 496, 18, 3, { color: C.ash, weight: "normal" });
   } else {
     spacedText(ctx, "A FILM REEL IS HIDDEN HERE", W / 2, 470, 18, 3, { color: C.ash, weight: "normal" });
@@ -106,7 +106,7 @@ export function drawResultCard(ctx, r, best, isNewBest, t, hasNext) {
 
   if (best && best.done) {
     const label = isNewBest ? "NEW BEST!" : "BEST";
-    spacedText(ctx, `${label}  ${starText(best.stars)}  ·  ${best.notes} NOTES  ·  ${best.timeSec.toFixed(1)} S`, W / 2, 486, 19, 3, {
+    spacedText(ctx, `${label}  ${starText(best.stars)}  ·  SCORE ${best.score ?? best.notes}  ·  ${best.timeSec.toFixed(1)} S`, W / 2, 486, 19, 3, {
       color: isNewBest ? C.paper : C.ash,
       weight: isNewBest ? "bold" : "normal",
     });

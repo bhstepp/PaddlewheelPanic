@@ -149,13 +149,13 @@ function finish(r) {
     newBest = current.opts.onFinish(r);
   } else {
     const hadReel = store.hasReel(current.id);
-    newBest = store.recordLevel(current.id, { won: r.won, stars: r.stars, notes: r.notes, timeSec: r.timeSec, reel: r.reel });
+    newBest = store.recordLevel(current.id, { won: r.won, stars: r.stars, score: r.score, notes: r.notes, timeSec: r.timeSec, reel: r.reel });
     r.reelNew = r.reel && !hadReel;
     if (newBest && r.ghost) {
       store.saveGhost(current.id, r.ghost);
       current.opts.ghost = r.ghost;
     }
-    if (r.won) platform.submitScore({ board: `level.${current.id}`, value: r.notes, timeSec: r.timeSec, stars: r.stars });
+    if (r.won) platform.submitScore({ board: `level.${current.id}`, value: r.score, timeSec: r.timeSec, stars: r.stars });
   }
   go("result");
 }
@@ -296,7 +296,7 @@ function frame(now) {
     audio.update(dt);
     acc += dt;
     while (acc >= CONFIG.step) {
-      game.step(CONFIG.step, input.held, input.pressing);
+      game.step(CONFIG.step, input.held, input.pressing, input.hang);
       acc -= CONFIG.step;
     }
     audio.follow(game.musicT);

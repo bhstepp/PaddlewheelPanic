@@ -1,7 +1,7 @@
 // One run of a level: world state, rules, and world rendering.
 import { CONFIG } from "./config.js";
 import { loadLevel, speedProfile } from "./level.js";
-import { createHero, stepHero, heroRect, startJump, startSlide, startDive, dropFromHook, headroom } from "./physics.js";
+import { createHero, stepHero, heroRect, startJump, startSlide, startDive, dropFromHook, headroom, barTop } from "./physics.js";
 import { createChaser } from "./entities/chasers.js";
 import { POWER_NAMES, POWER_TIPS, instrument } from "./entities/mechanics.js";
 import { FX } from "./fx.js";
@@ -84,8 +84,9 @@ export class Game {
     this.chordGot = new Array(this.level.encores).fill(0); // notes taken of each chord
     this.reel = false;
     this.reelSeen = false; // the reel has been inside the view
-    this.blockT = 0; // s in a row pushed against a wall
+    this.blockT = 0; // s in a row pushed against a wall (on his feet)
     this.pinnedBy = null; // ...and what he was pushed against
+    this.climbed = false; // he has hopped out of the shallows by himself and not yet left the sand
     this.time = 0;
     this.runTime = 0;
     this.state = "play"; // play | won | caught | done
@@ -159,8 +160,13 @@ export class Game {
     this.setMusicTime(this.musicT + dt);
   }
 
+  // A jump press. A finger that went down during a bounce's hold grace and
+  // has now become a jump (input.js) gets that bounce's hold (see stepHero).
   press() {
-    if (this.state === "play" && this.hero.state === "run") this.hero.buffer = CONFIG.jumpBuffer;
+    const h = this.hero;
+    if (this.state !== "play" || h.state !== "run") return;
+    h.buffer = CONFIG.jumpBuffer;
+    if (h.pendT >= 0) h.pendJump = true;
   }
 
   // Swipe down: a slide on the ground, a dive in the air; on a hook it just
@@ -172,21 +178,32 @@ export class Game {
       dropFromHook(h);
       this.hooks.sfx("dive");
     } else if (h.ground) {
-      // A swipe starts a slide. One during a dive roll or a bonk's slide
-      // starts it again as a swiped one, so that an edge just ahead still
-      // turns it into a dive (E4).
-      if (h.slideCD > 0 || (h.sliding && h.slideSwiped)) return;
+      if (h.slideCD > 0) {
+        // Just after a slide: kept, and it slides as soon as it can (or
+        // dives, if he runs off an edge first).
+        h.slideBuf = CONFIG.slideBuffer;
+        return;
+      }
+      // A swipe starts a slide. One during a slide starts its time again
+      // (a swiped one, so that an edge just ahead still turns it into a
+      // dive, E4): a second bar right after the first needs no wait.
       startSlide(h, {}, true);
-      this.slides++;
-      this.fx.dust(h.x - 10, h.y);
-      this.hooks.sfx("slide");
-      this.taught("slide");
+      this.slid();
     } else if (!h.diving) {
       startDive(h);
       this.dives++;
       this.hooks.sfx("dive");
       this.taught("dive");
     }
+  }
+
+  // A swipe down started a slide (or started it again).
+  slid() {
+    const h = this.hero;
+    this.slides++;
+    this.fx.dust(h.x - 10, h.y);
+    this.hooks.sfx("slide");
+    this.taught("slide");
   }
 
   // A word about the hero, drawn behind his back so it never covers him: its
@@ -373,9 +390,10 @@ export class Game {
   }
 
   // held: the jump input is held. pressing: a finger is down that is not yet
-  // a jump or a swipe (input.js): it counts for a jump's or bounce's hold
-  // only (see stepHero).
-  step(dt, held, pressing = false) {
+  // a jump or a swipe (input.js): if it becomes a jump, a bounce's hold grace
+  // counts from when it went down (see stepHero). hang: a finger a newer tap
+  // took the jump over from is still down: it keeps a swing or glide going.
+  step(dt, held, pressing = false, hang = held) {
     if (this.freezeT > 0) {
       this.freezeT = Math.max(0, this.freezeT - dt);
       this.keepTime(dt);
@@ -439,8 +457,9 @@ export class Game {
             if (!wasGround && this.state === "play" && airT > 0.2) this.landedOnBeat(hero);
             p.onLand?.(hero, this);
           },
-          // A dive landing rolls into a slide (no new move: not counted).
-          slide: () => this.hooks.sfx("slide"),
+          // A dive landing rolls into a slide (no new move: not counted); a
+          // swipe kept from the slide cooldown starts one (counted).
+          slide: (hero, swiped) => (swiped ? this.slid() : this.hooks.sfx("slide")),
           // A slide a swipe began only just now ran off an edge and became
           // a dive (E4; a dive roll or a bonk's slide never does): that
           // swipe counts as a dive, not a slide.
@@ -450,10 +469,17 @@ export class Game {
             this.hooks.sfx("dive");
             this.taught("dive");
           },
+          // ...and so does a swipe kept from the slide cooldown at an edge.
+          swipeDive: () => {
+            this.dives++;
+            this.hooks.sfx("dive");
+            this.taught("dive");
+          },
         },
         L.hooks,
         L.bars,
         pressing,
+        hang,
       );
 
       // Fell off into the hazard below.
@@ -466,13 +492,22 @@ export class Game {
       this.addMeter(this.creep * dt);
       if (h.state === "run") {
         this.collide();
-        if (h.blocked) this.addMeter(CONFIG.meterWall * dt);
+        // Pushed against a wall on his feet. A climb along its face in the
+        // air (a jump that may yet clear it) is no push: it holds the count,
+        // which only getting past the wall resets.
+        const pushed = h.blocked && !!h.ground;
+        if (pushed) this.addMeter(CONFIG.meterWall * dt);
         if (h.power?.kind === "washboard") this.addMeter(-CONFIG.meterDash * dt);
         // Held up by a wall: the combo ends after comboBlocked, and a pin
-        // of pinFallTime counts as a fall.
-        this.blockT = h.blocked ? this.blockT + dt : 0;
+        // of pinFallTime counts as a fall (wading on a sand bar, he climbs
+        // out instead: the shallows never cost a fall).
+        this.blockT = !h.blocked ? 0 : pushed ? this.blockT + dt : this.blockT;
         if (this.combo > 0 && this.blockT > CONFIG.comboBlocked) this.endCombo("blocked");
-        if (this.blockT >= CONFIG.pinFallTime) this.pinFall();
+        if (h.ground && h.ground.type !== "sand") this.climbed = false;
+        if (this.blockT >= CONFIG.pinFallTime) {
+          if (h.ground?.type === "sand" && !this.climbed) this.climbOut();
+          else this.pinFall();
+        }
         this.dodges();
         if (!this.reelSeen) this.seeReel();
       }
@@ -666,6 +701,17 @@ export class Game {
     }
   }
 
+  // Pinned against the ledge at the end of the shallows: he hops out by
+  // himself, as a tap from the sand would (no fall, no penalty but the push).
+  // Should that hop not get him out, the next pin there is a fall.
+  climbOut() {
+    const h = this.hero;
+    this.blockT = 0;
+    this.climbed = true;
+    startJump(h, { jump: () => this.hooks.sfx("jump") }, h.ground.jumpVelocity ?? CONFIG.jumpVelocity);
+    this.fx.splash(h.x, 0.5);
+  }
+
   collide() {
     const h = this.hero;
     const r = heroRect(h);
@@ -743,11 +789,12 @@ export class Game {
         if (!was) this.practice(c);
       } else if (h.invuln <= 0) this.hurt();
     }
-    // Low bars: everything above a bar's bottom edge is in the way. Touched
-    // standing or in the air: a bonk (or a puff, for a practice bar).
+    // Low bars: everything above a bar's bottom edge is in the way, up to the
+    // underside of what it hangs from (top). Touched standing or in the air:
+    // a bonk (or a puff, for a practice bar).
     for (const b of this.level.bars) {
       const was = b.touching;
-      b.touching = r.x + r.w > b.x && r.x < b.x + b.w && r.y < b.y;
+      b.touching = r.x + r.w > b.x && r.x < b.x + b.w && r.y < b.y && r.y + r.h > barTop(b);
       if (!b.touching) continue;
       if (b.soft) {
         if (!was) this.practice(b);
@@ -821,7 +868,7 @@ export class Game {
     const hw = CONFIG.heroHalfWidth;
     const cols = this.level.platforms
       .filter((q) => q !== p && (q.solid === "full" || q.breakable) && q.y < p.y && q.x < p.x + p.w && q.x + q.w > p.x)
-      .concat(this.level.bars.filter((b) => b.y > p.y - CONFIG.heroHeight && b.x < p.x + p.w && b.x + b.w > p.x))
+      .concat(this.level.bars.filter((b) => b.y > p.y - CONFIG.heroHeight && barTop(b) < p.y && b.x < p.x + p.w && b.x + b.w > p.x))
       .map((q) => [q.x, q.x + q.w])
       .sort((a, b) => a[0] - b[0]);
     const groups = [];
@@ -853,6 +900,7 @@ export class Game {
     h.blocked = false;
     this.blockT = 0;
     this.pinnedBy = null;
+    this.climbed = false;
     h.x = x;
     h.y = p.y;
     h.vy = 0;
@@ -869,6 +917,10 @@ export class Game {
     h.holding = false;
     h.holdOn = false;
     h.holdForce = false;
+    h.pendT = -1;
+    h.pendJump = false;
+    h.slideBuf = 0;
+    h.slideCD = 0;
     h.ground = p;
     h.state = "run";
     h.stateT = 0;
@@ -879,7 +931,8 @@ export class Game {
 
   // Stars: 1 for the landing; 2 for notes collected (alt ones too) at least
   // 0.8 x par (the style bonus never counts); 3 for no fall, hit or bonk
-  // (practice touches do not count).
+  // (practice touches do not count). notes: the notes collected; score: those
+  // plus the style bonus (what a best run is ranked by and submitted as).
   result() {
     const won = this.state === "won" || (this.state === "done" && this.hero.state === "won");
     const par = this.par;
@@ -890,7 +943,8 @@ export class Game {
     return {
       won,
       stars,
-      notes: this.notes + this.bonus,
+      notes: this.notes,
+      score: this.notes + this.bonus,
       collected: this.notes,
       par,
       bonus: this.bonus,

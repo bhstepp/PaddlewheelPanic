@@ -1,36 +1,48 @@
-// Tap, hold and swipe (up and down) detection from one pointer at a time,
+// Tap, hold and swipe (up and down) detection from every finger on the page,
 // plus desktop keys.
 //
 // A touch becomes a jump (held while the finger stays down) after
 // tapCommitMs, or at once if it is released sooner (a short hop). A touch
 // that has moved swipeSuspectPx up or down may be the start of a swipe, so it
 // waits longer, until swipeSuspectMaxMs at most. A touch that becomes a swipe
-// before it was committed never jumps. While it waits it is `pressing`: the
-// game counts it for the hold of a jump or bounce only (so a bounce's hold
-// grace runs from the moment the finger goes down, as it does for a key).
+// before it was committed never jumps. While it waits it is `pressing`: it
+// does nothing yet, but if it does become a jump, a bounce's hold grace is
+// counted from the moment it went down (see stepHero), as for a key.
 //
 // Swipes are found in a sliding window: a move of swipeMinPx within
-// swipeMaxMs at any time during the touch, so a flick also works in the
-// middle of a held touch (hold to jump higher, flick down to dive; hang on a
-// hook, flick up to whistle). Each direction fires once per touch. A finger
-// that stays down after a flick down still counts as held (the held flick:
-// the bounce a dive ends on rides it).
+// swipeMaxMs, or a fast flick of flickMinPx within flickMaxMs (a short one,
+// or one that runs off the edge of the glass), at any time during the touch,
+// so a flick also works in the middle of a held touch (hold to jump higher,
+// flick down to dive; hang on a hook, flick up to whistle). Each direction
+// fires once per touch. A finger that stays down after a flick down still
+// counts as held (the held flick: the bounce a dive ends on rides it).
 //
 // Touches count anywhere on the page, the bars beside or above the canvas
-// too. A new finger takes over from one already down: that one's press
-// counts as made (a tap, if it was not yet a jump) and its hold ends.
+// too, and every finger is followed on its own. A finger that becomes a jump
+// (committed, or released as a tap) takes the jump over from the fingers
+// already down: their hold ends (a thumb resting on the glass never holds
+// another thumb's taps up). A finger that only swipes takes nothing over: a
+// second thumb can whistle or dive while the first holds a hook or a jump.
+// A finger a tap took over from still keeps a swing or a glide it holds
+// going while it stays down (`hang`); one a newer held jump took over from
+// does not.
 import { CONFIG } from "./config.js";
 
 export class Input {
-  constructor(canvas, toLogical) {
+  // opts.now: the clock (ms; performance.now). opts.listen: false leaves the
+  // page's events alone (for scripted checks, which call down/move/up).
+  constructor(canvas, toLogical, opts = {}) {
     this.canvas = canvas;
     this.toLogical = toLogical;
+    this.now = opts.now ?? (() => performance.now());
     this.events = [];       // "jump" | "whistle" | "down" | "pause"
-    this.held = false;      // jump is being held
-    this.pointer = null;    // the one tracked pointer
+    this.held = false;      // the jump is held: a key, or a finger that is a jump (or a held flick) and not taken over
+    this.hang = false;      // ...or a finger a tap took the jump over from, still down: keeps a swing or glide going
+    this.fingers = new Map(); // pointerId -> the finger's state
     this.keyJump = false;
     this.onScreenTap = null; // (x, y) => true if the UI consumed the tap
-    this.coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+    this.coarse = globalThis.matchMedia?.("(pointer: coarse)").matches ?? false;
+    if (opts.listen === false) return;
 
     // The whole page: the canvas is letterboxed, and a thumb on the bars
     // beside it must still jump.
@@ -46,17 +58,18 @@ export class Input {
   }
 
   down(e) {
-    e.preventDefault();
+    e.preventDefault?.();
     if (e.pointerType === "touch") this.coarse = true;
     // Buttons first, for every finger (a second finger can press pause).
     // Only taps on the canvas can hit one (x < 0 is how keys are passed).
     const p = this.toLogical(e.clientX, e.clientY);
     const onCanvas = p.x >= 0 && p.x <= CONFIG.width && p.y >= 0 && p.y <= CONFIG.height;
     if (onCanvas && this.onScreenTap && this.onScreenTap(p.x, p.y)) return;
-    if (this.pointer) this.letGo(this.pointer, true); // the new finger takes over
-    const t0 = performance.now();
-    this.pointer = {
-      id: e.pointerId,
+    // The first finger of a new touch (or a mouse press): no other one can
+    // still be down, so any left over lost its lift and is forgotten.
+    if (e.isPrimary) this.fingers.clear();
+    const t0 = this.now();
+    this.fingers.set(e.pointerId, {
       sy: e.clientY,
       t0,
       trail: [{ t: t0, y: e.clientY }], // positions within the last swipeMaxMs
@@ -65,91 +78,122 @@ export class Input {
       swiped: false,    // it became a swipe before that: it never jumps
       up: false,        // the swipe up (whistle) has fired
       dn: false,        // the swipe down has fired
-    };
+      out: false,       // a newer finger took the jump over: it holds nothing...
+      gone: false,      // ...not even a swing or a glide (a newer held jump took it over)
+    });
     try {
-      this.canvas.setPointerCapture(e.pointerId);
+      this.canvas.setPointerCapture?.(e.pointerId);
     } catch {}
   }
 
   move(e) {
-    const p = this.pointer;
-    if (!p || e.pointerId !== p.id) return;
-    this.track(p, e.clientY);
+    const f = this.fingers.get(e.pointerId);
+    if (f) this.track(f, e.clientY);
   }
 
   // A new position: look for a swipe in the window.
-  track(p, y) {
+  track(f, y) {
     const c = CONFIG;
-    const now = performance.now();
-    p.moved = Math.max(p.moved, Math.abs(y - p.sy));
+    const now = this.now();
+    f.moved = Math.max(f.moved, Math.abs(y - f.sy));
     // Keep the positions since the window began, plus the last one before
     // it (where the finger still was when the window began).
-    const trail = p.trail;
+    const trail = f.trail;
     trail.push({ t: now, y });
     while (trail.length > 2 && now - trail[1].t >= c.swipeMaxMs) trail.shift();
+    // The furthest it has come up and down to here, over the whole window
+    // and over its last flickMaxMs (from where the finger was as that began).
     let lo = y;
     let hi = y;
     for (const s of trail) {
       if (s.y < lo) lo = s.y;
       if (s.y > hi) hi = s.y;
     }
-    if (!p.up && hi - y >= c.swipeMinPx) {
-      p.up = true;
-      this.swipe(p, "whistle");
+    let flo = y;
+    let fhi = y;
+    for (let i = trail.length - 1; i >= 0; i--) {
+      const s = trail[i];
+      if (s.y < flo) flo = s.y;
+      if (s.y > fhi) fhi = s.y;
+      if (now - s.t > c.flickMaxMs) break;
     }
-    if (!p.dn && y - lo >= c.swipeMinPx) {
-      p.dn = true;
-      this.swipe(p, "down");
+    if (!f.up && (hi - y >= c.swipeMinPx || fhi - y >= c.flickMinPx)) {
+      f.up = true;
+      this.swipe(f, "whistle");
+    }
+    if (!f.dn && (y - lo >= c.swipeMinPx || y - flo >= c.flickMinPx)) {
+      f.dn = true;
+      this.swipe(f, "down");
     }
   }
 
-  swipe(p, ev) {
-    if (!p.committed) p.swiped = true;
+  swipe(f, ev) {
+    if (!f.committed) f.swiped = true;
     this.events.push(ev);
-    this.held = this.keyJump || this.pointerHeld();
+    this.sync();
   }
 
-  // The finger counts as held once it is a jump, or after a flick down.
-  pointerHeld() {
-    const p = this.pointer;
-    return !!p && (p.committed || p.dn);
+  // Finger f has become a jump: it takes the jump over from every other
+  // finger that holds one (a jump, or a held flick). A held one (committed)
+  // takes their swings and glides too.
+  takeOver(f, held) {
+    f.out = false;
+    f.gone = false;
+    for (const o of this.fingers.values()) {
+      if (o === f || !(o.committed || o.dn)) continue;
+      o.out = true;
+      if (held) o.gone = true;
+    }
+  }
+
+  // held and hang, from the keys and the fingers down.
+  sync() {
+    let held = this.keyJump;
+    let hang = false;
+    for (const f of this.fingers.values()) {
+      if (!f.committed && !f.dn) continue;
+      if (!f.out) held = true;
+      if (!f.gone) hang = true;
+    }
+    this.held = held;
+    this.hang = held || hang;
   }
 
   // A finger is down that is neither a jump nor a swipe yet (it is waiting
-  // for tapCommitMs): the game counts it for a jump's or bounce's hold.
+  // for tapCommitMs): see stepHero for what the game makes of it.
   get pressing() {
-    const p = this.pointer;
-    return !!p && !p.committed && !p.swiped;
+    for (const f of this.fingers.values()) if (!f.committed && !f.swiped) return true;
+    return false;
   }
 
   up(e, cancelled = false) {
-    const p = this.pointer;
-    if (!p || e.pointerId !== p.id) return;
+    const f = this.fingers.get(e.pointerId);
+    if (!f) return;
     // A fast flick may only show its full length on release.
-    if (!cancelled) this.track(p, e.clientY);
-    this.letGo(p, !cancelled);
-  }
-
-  // The tracked finger is done (lifted, cancelled, or taken over by a new
-  // one). If it was neither a jump nor a swipe yet and `tap`, it was a
-  // quick tap: jump now, released straight away (short hop).
-  letGo(p, tap) {
-    if (tap && !p.committed && !p.swiped) this.events.push("jump");
-    this.pointer = null;
-    this.held = this.keyJump;
-  }
-
-  // Called once per frame to resolve pending touches.
-  update() {
-    const p = this.pointer;
-    if (!p || p.committed || p.swiped) return;
-    const dt = performance.now() - p.t0;
-    const suspect = p.moved >= CONFIG.swipeSuspectPx;
-    if ((!suspect && dt >= CONFIG.tapCommitMs) || dt >= CONFIG.swipeSuspectMaxMs) {
-      p.committed = true;
-      this.held = true;
+    if (!cancelled) this.track(f, e.clientY);
+    this.fingers.delete(e.pointerId);
+    if (!cancelled && !f.committed && !f.swiped) {
+      // A quick tap: jump now, released straight away (a short hop).
       this.events.push("jump");
+      this.takeOver(f, false);
     }
+    this.sync();
+  }
+
+  // Called once per frame to resolve waiting touches.
+  update() {
+    const now = this.now();
+    for (const f of this.fingers.values()) {
+      if (f.committed || f.swiped) continue;
+      const dt = now - f.t0;
+      const suspect = f.moved >= CONFIG.swipeSuspectPx;
+      if ((!suspect && dt >= CONFIG.tapCommitMs) || dt >= CONFIG.swipeSuspectMaxMs) {
+        f.committed = true;
+        this.events.push("jump");
+        this.takeOver(f, true);
+      }
+    }
+    this.sync();
   }
 
   key(e, isDown) {
@@ -159,12 +203,11 @@ export class Input {
       if (isDown && !e.repeat) {
         if (this.onScreenTap && this.onScreenTap(-1, -1)) return;
         this.keyJump = true;
-        this.held = true;
         this.events.push("jump");
       } else if (!isDown) {
         this.keyJump = false;
-        this.held = this.pointerHeld();
       }
+      this.sync();
     } else if (k === "Enter" && isDown && !e.repeat) {
       if (this.onScreenTap) this.onScreenTap(-1, -1);
     } else if ((k === "KeyW" || k === "ArrowUp") && isDown && !e.repeat) {
@@ -187,7 +230,8 @@ export class Input {
   reset() {
     this.events = [];
     this.held = false;
+    this.hang = false;
     this.keyJump = false;
-    this.pointer = null;
+    this.fingers.clear();
   }
 }

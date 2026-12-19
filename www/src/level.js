@@ -97,7 +97,7 @@ export function loadLevel(def, theme, opts = {}) {
     powers: [],
     reels: [],
     switches: [],
-    bars: [], // low hanging bars to slide under ({ x, w, y }: y is the bottom edge)
+    bars: [], // low hanging bars to slide under ({ x, w, y, top }: y is the bottom edge, top what it hangs from)
     shallows: [], // shallow water ({ x, w, y }: y is the water line), each over a Sand platform
     goals: [], // goal markers for the level check's greedy pass (never drawn, the game ignores them)
   });
@@ -172,6 +172,16 @@ export function loadLevel(def, theme, opts = {}) {
   // What the pieces need to know about the floor under them.
   const docks = level.platforms.filter((p) => p.type === "dock");
   for (const b of hung) b.y = floorTop(docks, b.x, b.x + b.w, -Infinity, LEDGE) - CONFIG.barClearance;
+  // A bar under a shelf (or another fixed solid) that spans it hangs from its
+  // underside: a hero up there runs over it. Others hang from above the screen.
+  const fixed = level.platforms.filter((p) => HANGERS.has(p.type) && p.solid);
+  for (const b of level.bars) {
+    if (b.top !== null) continue;
+    for (const p of fixed) {
+      const under = p.y + p.h;
+      if (p.x <= b.x && p.x + p.w >= b.x + b.w && under <= b.y && (b.top === null || under > b.top)) b.top = under;
+    }
+  }
   for (const s of level.switches) s.raised = floorTop(docks, s.x, s.x, s.y, Infinity) - s.y >= CONFIG.leverRaised;
   // Respawn ledges marked by the builder (b.safe): the docks, crates and
   // shelves whose top lies along one are safe.
@@ -205,6 +215,7 @@ export function loadLevel(def, theme, opts = {}) {
 }
 
 const LEDGE = 520; // the usual floor top
+const HANGERS = new Set(["shelf", "crate", "dock"]); // what a bar can hang from (things that never move)
 
 function deepFreeze(o) {
   if (o && typeof o === "object" && !Object.isFrozen(o)) {

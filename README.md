@@ -25,12 +25,15 @@ Fifteen levels in five zones. Each zone has its own hand-drawn scenery, an origi
 | Slide (on the ground) or dive (in the air); let go of a hook | Swipe down | S or Down arrow |
 | Pause | Pause button, top right | Escape or P |
 
+A short, quick flick counts as a swipe too, so a swipe down near the bottom of the screen still slides. With two thumbs, one can hold (a high jump, a hook, a glide) while the other swipes to whistle or dive; a tap with the second thumb is a new jump and ends the first thumb's hold, though a hook or a glide it holds goes on until it lets go. A swipe down during a slide starts the slide over, and one just after a slide is kept for the next.
+
 - **Critters.** Land on one to squash it flat and bounce off (hold for a bigger bounce); dive onto one for a SLAM. Touching one from the side hurts.
-- **Bars and shelves.** Low bars hang across the way: slide under them, or bump your head (BONK!) and get knocked down. Shelves are one-way: jump up through one from below and land on top.
-- **Shallows.** Some water is only knee-deep: fall in and you wade on, then hop out onto a float or jump up onto the next dock.
+- **Bars and shelves.** Low bars hang across the way: slide under them, or bump your head (BONK!) and get knocked down. A bar under a shelf hangs from it, so up on the shelf you run over it. Shelves are one-way: jump up through one from below and land on top.
+- **Shallows.** Some water is only knee-deep: fall in and you wade on, then hop out onto a float or tap to jump up onto the next dock (the firm sand gives you a strong kick). Wait at the dock and you scramble out by yourself.
+- **Walls.** Run into a wall and you push against it; jump or slide to get past. Pushed against one on your feet for 0.8 s, you are stuck and it counts as a fall (climbing up its face in a jump does not count).
 - **Practice pieces.** Pale critters, ghosts and bars only puff when you touch them (OOPS!). They cost nothing, though they end a combo.
 - **The Captain meter** (top right) creeps up a little all the time (not in the first level) and jumps when you are hit or bump a bar (18%), fall (24%) or push against a wall. Every note, prize chord and style move pushes him back, down to -20, a lead that drops him off the screen. At 100% the Captain catches you. In chase levels he creeps up fast; whistle at levers to send cargo crashing into him.
-- **Style.** Landing on the beat, stomps, slams, bounces off springs and balloons, a hook fling after a good swing, popped barrels and dodged ghosts build a combo of up to ×8 for bonus points. A hit, bump, fall, wall, practice touch or five seconds without one ends it.
+- **Style.** Landing on the beat, stomps, slams, bounces off springs and balloons, a hook fling after a good swing, popped barrels and dodged ghosts build a combo of up to ×8 for bonus points. A hit, bump, fall, wall, practice touch or five seconds without one ends it. The notes counter shows notes only; a run's score is its notes plus its style bonus, and the best score (stars first) is the one kept.
 - **The beat.** Everything that moves keeps time with the zone's song: lifts and rafts sway over two bars, barrels bob once a bar, balloons and ghosts every two beats. Paint steps tremble for half a beat, then blink out for the last half beat of each bar, so be in the air then.
 - **Prize chords.** Three stacked notes push the Captain back twice as far; take all three for an ENCORE.
 - **Instruments.** Pick one up for a power: the trombone lets you hold to glide, the bass drum booms walls apart (swipe up), the tuba bubble saves you from one fall, and the washboard is a dash that nothing can stop.
@@ -105,10 +108,12 @@ A level is a list of chunks, each with a difficulty from 0 to 1 and sometimes op
 | `?static=1` | the static checks on every level (spacing, cards, pits, chunk counts, variety); a report, not a gate |
 | `?timeline=1` | a rhythm strip of each run, one character per 0.25 s, with the chunks and their start times |
 | `?phases=1` | one music phase instead of four; `?pin=0` skips the pin test (presses made early into springs and walls) |
-| `?rules=0` | skips the engine rule probes (`tools/rule-probes.js`, run by default): a dive roll ends at an edge with its coyote time, the dive buffer, a quick tap climbs out of the shallows, a touch counts for a bounce's hold from finger-down, every respawn point on every course leaves the full 0.8 s run-in, and a quick tap climbs out of every sand bar on every course |
+| `?rules=0` | skips the engine rule probes (`tools/rule-probes.js`, run by default): a dive roll ends at an edge with its coyote time, the dive buffer, a quick tap climbs out of the shallows (and with no tap he climbs out by himself), a touch's bounce hold counts from finger-down and a swipe adds none, a press that clears a wall is never a pin-fall, run-onto springs fire only on their own tier, a bar under a shelf hangs from it, a swipe down during or just after a slide is never lost, two thumbs (fingers, takeovers, short flicks, a hook held through a second thumb's whistle or tap), every respawn point on every course leaves the full 0.8 s run-in, and a quick tap climbs out of every sand bar on every course |
 | `?noise=60` | every input up to 60 ms early or late |
 
 `tools/chunk-bench.html` plays every chunk alone (`[start, chunk, landing]`) at difficulty 0, 0.5 and 1, at each zone's slowest and fastest speed, with the safe pass and, for chunks with goal markers, the greedy pass (`?chunk=stompRow,slideBars`, `?zone=park`).
+
+`node tools/touch-check.cjs` (needs Playwright; serves the files itself) plays the real game with the browser's own touch events on a landscape phone, the part no bot can check: one thumb holding a hook or a high jump while the other whistles or taps, a whistle swipe right after a stomp, and a short quick flick down.
 
 ## Art and audio
 

@@ -152,14 +152,14 @@ const ACT = {
   },
 };
 
-// A swipe down does something: on a hook (let go), on the ground with no
-// slide going (slide), in the air and not yet diving (dive).
+// A swipe down does something: on a hook (let go), on the ground (a slide;
+// during one it starts its time again, and just after one it is kept for the
+// next), in the air and not yet diving (dive).
 function downCanMatter(s) {
   const g = s.g;
   const h = g.hero;
   if (typeof g.down !== "function" || g.state !== "play" || h.state !== "run") return false;
-  if (h.swing) return true;
-  if (h.ground) return !h.sliding && !(h.slideCD > 0);
+  if (h.swing || h.ground) return true;
   return !h.diving;
 }
 
@@ -2130,13 +2130,17 @@ function strip(bot, inputs) {
 // wall (a solid face higher than his feet) less than `reach` s of running
 // ahead is made again 0.15, 0.25 and 0.35 s early, held as long, on a copy
 // of the game as it was then, with no input after it. No such run may stay
-// pinned: blocked longer than the game's own pin-fall (CONFIG.pinFallTime,
-// E23) and a little, or standing still on the ground for STILL s. Returns
-// { tried, falls (pins the game turned into a fall), stuck: [{ x, early, why }] }.
+// pinned: pushed against a wall on his feet longer than the game's own
+// pin-fall (CONFIG.pinFallTime, E23: a climb along the face in the air holds
+// that count, getting past resets it) and a little, blocked at all for
+// longer than that and the longest flight, or standing still on the ground
+// for STILL s. Returns { tried, falls (pins the game turned into a fall),
+// stuck: [{ x, early, why }] }.
 const PIN_SHIFTS = [0.15, 0.25, 0.35];
 const PIN_REACH = 0.6;
 const PIN_RUN = 3;
 const STILL = 1.5;
+const PIN_FLIGHT = 1.4; // s: longer than any one flight up a wall's face and back down (a held spring bounce is 1.03)
 function pinTest(def, zone, offset, tape, inputs) {
   const out = { tried: 0, falls: 0, stuck: [] };
   const g = newGame(def, zone, () => {}, offset);
@@ -2183,8 +2187,10 @@ function pinRun(g, hold) {
   const pins = g.pins ?? 0;
   const falls = g.falls ?? 0;
   g.press();
-  let blocked = 0;
+  let pushed = 0; // steps pushed against a wall on his feet, the game's way (see game.step)
+  let blocked = 0; // steps blocked at all, in the air too
   let still = 0;
+  const pin = CONFIG.pinFallTime ?? 0.8;
   for (let k = 0; k < steps(PIN_RUN); k++) {
     const x = g.hero.x;
     g.step(DT, k < hold);
@@ -2192,9 +2198,11 @@ function pinRun(g, hold) {
     const h = g.hero;
     if ((g.pins ?? 0) > pins) return "fell";
     if ((g.falls ?? 0) > falls) return "";
-    blocked = h.blocked && h.state === "run" ? blocked + 1 : 0;
+    const on = h.blocked && h.state === "run";
+    blocked = on ? blocked + 1 : 0;
+    pushed = !on ? 0 : h.ground ? pushed + 1 : pushed;
     still = h.ground && h.state === "run" && Math.abs(h.x - x) < 0.5 ? still + 1 : 0;
-    if (blocked > steps((CONFIG.pinFallTime ?? 0.8) + 0.2)) return "blocked";
+    if (pushed > steps(pin + 0.2) || blocked > steps(pin + PIN_FLIGHT)) return "blocked";
     if (still > steps(STILL)) return "still";
   }
   return "";

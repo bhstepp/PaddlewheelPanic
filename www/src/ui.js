@@ -175,7 +175,7 @@ export function drawHUD(ctx, game, safe) {
   ctx.fillStyle = C.paper;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(`× ${game.notes + game.bonus}`, lx + 62, iy + 2);
+  ctx.fillText(`× ${game.notes}`, lx + 62, iy + 2); // notes collected (the style bonus is no note)
 
   // Beat combo.
   let row = top + 66;

@@ -32,10 +32,14 @@ A window is a lower bound: outside it an input may still do no harm.</p>
 //                   press made near a spring or a wall 0.15, 0.25 and 0.35 s early; no run may stay pinned
 // ?rules=0          skip the engine rule probes (tools/rule-probes.js): by default, after the runs, small
 //                   scripted runs check rules the bot never meets on its own (a dive roll ends at an edge
-//                   with its coyote time, the dive buffer, a pure tap climbs out of the shallows, a touch
-//                   counts for a bounce's hold from finger-down), every respawn point on every course
-//                   gives the full respawn run-in and a pure tap climbs out of every sand bar on every
-//                   course; a rule that does not hold fails the check
+//                   with its coyote time, the dive buffer, a pure tap climbs out of the shallows and with
+//                   no tap he climbs out by himself, a touch's bounce hold counts from finger-down and a
+//                   swipe adds none, a press that clears a wall is never a pin-fall, run-onto springs fire
+//                   only on their own tier, a bar under a shelf hangs from it, a swipe down during or just
+//                   after a slide is never lost, two thumbs: fingers, takeovers and short flicks through
+//                   input.js, and a hook held through a second thumb's whistle or tap), every respawn
+//                   point on every course gives the full respawn run-in and a pure tap climbs out of
+//                   every sand bar on every course; a rule that does not hold fails the check
 // ?static=1         the static checks (report only, never a failure): gesture spacing on required pairs,
 //                   style beacons at most 4 s apart on the greedy line (the safe one without ?greedy=1),
 //                   cards of 6 words or fewer, 5 s apart with power tips, 1.2 s before the first input of

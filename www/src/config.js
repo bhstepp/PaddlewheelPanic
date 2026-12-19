@@ -37,7 +37,9 @@ export const CONFIG = {
   respawnInset: 30,     // ...at least this far onto the ledge: a ledge shorter than respawnInset + respawnLead x speed is no respawn point
   respawnReset: 2,      // ...and every critter and ghost up to this many screens ahead stands up again
   respawnInvuln: 1.5,   // s he cannot be hurt after a respawn
-  pinFallTime: 0.8,     // s pushed against a full solid in a row: counted as a fall (and a respawn)
+  pinFallTime: 0.8,     // s pushed against a full solid on his feet: counted as a fall (and a respawn). A climb
+                        // along the face in the air holds the count (the jump may yet clear it); getting
+                        // past resets it. Wading on a sand bar he climbs out by himself instead (shallows)
   winBrake: 700,        // px/s2: how hard he slows down past the landing flag
 
   // Jumping: a tap hops ~0.48 s / 104 px high, a full hold ~0.72 s / 212 px.
@@ -52,10 +54,14 @@ export const CONFIG = {
   hurtTime: 0.45,       // s after a hit before he can stomp again (the hurt pose)
   bonkHurtTime: 0.3,    // ...after a bonk in the air
 
-  // Input. A swipe is a move of at least swipeMinPx within swipeMaxMs, found
-  // in a sliding window so a flick also works in the middle of a held touch.
+  // Input. A swipe is a move of at least swipeMinPx within swipeMaxMs, or a
+  // fast flick of at least flickMinPx within flickMaxMs (a short flick, or
+  // one that runs off the edge of the glass), found in a sliding window so a
+  // flick also works in the middle of a held touch. Distances in CSS px.
   swipeMinPx: 60,
   swipeMaxMs: 250,
+  flickMinPx: 30,       // half a swipe, at 0.5 px/ms or faster: a tap's wobble stays under swipeSuspectPx
+  flickMaxMs: 60,
   tapCommitMs: 65,      // a touch becomes a jump after this long unless it looks like a swipe
   swipeSuspectPx: 16,   // ...it looks like one once it has moved this far up or down
   swipeSuspectMaxMs: 120, // ...and then still becomes a jump after this long at most
@@ -64,6 +70,8 @@ export const CONFIG = {
   slideTime: 0.55,      // s of sliding with the low box (longer while anything solid is overhead)
   slideHeight: 44,      // the hero's box while sliding (px tall)
   slideCooldown: 0.1,   // s after a slide ends before the next can start
+  slideBuffer: 0.12,    // a swipe down in that cooldown is kept this long: it slides when the cooldown ends
+                        // (dives if he has left the ground). One during a swiped slide starts its time again
   diveVelocity: 1500,   // px/s down, at least, when he dives
   diveBuffer: 0.15,     // a slide younger than this that runs off an edge becomes a dive
   springCatch: 0.15,    // s: a grounded press this close to a run-onto spring is kept for it, not jumped
@@ -119,10 +127,13 @@ export const CONFIG = {
 
   // Shelves, bars, shallows, levers and practice pieces.
   barClearance: 54,     // a bar's bottom edge sits this far above the floor unless placed (the slide box is 44)
-  // The sand bar under shallows lies this far under the water line: a tap
-  // (a 104 px hop) from it clears the 520 dock top, 95 px up, by 9 px. Each
-  // Shallows carries it as `depth`: skins draw the sand's top there.
-  shallowsDepth: 15,
+  // The sand bar under shallows lies this far under the water line (the art
+  // contract; each Shallows carries it as `depth`). The 520 dock top is 110 px
+  // over it, more than a tap's 104 px hop, so a jump off the sand (he kicks
+  // off the firm bar) leaves at sandJumpVelocity: a tap rises about 121 px and
+  // clears the dock top by 11 px.
+  shallowsDepth: 30,
+  sandJumpVelocity: 950,
   puffTime: 0.6,        // s a practice piece (soft: true) shows its puff after a touch
   leverRangeAhead: 550, // a lever answers a whistle from this far before it (and whistleRangeBehind past it)
   leverRaised: 40,      // a lever this far or more above the floor under it is a raised lever:

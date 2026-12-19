@@ -33,21 +33,29 @@ export function isDone(id) {
   return !!progress.levels[id]?.done;
 }
 
-// result = { won, stars, notes, timeSec, reel }
-// Returns true when this run set a new best for the level.
+// A record's score: notes collected plus the style bonus (records from
+// before the score was kept on its own have only `notes`, which held it).
+export function scoreOf(rec) {
+  return rec?.score ?? rec?.notes ?? 0;
+}
+
+// result = { won, stars, score, notes, timeSec, reel } (score: notes plus
+// style bonus; notes: the notes collected). A best is ranked by stars, then
+// score, then time. Returns true when this run set a new best for the level.
 export function recordLevel(id, result) {
   const prev = progress.levels[id];
-  const rec = prev ? { ...prev } : { done: false, stars: 0, notes: 0, timeSec: 0, reel: false };
+  const rec = prev ? { ...prev } : { done: false, stars: 0, score: 0, notes: 0, timeSec: 0, reel: false };
   if (result.reel) rec.reel = true;
   let better = false;
   if (result.won) {
+    const had = scoreOf(rec);
     better =
       !prev?.done ||
       result.stars > rec.stars ||
-      (result.stars === rec.stars && result.notes > rec.notes) ||
-      (result.stars === rec.stars && result.notes === rec.notes && result.timeSec < rec.timeSec);
+      (result.stars === rec.stars && result.score > had) ||
+      (result.stars === rec.stars && result.score === had && result.timeSec < rec.timeSec);
     rec.done = true;
-    if (better) Object.assign(rec, { stars: result.stars, notes: result.notes, timeSec: result.timeSec });
+    if (better) Object.assign(rec, { stars: result.stars, score: result.score, notes: result.notes, timeSec: result.timeSec });
   }
   progress.levels[id] = rec;
   persist();
@@ -71,14 +79,15 @@ export function dailyRecord(date) {
   return progress.daily[date] ?? null;
 }
 
-export function recordDaily(date, score) {
+// run = { score, notes, timeSec, won, stars }: ranked by score, then time.
+export function recordDaily(date, run) {
   const prev = progress.daily[date];
-  const better = !prev || score.notes > prev.notes || (score.notes === prev.notes && score.timeSec < prev.timeSec);
+  const better = !prev || run.score > scoreOf(prev) || (run.score === scoreOf(prev) && run.timeSec < prev.timeSec);
   if (better) {
     // Keep only the last two weeks of daily results.
     const keys = Object.keys(progress.daily).sort();
     while (keys.length > 14) delete progress.daily[keys.shift()];
-    progress.daily[date] = { notes: score.notes, timeSec: score.timeSec, won: score.won, stars: score.stars ?? 0 };
+    progress.daily[date] = { score: run.score, notes: run.notes, timeSec: run.timeSec, won: run.won, stars: run.stars ?? 0 };
     persist();
   }
   return better;

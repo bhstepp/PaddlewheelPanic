@@ -673,7 +673,57 @@ function paintTrunk(ctx, w, h, cracked) {
 }
 
 function block(ctx, b) {
+  // A trunk on legs: its stand goes in first, under it. crate.js draws it
+  // through skins.blockLegs just before this; with a crate.js that does
+  // not, the trunk draws its own.
+  if (b.legs && legsDrawn !== b) blockLegs(ctx, b);
+  legsDrawn = null;
   stamp(ctx, `hm:trunk:${b.w}:${b.h}:${!!b.breakable}`, b.w + 12, b.h + 12, 6, 6, b.x, b.y, (c) => paintTrunk(c, b.w, b.h, b.breakable));
+}
+
+// A trunk on legs (b.legs) standing on b.footY: the trunk on a little stand,
+// a silver rail tucked under it and a turned silver leg on a ball foot at
+// each end, round a slate hollow with the trunk's charcoal shadow across its
+// top, so the crawl space reads at a glance as an opening to slide through,
+// not as more trunk. Nothing crosses the opening. Without footY it stands
+// 56 px up, as crate.js's default does.
+const STAND = { clear: 56, inset: 7, leg: 8, band: 14 }; // leg: half the width of a leg's widest turning
+let legsDrawn = null; // the trunk whose legs blockLegs has just drawn
+
+function blockLegs(ctx, b) {
+  legsDrawn = b;
+  const top = b.y + b.h;
+  const depth = Math.round((b.footY ?? top + STAND.clear) - top);
+  if (depth < 12) return;
+  stamp(ctx, `hm:stand:${b.w}:${depth}`, b.w + 12, depth + 18, 6, 12, b.x, top, (c) => paintStand(c, b.w, depth));
+}
+
+// Local coordinates: the trunk's bottom left corner is the origin; the
+// floor is `depth` below it.
+function paintStand(ctx, w, depth) {
+  const { inset, leg, band } = STAND;
+  const hollow = shape.round(inset + leg, -6, w - (inset + leg) * 2, depth + 6, 6);
+  fill(ctx, hollow, C.slate);
+  ctx.save();
+  ctx.clip(hollow);
+  rect(ctx, 0, -6, w, band + 6, C.charcoal);
+  ctx.restore();
+  // The legs: a collar, a vase, a ring and a ball foot on one turned shaft,
+  // outlined as one silhouette.
+  const span = depth - 4;
+  for (const cx of [inset + leg, w - inset - leg]) {
+    const parts = [
+      shape.rect(cx - leg * 0.5, -6, leg, span),
+      shape.round(cx - leg * 0.85, -6, leg * 1.7, 12, 3),
+      shape.oval(cx, 4 + span * 0.36, leg, span * 0.2),
+      shape.round(cx - leg * 0.8, depth - 17, leg * 1.6, 5, 2.5),
+      shape.oval(cx, depth - 5.5, leg * 0.9, 5.5),
+    ];
+    for (const p of parts) inkBehind(ctx, p, LINE.prop);
+    for (const p of parts) cel(ctx, p, { fill: C.silver, shade: C.ash });
+  }
+  // The rail the trunk sits on, showing just under it.
+  shapeCel(ctx, shape.round(3, -8, w - 6, 12, 3), { fill: C.silver, shade: C.ash, depth: 3, line: LINE.prop });
 }
 
 // A rotten stretch of floor that has already snapped in the middle: two
@@ -793,87 +843,137 @@ function lift(ctx, l) {
   });
 }
 
-// A flying carpet that is only there on its beats. Three states that cannot
-// be mistaken, even in a still: solid, a soft rug rippling gently, a paper
-// top over a dark border of paper diamonds and a knotted tassel at every
-// corner; for the half beat before it goes, limp, its ends curled down, its
-// middle sagging, its diamonds out and its top flickering (the engine
-// shakes it as well); gone, with only a dashed outline left to show where
-// it will be. It snaps open and shut, squashed flat: it never fades.
-const CARPET = { h: 22, tread: 9, wave: 2.5, curl: 8, sag: 3, phases: 4 };
+// Trapdoors: a stretch of floor in two leaves that meet at a seam in the
+// middle and hang on black strap hinges at their outer ends. Three states
+// that cannot be mistaken, even in a still. Shut: floor, as deep as the
+// floorboards and with the same paper tread, over a face a step darker than
+// theirs, the straps and the seam telling it from the floor. Trembling,
+// through the half beat before it opens (b.tremble, 0..1; until the engine
+// gives it, the warning's own ramp): the leaves sag and rattle at the seam,
+// dust puffs up out of it and sifts down under it, and the outline flickers
+// paper, more of the time as it goes. Open: both leaves hang down into the
+// cellar, darkened, with a dashed outline where the floor will be, bolder
+// just before they swing shut. They swing on vis, so they snap open and
+// shut with the engine's own easing.
+const TRAP = {
+  h: 30, // drawn as deep as the floor's slab (the platform itself is 22 deep)
+  tread: 11,
+  seam: 3, // the gap between the two leaves
+  pin: 5, // the hinge pin: this far in from a leaf's outer bottom corner
+  strap: [44, 8], // the strap hinges' length and depth
+  sag: 4, // how far (px) the leaves sag at the seam at full tremble
+  rattle: 3.5, // and how far they rattle up and down there
+  face: [tone(2.75), tone(2.25)], // a step darker than the floorboards' silver face
+};
 
-// How far the carpet's top hangs below its line at u = 0..1 along it.
-function carpetDrop(u, state, phase) {
-  if (!state) return Math.sin((u * 1.5 + phase / CARPET.phases) * TAU) * CARPET.wave;
-  const end = Math.max(0, 1 - u * 6) ** 2 + Math.max(0, u * 6 - 5) ** 2;
-  return Math.sin(u * Math.PI) * CARPET.sag + end * CARPET.curl;
+// One leaf, `len` px long, round its hinge pin at the origin: side 1 hangs
+// from its left end, side -1 from its right end.
+function leafPath(len, side) {
+  const { h, pin } = TRAP;
+  return shape.round(side > 0 ? -pin : pin - len, pin - h, len, h, 4);
 }
 
-// A knotted tassel at a corner, hanging out and down (limp: further down).
-function tassel(ctx, x, y, dir, state) {
-  const droop = state ? 7 : 2;
-  const kx = x + dir * 6;
-  const ky = y + droop * 0.4;
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = LINE.thin;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(kx, ky);
-  for (const s of [-1, 0, 1]) {
-    ctx.moveTo(kx, ky);
-    ctx.lineTo(kx + dir * (11 - Math.abs(s) * 2), ky + s * 4.5 + droop);
-  }
-  ctx.stroke();
-  shapeCel(ctx, shape.oval(kx, ky, 3.4), { fill: C.paper, line: LINE.thin });
-}
-
-function paintCarpet(ctx, w, state, phase) {
-  const { h, tread } = CARPET;
-  const n = Math.max(6, Math.round(w / 12));
-  const top = [];
-  for (let i = 0; i <= n; i++) top.push([(w * i) / n, carpetDrop(i / n, state, phase)]);
-  const edge = (dy) => top.map(([x, y]) => [x, y + dy]);
-  for (const [i, dir] of [[0, -1], [n, 1]]) {
-    const [ex, ey] = top[i];
-    for (const dy of [4, h - 4]) tassel(ctx, ex + dir * 2, ey + dy, dir, state);
-  }
-  const body = shape.smooth([...edge(0), ...edge(h).reverse()]);
-  const dim = state === 2;
-  cel(ctx, body, { fill: dim ? C.slate : C.charcoal, shade: dim ? C.charcoal : C.ink, depth: 4 });
+function paintLeaf(ctx, len, side) {
+  const { h, tread, pin } = TRAP;
+  const [sl, sd] = TRAP.strap;
+  const x0 = side > 0 ? -pin : pin - len;
+  const y0 = pin - h;
+  const p = board(ctx, x0, y0, len, h, { tread, r: 4, face: TRAP.face[0], shade: TRAP.face[1] });
   ctx.save();
-  ctx.clip(body);
-  const under = edge(tread);
-  const [[, y0], [, y1]] = [under[0], under[n]];
-  fill(ctx, shape.poly([[-10, -30], [w + 10, -30], [w + 10, y1], ...under.slice().reverse(), [-10, y0]]), dim ? C.ash : C.paper);
+  ctx.clip(p);
+  // A board joint half way along the face.
+  stroke(ctx, [[x0 + len / 2, y0 + tread], [x0 + len / 2, y0 + h]], LINE.detail);
+  // The strap: from the outer end along the middle of the face, its inner
+  // end a round leaf, two paper rivets.
+  const fy = y0 + tread + (h - tread) / 2;
+  const outer = side > 0 ? x0 : x0 + len;
+  const inner = outer + side * sl;
+  fill(ctx, shape.round(Math.min(outer, inner) - 4, fy - sd / 2, sl + 4, sd, 2), C.ink);
   ctx.restore();
-  ink(ctx, shape.smooth(edge(tread), false), LINE.detail);
-  if (!state) {
-    const k = Math.max(2, Math.round((w - 24) / 30));
-    for (let j = 0; j < k; j++) {
-      const x = 16 + ((w - 32) * j) / (k - 1);
-      const y = carpetDrop(x / w, state, phase) + (tread + h) / 2;
-      fill(ctx, shape.poly([[x, y - 4], [x + 5.5, y], [x, y + 4], [x - 5.5, y]]), C.paper);
-    }
+  dot(ctx, inner, fy, sd * 0.78);
+  for (const u of [0.45, 0.85]) dot(ctx, outer + side * sl * u, fy, 1.7, C.paper);
+  // The pin, a silver knuckle.
+  shapeCel(ctx, shape.oval(0, 0, 4.3), { fill: C.silver, shade: C.ash, depth: 1.5, line: LINE.small });
+}
+
+function leafSprite(len, side) {
+  const ox = side > 0 ? TRAP.pin + 6 : len - TRAP.pin + 6;
+  const oy = TRAP.h - TRAP.pin + 6;
+  const spr = cached(`hm:leaf:${len}:${side}`, len + 12, TRAP.h + 12, (c) => {
+    c.translate(ox, oy);
+    paintLeaf(c, len, side);
+  });
+  return [spr, ox, oy];
+}
+
+// The top of the nearest floor under a trapdoor (the rehearsal's sub-floor),
+// so the open leaves hang behind it instead of through it.
+const UNDER = new WeakMap();
+
+function floorUnder(b, g) {
+  if (UNDER.has(b)) return UNDER.get(b);
+  const list = g?.level?.platforms;
+  let y = Infinity;
+  for (const p of list ?? []) {
+    if (p !== b && p.y > b.y + 8 && p.x < b.x + b.w && p.x + (p.w ?? 0) > b.x) y = Math.min(y, p.y);
   }
-  ink(ctx, body);
+  if (list) UNDER.set(b, y);
+  return y;
 }
 
 function beat(ctx, b, g) {
   const { x, y, w } = b;
+  const { h, pin, seam } = TRAP;
+  const t = g?.time ?? 0;
+  const vis = Math.min(1, Math.max(0, b.vis ?? 1));
+  const k = vis > 0.98 ? Math.min(1, Math.max(0, b.tremble ?? b.warn ?? 0)) : 0;
   ctx.save();
-  ctx.strokeStyle = C.slate;
-  ctx.lineWidth = LINE.detail;
-  ctx.lineCap = "round";
-  ctx.setLineDash([9, 9]);
-  ctx.strokeRect(x + 3, y + 3, w - 6, 16);
-  ctx.setLineDash([]);
-  if (b.vis > 0.04) {
-    const state = b.warn ? 1 + (Math.floor(g.time * 14) % 2) : 0;
-    const phase = state ? 0 : Math.floor(g.time * 6) % CARPET.phases;
-    ctx.translate(x + w / 2, y + 11);
-    ctx.scale(0.9 + 0.1 * b.vis, b.vis);
-    stamp(ctx, `hm:carpet:${w}:${state}:${phase}`, w + 52, 56, 26, 8, -w / 2, -11, (c) => paintCarpet(c, w, state, phase));
+  if (vis < 0.98) {
+    // Open: where the floor will be, bolder in the quarter beat before it shuts.
+    const period = b.period ?? 2;
+    const phase = ((((g?.beatCount ?? 0) + (b.offset ?? 0)) % period) + period) % period;
+    const soon = !b.solid && period - phase < 0.25;
+    ctx.strokeStyle = soon ? C.ink : C.slate;
+    ctx.lineWidth = soon ? LINE.small : LINE.detail;
+    ctx.lineCap = "round";
+    ctx.setLineDash([9, 9]);
+    ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
+    ctx.setLineDash([]);
+    const under = floorUnder(b, g);
+    if (under < Infinity) {
+      ctx.beginPath();
+      ctx.rect(x - 40, y - 80, w + 80, under - y + 80);
+      ctx.clip();
+    }
+  }
+  const len = Math.round((w - seam) / 2);
+  const open = ((1 - vis) * Math.PI) / 2;
+  const sag = (k * TRAP.sag) / len; // radians, so the seam moves the same at any width
+  const shake = (k * TRAP.rattle * Math.sin(t * 61)) / len;
+  const flicker = k > 0 && Math.sin(t * 60) > 1 - 1.4 * k;
+  for (const side of [1, -1]) {
+    const [spr, ox, oy] = leafSprite(len, side);
+    ctx.save();
+    ctx.translate(side > 0 ? x + pin : x + w - pin, y + h - pin);
+    ctx.rotate(side > 0 ? open + sag + shake : -(open + sag - shake));
+    ctx.drawImage(spr.canvas, -ox, -oy, spr.w, spr.h);
+    if (vis < 0.98) fill(ctx, leafPath(len, side), alpha(C.ink, 0.55 * (1 - vis)));
+    if (flicker) ink(ctx, leafPath(len, side), 2 + k, C.paper);
+    ctx.restore();
+  }
+  if (k > 0) {
+    // Dust: puffs up out of the seam, motes sifting down under it.
+    const sx = x + w / 2;
+    for (let i = 0; i < 3; i++) {
+      const f = (t * 2.3 + i / 3) % 1;
+      ctx.globalAlpha = Math.min(1, k * 1.6) * (1 - f);
+      shapeCel(ctx, shape.oval(sx + (i - 1) * 10 + (i - 1) * f * 8, y - 3 - f * 18, 3 + f * 3.5), { fill: C.paper, line: LINE.thin });
+    }
+    for (let i = 0; i < 4; i++) {
+      const f = (t * 1.7 + i * 0.25) % 1;
+      ctx.globalAlpha = k * (1 - f);
+      dot(ctx, sx + (i - 1.5) * 5 + Math.sin(t * 7 + i * 2) * 2, y + h + 3 + f * 44, 3 - f, C.paper);
+    }
   }
   ctx.restore();
 }
@@ -911,10 +1011,31 @@ function spiral(ctx, x, y, r, a) {
   ctx.stroke();
 }
 
+// A flat floor shadow on o.floorY under each awake ghost, its size and
+// darkness telling how high it floats (o.heightClass; without one, its
+// height over the floor): LOW, a wide dark pool (jump it); HIGH, a medium
+// grey one (slide under it); CEILING, a small pale smudge (it floats over
+// the hero: run on). It lies on the floor's paper tread and shrinks a little
+// as the ghost bobs up.
+const GHOST_SHADOW = { low: [44, 6, 0.72], high: [28, 4.8, 0.42], ceiling: [13, 3.2, 0.2] }; // half width, half height, darkness
+
+function ghostShadow(ctx, o) {
+  if (typeof o.floorY !== "number" || o.stun > 0) return;
+  const y0 = o.y0 ?? o.cy;
+  const up = o.floorY - y0;
+  const cls = GHOST_SHADOW[o.heightClass] ? o.heightClass : up < 70 ? "low" : up < 140 ? "high" : "ceiling";
+  const [rx, ry, a] = GHOST_SHADOW[cls];
+  const k = Math.min(1.15, Math.max(0.85, 1 - (y0 - o.cy) / 120));
+  const y = o.floorY + 5; // on the tread, the floor's top
+  fill(ctx, shape.oval(o.x, y, rx * k + 7, ry * k + 1), alpha(C.ink, a * 0.4));
+  fill(ctx, shape.oval(o.x, y, rx * k, ry * k), alpha(C.ink, a));
+}
+
 function ghost(ctx, o, g) {
   const t = g.time;
   const seed = (o.x0 ?? o.x) * 0.01;
   const body = ghostBody(t, seed);
+  ghostShadow(ctx, o);
   ctx.save();
   ctx.translate(o.x, o.cy);
   ctx.rotate(Math.sin(t * 2.6 + seed) * 0.06);
@@ -1009,9 +1130,11 @@ function bar(ctx, b, g) {
 
 // The boss level's lever, the one thing that holds the Captain off: a
 // little steamer trunk (the trunks' paper lid, silver body and dark straps)
-// with a long ink handle and a big paper knob. No words: while it waits for
-// the hero's whistle, the knob throbs on the beat and two rings of noise
-// pulse round it, like the train's own whistle.
+// with a long ink handle and a knob. No words: lit only while a whistle
+// would pull it right now (s.lit; until the engine gives it, while the hero
+// is coming up on it), when the knob turns paper in a bold outline with a
+// paper glow round it, throbs on the beat, and two rings of noise pulse
+// round it like the train's own whistle. Unlit, the knob is quiet silver.
 const LEVER = { w: 58, h: 36, lid: 11, len: 56, knob: 10 };
 
 function paintLeverBase(ctx) {
@@ -1034,10 +1157,14 @@ function lever(ctx, s, g) {
   stamp(ctx, "hm:lever", LEVER.w + 12, h + 12, LEVER.w / 2 + 6, h + 6, x, y, paintLeverBase);
   stroke(ctx, [[x, py], [kx, ky]], 6);
   shapeCel(ctx, shape.oval(x, py, 6), { fill: C.silver, shade: C.ash, depth: 2.5, line: LINE.small });
-  const waiting = !s.used && g.hero && g.hero.x < x && x - g.hero.x < 500;
-  const r = knob * (1 + (waiting ? 0.16 * (g.beat ?? 0) : 0));
-  shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.paper, shade: C.silver, depth: 3.5 });
-  if (!waiting) return;
+  const lit = s.lit ?? (!s.used && !!g?.hero && g.hero.x < x && x - g.hero.x < 500);
+  const r = knob * (1 + (lit ? 0.16 * (g?.beat ?? 0) : 0));
+  if (!lit) {
+    shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.silver, shade: C.ash, depth: 3, line: LINE.small });
+    return;
+  }
+  fill(ctx, shape.oval(kx, ky, r + 6), alpha(C.paper, 0.8));
+  shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.paper, shade: C.silver, depth: 3.5, line: LINE.big });
   ctx.save();
   ctx.globalAlpha = 0.55 + 0.45 * Math.sin(g.time * 6);
   ctx.lineCap = "round";
@@ -1054,33 +1181,88 @@ function lever(ctx, s, g) {
   ctx.restore();
 }
 
-// A bedspring: a little mattress (a paper top over a silver side with two
-// button tufts) on two fat coils standing on a silver plate. It squashes
-// down as it throws the hero, and springs back.
-const BED = { pad: 11, tread: 5, over: 5, rx: 11, ry: 3, turns: 1.5, wire: 4, sink: 3 };
+// A bedspring: a little striped mattress on two fat coils that stand in two
+// silver cups let into the floor's tread. The coils are the read: three
+// turns each of a 6 px ink wire with a paper glint on every turn (the River
+// springboard's coil, two of them side by side), showing for 15 px under the
+// mattress at rest. The mattress has a paper top, because you land on it,
+// over a band of ticking (charcoal stripes on silver). It gives a little on
+// every beat, with a faint pair of arcs flicking out at each end, and it
+// squashes down as it throws the hero while the arcs fly out in ink.
+const BED = {
+  pad: 12, // the mattress's height, outline included
+  tread: 5.5, // its paper top
+  over: 5, // how far it runs past the footprint at each end
+  pin: [2.6, 6], // the ticking's charcoal stripes: width and pitch
+  coils: [0.25, 0.75], // where the two coils stand, across the footprint
+  turns: 3,
+  rx: 11.5, // a coil's half width
+  ry: 3, // how far a turn is seen from above
+  wire: 6,
+  cup: [14.5, 4.5], // a cup's half width and half height
+  hole: [10.5, 2.9],
+  sink: 6, // the cups' centre below the floor line: they lie in the tread
+  drop: 12, // how far the mattress comes down as it fires
+  give: 2, // how far it gives on the beat
+};
 
+// Local coordinates: the footprint's left end, level with the mattress's top.
 function paintMattress(ctx, w) {
-  const { over, pad, tread } = BED;
-  board(ctx, -over, 0, w + over * 2, pad, { tread, r: 5 });
-  for (const u of [0.28, 0.72]) dot(ctx, w * u, tread + 3, 1.9);
+  const { over, pad, tread, pin } = BED;
+  const p = shape.round(-over, 0, w + over * 2, pad, 5);
+  fill(ctx, p, C.paper);
+  ctx.save();
+  ctx.clip(p);
+  rect(ctx, -over, tread, w + over * 2, pad - tread, C.silver);
+  ctx.fillStyle = C.charcoal;
+  for (let px = -over + pin[1] / 2; px < w + over; px += pin[1]) ctx.fillRect(px - pin[0] / 2, tread, pin[0], pad - tread);
+  ctx.restore();
+  ink(ctx, p, LINE.small);
 }
 
-// One coil from its foot (y0) up to the mattress (y1): the back of each
-// turn in ash, the front in a fat ink wire.
+// The two cups, their centres on y = 0: the collars and their dark holes,
+// or (lip) just the near lips that go in front of the coils.
+function paintCups(ctx, w, lip) {
+  const [cw, ch] = BED.cup;
+  const [hw, hh] = BED.hole;
+  for (const u of BED.coils) {
+    const cx = w * u;
+    if (!lip) {
+      shapeCel(ctx, shape.oval(cx, 0, cw, ch), { fill: C.silver, shade: C.ash, depth: 2, line: LINE.small });
+      fill(ctx, shape.oval(cx, -0.5, hw, hh), C.ink);
+      continue;
+    }
+    const front = new Path2D();
+    front.ellipse(cx, 0, cw, ch, 0, 0, Math.PI);
+    front.ellipse(cx, -0.5, hw, hh, 0, Math.PI, 0, true);
+    front.closePath();
+    fill(ctx, front, C.silver);
+    const rim = new Path2D();
+    rim.ellipse(cx, 0, cw, ch, 0, 0.05, Math.PI - 0.05);
+    ink(ctx, rim, LINE.small);
+    const edge = new Path2D();
+    edge.ellipse(cx, -0.5, hw, hh, 0, 0.12, Math.PI - 0.12);
+    ink(ctx, edge, LINE.thin);
+  }
+}
+
+// One coil from just under the mattress (y0) down into its cup (y1): a helix
+// seen from a little above, its near half a fat ink wire with a paper glint
+// on the upper left of each turn, its far half a thin ash line.
 function bedCoil(ctx, cx, y0, y1) {
-  const { rx, ry, turns } = BED;
-  const pitch = Math.max(0, y0 - y1 - ry * 2) / turns;
+  const { rx, ry, turns, wire } = BED;
+  const pitch = Math.max(0, y1 - y0 - ry * 2) / turns;
   const steps = turns * 24;
   const at = (i) => {
-    const a = (i / 24) * TAU + Math.PI / 2;
-    return [cx + Math.cos(a) * rx, y0 - ry - (i / 24) * pitch + Math.sin(a) * ry, Math.sin(a) > 0];
+    const a = (i / 24) * TAU - Math.PI / 2; // i / 24 turns from the top
+    return [cx - Math.cos(a) * rx, y0 + ry + (i / 24) * pitch + Math.sin(a) * ry, Math.sin(a) > 0];
   };
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const near of [false, true]) {
     ctx.strokeStyle = near ? C.ink : C.ash;
-    ctx.lineWidth = near ? BED.wire : LINE.thin;
+    ctx.lineWidth = near ? wire : LINE.small;
     ctx.beginPath();
     let pen = false;
     for (let i = 0; i <= steps; i++) {
@@ -1090,24 +1272,110 @@ function bedCoil(ctx, cx, y0, y1) {
         ctx.lineTo(px, py);
         pen = true;
       } else {
-        if (pen) ctx.lineTo(px, py);
+        if (pen) ctx.lineTo(px, py); // on to where the wire turns away
         pen = false;
       }
     }
     ctx.stroke();
   }
+  ctx.strokeStyle = C.paper;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  for (let t = 0; t < turns; t++) {
+    for (let i = 6; i <= 11; i++) {
+      const [px, py] = at(t * 24 + i);
+      if (i === 6) ctx.moveTo(px - 0.4, py - wire * 0.2);
+      else ctx.lineTo(px - 0.4, py - wire * 0.2);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Two short arcs at each end of the mattress, `out` px further out than
+// their resting radii, at opacity `a`.
+function boing(ctx, x, w, top, out, a) {
+  const cy = top + BED.pad / 2;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.small;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    const ex = (side < 0 ? x - BED.over : x + w + BED.over) - side * 6;
+    const ang = side < 0 ? Math.PI : 0;
+    for (const r of [9, 17]) {
+      ctx.moveTo(ex + Math.cos(ang - 0.55) * (r + out), cy + Math.sin(ang - 0.55) * (r + out));
+      ctx.arc(ex, cy, r + out, ang - 0.55, ang + 0.55);
+    }
+  }
+  ctx.stroke();
   ctx.restore();
 }
 
 function spring(ctx, s, g) {
   const { x, w } = s;
   const base = s.base ?? s.y + (s.h ?? 24);
-  // Squashed as it fires; at rest it gives a little on every beat.
-  const top = s.y + (s.squish ?? 0) * 12 + (g?.beat ?? 0) * 2;
-  const foot = base + BED.sink; // the plate lies on the floor's tread
-  stamp(ctx, `hm:bedplate:${w}`, w + 8, 16, 4, 8, x, foot, (c) => shapeCel(c, shape.oval(w / 2, 0, w / 2 - 5, 3.5), { fill: C.silver, shade: C.ash, depth: 2, line: LINE.small }));
-  for (const u of [0.27, 0.73]) bedCoil(ctx, x + w * u, foot - 1, top + BED.pad - 1);
-  stamp(ctx, `hm:mattress:${w}`, w + BED.over * 2 + 12, BED.pad + 12, BED.over + 6, 6, x, top, (c) => paintMattress(c, w));
+  const k = s.squish ?? 0; // 1 as it fires, back to 0 a fifth of a second later
+  const beat = g?.beat ?? 0;
+  const top = s.y + k * BED.drop + beat * BED.give;
+  const sy = base + BED.sink;
+  const ch = BED.cup[1];
+  stamp(ctx, `hm:bedcups:${w}`, w + 8, ch * 2 + 8, 4, ch + 4, x, sy, (c) => paintCups(c, w, false));
+  for (const u of BED.coils) bedCoil(ctx, x + w * u, top + BED.pad - 3, sy + 2);
+  stamp(ctx, `hm:bedlips:${w}`, w + 8, ch * 2 + 8, 4, ch + 4, x, sy, (c) => paintCups(c, w, true));
+  stamp(ctx, `hm:bedpad:${w}`, w + BED.over * 2 + 8, BED.pad + 8, BED.over + 4, 4, x, top, (c) => paintMattress(c, w));
+  if (k > 0) boing(ctx, x, w, top, (1 - k) * 8, 1);
+  else if (beat > 0.05) boing(ctx, x, w, top, (1 - beat) * 4, beat * 0.7);
+}
+
+// A balloon to bounce off, the Pier's in the manor's mourning: a paper body
+// with one shine and a bold string, leaning from side to side and squashing
+// on the beat, a black bow tied at its knot. Painted with its knot 36 px
+// below the origin.
+function paintBalloon(ctx) {
+  const body = new Path2D();
+  body.moveTo(0, 33);
+  body.bezierCurveTo(-13, 27, -28, 12, -28, -4);
+  body.bezierCurveTo(-28, -21, -15, -31, 0, -31);
+  body.bezierCurveTo(15, -31, 28, -21, 28, -4);
+  body.bezierCurveTo(28, 12, 13, 27, 0, 33);
+  body.closePath();
+  body.bounds = [-28, -31, 56, 64];
+  body.size = 56;
+  shapeCel(ctx, body, { fill: C.paper, shade: C.silver, depth: 9 });
+  // The shine: a short arc inside the lit edge.
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.small;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(0, -2, 18.5, Math.PI * 1.08, Math.PI * 1.36);
+  ctx.stroke();
+  // The bow: two round loops and a knot, all ink.
+  for (const s of [-1, 1]) fill(ctx, shape.oval(s * 7.5, 37, 7, 4.6, s * 0.3), C.ink);
+  fill(ctx, shape.oval(0, 37, 4, 4.5), C.ink);
+  for (const s of [-1, 1]) dot(ctx, s * 7.8, 36.2, 1.6, C.slate);
+}
+
+function balloon(ctx, b, g) {
+  const cx = b.x + b.w / 2;
+  const cy = b.y + 30;
+  const lean = Math.sin((g?.time ?? 0) * 2.3 + (b.seed ?? 0)) * 0.1;
+  const k = 1 + (g?.beat ?? 0) * 0.05;
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.small;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + 40);
+  ctx.bezierCurveTo(cx - 9 - lean * 70, cy + 56, cx + 9 - lean * 40, cy + 72, cx - lean * 90, cy + 90);
+  ctx.stroke();
+  ctx.save();
+  ctx.translate(cx, cy + 36);
+  ctx.rotate(lean);
+  ctx.scale(k, 1 / k);
+  stamp(ctx, "hm:balloon", 76, 90, 38, 38, 0, -36, paintBalloon);
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- dressing
@@ -1413,21 +1681,24 @@ function decoBat(ctx, d, g) {
 // Train coordinates, like every chaser's: x = 0 at the front, y = 0 at the
 // waterline, so the ledges the hero runs on are at y = -80. Nothing of the
 // engine rises over that line in the last 30 px before x = 0 (the
-// cowcatcher slopes away under it), and the last 110 px are pale (a silver
-// smokebox, the lamp, the cowcatcher), so the train never hides his footing
-// or swallows his black head when the Captain is close.
+// cowcatcher slopes away under it), and the last 140 px are pale and plain (a
+// silver smokebox with nothing on top, the cowcatcher), so the train never
+// hides his footing or swallows his black head and white cap when the
+// Captain is close: at meter 95 his head is in front of the smokebox's empty
+// top, and the stack and the lamp stay well behind him.
 //
 // A round cartoon engine: one fat slate boiler that swells toward its steam
-// dome and ends in a silver smokebox with a round nose, a big headlamp on
-// the nose for an eye, a black balloon stack that pumps on the beat, two
-// round domes, and a silver cab with the Captain glaring out of it. Boiler,
-// domes, smokebox and lamp are outlined as one silhouette, their parts told
-// apart by single detail lines.
+// dome and ends in a silver smokebox with a round nose, a small headlamp on a
+// stand in front of the black balloon stack that pumps on the beat, two round
+// domes, and a silver cab with the Captain glaring out of it. Boiler, domes
+// and smokebox are outlined as one silhouette, their parts told apart by
+// single detail lines.
 const LOCO = {
   wheels: [[-292, 36], [-200, 36], [-112, 24]], // x, radius; they run on y = -2
-  stack: [-150, -200, -322], // centre line, foot (inside the boiler), top of the crown
-  lamp: [-80, -252, 30], // the headlamp: centre and radius (its light starts at the centre)
-  whistle: [-314, -244], // where the toot comes from
+  stack: [-210, -204, -322], // centre line, foot (inside the boiler), top of the crown
+  lamp: [-162, -248, 17], // the headlamp on its stand in front of the stack: centre and radius (its light starts at the centre)
+  domes: [[-294, -224, 24, 23], [-256, -222, 15, 14]], // centre and radii: the steam dome, then the sand dome
+  whistle: [-294, -270], // where the toot comes from: on top of the steam dome
   window: [-450, -292, 100, 86], // the cab window: x, y, w, h (its sill at y + h)
 };
 const BOILER = [tone(2.3), tone(1.7)]; // body, belly shadow
@@ -1507,16 +1778,14 @@ function paintLoco(ctx) {
   ctx.lineJoin = "round";
   const boiler = boilerPath();
   const box = smokeboxPath();
-  const domes = [shape.oval(-262, -226, 25, 24), shape.oval(-206, -221, 18, 17)];
+  const domes = LOCO.domes.map(([x, y, rx, ry]) => shape.oval(x, y, rx, ry));
   const [lx, ly, lr] = LOCO.lamp;
-  const lamp = shape.oval(lx, ly, lr);
-  const foot = shape.round(lx - 11, ly + lr - 8, 22, 14, 3);
-  // The whistle, behind the boiler.
+  // The whistle, behind the steam dome.
   const [wx, wy] = LOCO.whistle;
   shapeCel(ctx, shape.round(wx - 3, wy + 8, 6, 28, 2), { fill: C.silver, line: LINE.small });
   shapeCel(ctx, shape.round(wx - 6, wy - 8, 12, 18, 4), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.small });
-  // One outline round boiler, domes and lamp, then the fills.
-  for (const p of [...domes, boiler, foot, lamp]) inkBehind(ctx, p, LINE.big);
+  // One outline round boiler and domes, then the fills.
+  for (const p of [...domes, boiler]) inkBehind(ctx, p, LINE.big);
   for (const d of domes) cel(ctx, d, { fill: BOILER[0], shade: BOILER[1], light: C.silver, depth: 6, line: 0 });
   cel(ctx, boiler, { fill: BOILER[0], shade: BOILER[1], depth: 15 });
   cel(ctx, box, { fill: C.silver, shade: C.ash, depth: 13 });
@@ -1533,7 +1802,7 @@ function paintLoco(ctx) {
   ctx.beginPath();
   ctx.rect(-400, -300, 400 + BOX, 300);
   ctx.clip();
-  for (const x of [-236, -174]) rect(ctx, x - 1.7, -230, 3.4, 140, C.paper);
+  for (const x of [-234, -182]) rect(ctx, x - 1.7, -230, 3.4, 140, C.paper);
   ctx.strokeStyle = C.paper;
   ctx.lineWidth = 7;
   ctx.beginPath();
@@ -1542,17 +1811,15 @@ function paintLoco(ctx) {
   ctx.stroke();
   ctx.restore();
   stroke(ctx, [[BOX, -216], [BOX, -100]], LINE.detail);
-  // The headlamp: a silver bezel round a paper lens, on a short foot.
-  cel(ctx, foot, { fill: C.silver, shade: C.ash, depth: 3 });
-  cel(ctx, lamp, { fill: C.silver, shade: C.ash, depth: 6 });
-  const lens = shape.oval(lx + 5, ly, lr * 0.68);
-  cel(ctx, lens, { fill: C.paper, shade: C.silver, depth: 4 });
-  ink(ctx, lens, LINE.detail);
-  ctx.save();
-  ctx.clip(box);
-  ink(ctx, foot, LINE.detail);
-  ink(ctx, lamp, LINE.detail);
-  ctx.restore();
+  // The headlamp on a short stand in front of the stack, a long way back
+  // from the nose: when the Captain is close the hero's cap is in front of
+  // the pale smokebox, with nothing round, bright or dark near it. A silver
+  // bezel in one 3 px line round a paper lens.
+  shapeCel(ctx, shape.round(lx - 7, ly + lr - 5, 14, -215 - (ly + lr - 5), 3), { fill: C.silver, shade: C.ash, depth: 3, line: LINE.small });
+  const lamp = shape.oval(lx, ly, lr);
+  cel(ctx, lamp, { fill: C.silver, shade: C.ash, depth: 4 });
+  ink(ctx, lamp, LINE.small);
+  cel(ctx, shape.oval(lx + 1.5, ly, lr - 6.5), { fill: C.paper, shade: C.silver, depth: 3 });
   // Running board, buffer beam and cowcatcher, sloping away under the
   // ledge line.
   shapeCel(ctx, shape.round(-482, -104, 416, 18, 6), { fill: C.charcoal, light: C.slate, depth: 4, gap: 2 });
@@ -1687,7 +1954,7 @@ class GhostTrain extends Chaser {
     ctx.beginPath();
     ctx.rect(wx, wy, ww, wh);
     ctx.clip();
-    captain(ctx, wx + ww / 2, wy + wh, t * ((g.bpm ?? 120) / 120), 1.1);
+    captain(ctx, wx + ww / 2, wy + wh, t * ((g.bpm ?? 120) / 120), 1.1, { rim: C.paper });
     ctx.restore();
     ink(ctx, shape.round(wx, wy, ww, wh, 8));
     // Wheels and the coupling rod.
@@ -1724,7 +1991,7 @@ export default {
   chaser: "ghosttrain",
   drawBackground,
   drawForeground,
-  skins: { ledge, block, crumble, hook, lift, beat, ghost, shelf, bar, spring, switch: lever },
+  skins: { ledge, block, blockLegs, crumble, hook, lift, beat, ghost, shelf, bar, spring, switch: lever, balloon },
   decos: {
     candelabra: decoCandelabra,
     armor: decoArmor,

@@ -32,8 +32,8 @@ const CLOUD_BELLY = tone(3.95);
 const PEAKS = { w: 3000, top: 120, base: 330, parallax: 0.04, fill: tone(4.1), shade: tone(3.86) };
 const RIDGES = [
   // top: layer y on screen; crest: the ridge line in the layer; terms: its roll.
-  { w: 3400, top: 300, crest: 64, parallax: 0.1, fill: tone(3.88), tree: [tone(3.64), tone(3.44)], treeH: [28, 44], gap: [120, 260], terms: [[20, 2, 0.4], [11, 5, 1.9], [5, 9, 0.7]], seed: 5 },
-  { w: 3600, top: 380, crest: 54, parallax: 0.2, fill: tone(3.56), tree: [tone(3.3), tone(3.1)], treeH: [42, 66], gap: [230, 420], terms: [[16, 3, 2.2], [9, 7, 0.3], [4, 13, 1.1]], seed: 9 },
+  { w: 3400, top: 300, crest: 64, parallax: 0.1, fill: tone(3.78), tree: [tone(3.56), tone(3.36)], treeH: [28, 44], gap: [120, 260], terms: [[20, 2, 0.4], [11, 5, 1.9], [5, 9, 0.7]], seed: 5 },
+  { w: 3600, top: 380, crest: 54, parallax: 0.2, fill: tone(3.26), tree: [tone(3.3), tone(3.1)], treeH: [42, 66], gap: [230, 420], terms: [[16, 3, 2.2], [9, 7, 0.3], [4, 13, 1.1]], seed: 9 },
 ];
 // The landmarks on the near ridge, lit and shade: as pale as the River's
 // water tower, so they are there only when looked for.
@@ -42,11 +42,15 @@ const MIST_W = 1600;
 const MIST = [
   // top: where the band's lobes sit; lobe: [spacing, height]. The first
   // lifts the playfield off the ridges; below it the chasm drops away into
-  // the dark, the frame's anchor (as the River's near water is).
+  // the dark, the frame's anchor (as the River's near water is): the gaps
+  // between the mesas are a full step darker than their faces, so a pit
+  // reads as a drop even at a squint. The last band is the chasm floor: it
+  // is drawn in front of the playfield (front: true), below anything that
+  // is played on, so the mesas' feet and anything that falls sink into it.
   { top: 488, parallax: 0.3, fill: tone(4.3), lobe: [150, 16], seed: 2 },
-  { top: 560, parallax: 0.55, fill: tone(3.7), lobe: [190, 18], seed: 4 },
-  { top: 618, parallax: 0.8, fill: tone(3.1), lobe: [230, 22], seed: 6 },
-  { top: 672, parallax: 1.05, fill: tone(2.3), lobe: [260, 24], seed: 8 },
+  { top: 560, parallax: 0.55, fill: tone(3.1), lobe: [190, 18], seed: 4 },
+  { top: 604, parallax: 0.8, fill: tone(2.2), lobe: [230, 22], seed: 6 },
+  { top: 672, parallax: 1.05, fill: tone(1.2), lobe: [260, 24], seed: 8, front: true },
 ];
 const FRONT = { w: 3600, top: 640, parallax: 1.35 };
 
@@ -226,8 +230,9 @@ function peak(ctx, base, x, h, lw, rw, lean, c0, c1) {
 // ---------------------------------------------------------------- ridges
 
 // A conifer: three stacked flat triangles on a stub of trunk, the half away
-// from the light one step darker.
-function fir(ctx, x, base, h, [fill, shade]) {
+// from the light one step darker. `rim`, if given, is a lit edge along the
+// upper left of each tier (for the dark foreground firs on the dark chasm).
+function fir(ctx, x, base, h, [fill, shade], rim = null) {
   ctx.fillStyle = shade;
   ctx.fillRect(x - h * 0.045, base - h * 0.2, h * 0.09, h * 0.2 + 4);
   const tree = new Path2D();
@@ -245,6 +250,24 @@ function fir(ctx, x, base, h, [fill, shade]) {
   ctx.clip(tree);
   ctx.fillStyle = shade;
   ctx.fillRect(x + h * 0.02, base - h - 4, h * 0.4, h + 4);
+  if (rim) {
+    // Each tier's left edge, from its foot up to where the tier above
+    // covers it (or to the tip on the top tier).
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const tb = base - h * (0.12 + i * 0.23);
+      const tw = h * (0.32 - i * 0.07);
+      const tt = base - h * (0.52 + i * 0.24);
+      const stop = i < 2 ? base - h * (0.12 + (i + 1) * 0.23) : tt;
+      const u = (tb - stop) / (tb - tt);
+      ctx.moveTo(x - tw, tb);
+      ctx.lineTo(x - tw * (1 - u), stop);
+    }
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -396,8 +419,8 @@ function paintFront(res) {
   const lay = makeLayer(FRONT.w, H - FRONT.top, res);
   const r = rng(91);
   for (let x = 420; x < FRONT.w - 300; x += r.range(1000, 1450)) {
-    fir(lay.ctx, x, lay.h + 70, r.range(130, 150), [C.charcoal, C.ink]);
-    if (r() < 0.7) fir(lay.ctx, x + r.range(60, 78), lay.h + 70, r.range(96, 110), [C.charcoal, C.ink]);
+    fir(lay.ctx, x, lay.h + 70, r.range(130, 150), [C.charcoal, C.ink], C.ash);
+    if (r() < 0.7) fir(lay.ctx, x + r.range(60, 78), lay.h + 70, r.range(96, 110), [C.charcoal, C.ink], C.ash);
   }
   return lay;
 }
@@ -411,12 +434,13 @@ export function drawBackground(ctx, camX, g) {
   drawClouds(ctx, camX, g);
   tile(ctx, L.peaks, camX * PEAKS.parallax, PEAKS.top);
   RIDGES.forEach((R, i) => tile(ctx, L.ridges[i], camX * R.parallax, R.top - L.ridges[i].pad));
-  MIST.forEach((M, i) => tile(ctx, L.mist[i], camX * M.parallax, M.top - L.mist[i].lip));
+  MIST.forEach((M, i) => M.front || tile(ctx, L.mist[i], camX * M.parallax, M.top - L.mist[i].lip));
 }
 
 export function drawForeground(ctx, camX, g) {
   if (!L) paintAll();
   readGrid(ctx);
+  MIST.forEach((M, i) => M.front && tile(ctx, L.mist[i], camX * M.parallax, M.top - L.mist[i].lip));
   tile(ctx, L.front, camX * FRONT.parallax, FRONT.top);
 }
 
@@ -433,12 +457,12 @@ const MESA = {
   tread: 11, // the paper strip on top
   shadow: 12, // the dark band the cap casts on the face
   inset: 7, // how far the face stands back from the cap's ends
-  base: 132, // where the darker base starts at the left end, below the top
-  rise: 30, // how much higher it starts at the facet
+  base: 104, // where the darker base starts at the left end, below the top
+  rise: 26, // how much higher it starts at the facet
   face: tone(3.88),
   facet: tone(3.1),
-  baseFill: tone(2.75),
-  baseShade: tone(2.3),
+  baseFill: tone(2.45), // a little lighter than the chasm behind it: the rock goes down into the dark
+  baseShade: tone(2.05),
 };
 
 function ledge(ctx, d, g) {
@@ -591,83 +615,102 @@ function paintStump(ctx) {
 
 // ---------------------------------------------------------------- boulders
 
-// A fat, lopsided boulder that fills its box: wider at the foot than at the
-// top, one flank bulging and the other nearly straight, one top corner
-// chipped off, and the middle of the top flat to stand on. A silver rock
-// with a paper crescent along its top, one shadow side and one flat facet.
-// One that can be smashed is split from top to bottom, the dark inside
-// showing: only breakable boulders are cracked.
-const ROCK = [
-  // bulge of the left and right flank, the chipped corner (-1 left, 1
-  // right) and its size, and how far the foot spreads past the box
-  { bl: 3, br: 9, chip: -1, cut: 13, foot: 4 },
-  { bl: 9, br: 3, chip: 1, cut: 11, foot: 3 },
-  { bl: 4, br: 8, chip: 1, cut: 14, foot: 4 },
-];
+// A fat, lopsided boulder inside its block's box, its top flat and paper
+// from end to end: that is where you land. No two side by side or one on
+// another are alike. Each block takes a variant from where it stands (see
+// rockVariant): which flank stands in from the box (2-6 px) while the other
+// is flush and spreads a little at the foot, how far both lean (up to 3 px),
+// which upper corner is the big round one, and how many small cracks run
+// into its face (none, one or two). A silver rock with one shadow side and
+// one flat facet. One that can be smashed is split from top to bottom, the
+// dark inside showing: a sound rock's small cracks never reach its foot and
+// never show the dark.
 const ROCK_PAD = 16;
+const ROCK_TREAD = 12;
 
-function block(ctx, b) {
-  const v = Math.abs(Math.round(b.x / 10 + b.y)) % 3;
+// The variant of a block: an index (it goes into the sprite's key) built
+// from its place. A stack's rows take turns at which flank stands in, so a
+// column of them zigzags instead of lining up.
+function rockVariant(b) {
+  const row = Math.floor(b.y / b.h);
+  const side = (row + (hash(b.x * 0.37, 3) < 0.5 ? 0 : 1)) % 2;
+  const inset = Math.floor(hash(b.x * 0.173 + b.y * 0.051, 7) * 3);
+  const tilt = Math.floor(hash(b.x * 0.71 + 1.3, b.y * 0.37) * 3);
+  const big = Math.floor(hash(b.y * 0.29 + 0.4, b.x * 0.013) * 2);
+  const cracks = Math.floor(hash(b.x * 0.29 + 5, b.y * 0.11 + 2) * 3);
+  return side + 2 * (inset + 3 * (tilt + 3 * (big + 2 * cracks)));
+  // cracks: 0 none, 1 one, 2 two
+}
+
+function rockParams(v) {
+  const side = v % 2;
+  v = (v - side) / 2;
+  const inset = v % 3;
+  v = (v - inset) / 3;
+  const tilt = v % 3;
+  v = (v - tilt) / 3;
+  const big = v % 2;
+  const cracks = (v - big) / 2;
+  // side 0: the left flank stands in; inset 2, 4 or 6 px; tilt -3, 0 or 3 px
+  // (the top leans that way); big 0: the left upper corner is the round one.
+  return { side, inset: 2 + inset * 2, tilt: (tilt - 1) * 3, big, cracks };
+}
+
+function block(ctx, b, g) {
+  const v = rockVariant(b);
   const p = ROCK_PAD;
+  // A block on legs: its trestle goes in first, under it. crate.js draws it
+  // through skins.blockLegs just before this; with a crate.js that does not,
+  // the block draws its own.
+  if (b.legs && legsDrawn !== b) blockLegs(ctx, b);
+  legsDrawn = null;
   stamp(ctx, `mtn:boulder:${b.w}:${b.h}:${b.breakable ? 1 : 0}:${v}`, b.w + p * 2, b.h + p * 2, p, p, b.x, b.y, (c) => paintBoulder(c, b.w, b.h, b.breakable, v));
 }
 
-// The outline, its box's top left at the origin.
-function rockPath(w, h, { bl, br, chip, cut, foot }) {
-  const tr = 9; // the round top corner
+// The outline, its box's top left at the origin. The top runs flat between
+// the two upper corners; each flank goes from under its corner (x at the
+// shoulder) down to the foot (x at the foot), bowing out a little.
+function rockPath(w, h, { side, inset, tilt, big }) {
+  const rb = Math.min(17, Math.min(w, h) * 0.22); // the big round corner
+  const rs = 8; // the other one
+  const rl = big ? rs : rb;
+  const rr = big ? rb : rs;
   const fr = 12; // the foot's corners
-  const L = [-1 - foot, h]; // foot, left and right
-  const R = [w + 1 + foot, h];
+  const inL = side === 0 ? inset : 0;
+  const inR = side === 1 ? inset : 0;
+  // The flank that stands in does so at the shoulder and less at the foot;
+  // the flush one spreads 3 px past the box at the foot. Both lean by tilt,
+  // so the rock sits wider at the foot than at the top, like a rock at rest.
+  const xLt = inL + tilt / 2;
+  const xLb = inL ? inL * 0.35 : -3;
+  const xRt = w - inR + tilt / 2;
+  const xRb = inR ? w - inR * 0.35 : w + 3;
+  const bowL = inL ? 1 : 2.5;
+  const bowR = inR ? 1 : 2.5;
   const p = new Path2D();
-  // Start at the top, at the left end of its flat middle, and go clockwise.
-  if (chip < 0) {
-    p.moveTo(2 + cut, 0);
-  } else {
-    p.moveTo(2 + tr, 0);
-  }
-  if (chip > 0) {
-    p.lineTo(w - 2 - cut, 0);
-    p.lineTo(w - 1, cut * 0.8);
-  } else {
-    p.lineTo(w - 2 - tr, 0);
-    p.quadraticCurveTo(w - 1, 0, w - 0.5, tr);
-  }
-  const ry = chip > 0 ? cut * 0.8 : tr;
-  p.quadraticCurveTo(w + br * 2, (ry + h - fr) / 2, R[0], R[1] - fr);
-  p.quadraticCurveTo(R[0], h, R[0] - fr, h);
-  p.lineTo(L[0] + fr, h);
-  p.quadraticCurveTo(L[0], h, L[0], h - fr);
-  const ly = chip < 0 ? cut * 0.8 : tr;
-  p.quadraticCurveTo(-bl * 2, (ly + h - fr) / 2, 1, ly);
-  if (chip < 0) {
-    p.lineTo(2 + cut, 0);
-  } else {
-    p.quadraticCurveTo(1, 0, 2 + tr, 0);
-  }
+  p.moveTo(rl, 0);
+  p.lineTo(w - rr, 0);
+  p.quadraticCurveTo(Math.max(w, xRt), 0, xRt, rr);
+  p.quadraticCurveTo(Math.max(xRt, xRb) + bowR * 2, (rr + h - fr) / 2, xRb, h - fr);
+  p.quadraticCurveTo(xRb, h, xRb - fr, h);
+  p.lineTo(xLb + fr, h);
+  p.quadraticCurveTo(xLb, h, xLb, h - fr);
+  p.quadraticCurveTo(Math.min(xLt, xLb) - bowL * 2, (rl + h - fr) / 2, xLt, rl);
+  p.quadraticCurveTo(Math.min(0, xLt), 0, rl, 0);
   p.closePath();
-  p.bounds = [L[0] - bl, 0, R[0] - L[0] + bl + br, h];
+  const x0 = Math.min(xLt, xLb) - bowL;
+  const x1 = Math.max(xRt, xRb) + bowR;
+  p.bounds = [x0, 0, x1 - x0, h];
   p.size = Math.min(w, h);
   return p;
 }
 
 function paintBoulder(ctx, w, h, cracked, v) {
-  const body = rockPath(w, h, ROCK[v]);
+  const P = rockParams(v);
+  const body = rockPath(w, h, P);
   cel(ctx, body, { fill: C.silver, shade: C.ash, depth: Math.min(w, h) * 0.14 });
   ctx.save();
   ctx.clip(body);
-  // The paper top: the rock's own top edge, 12 px deep, following the
-  // chipped corner down. It stops where the flanks turn steep, so it never
-  // runs down them as a thin sliver.
-  const top = new Path2D();
-  top.addPath(body);
-  top.addPath(body, new DOMMatrix().translate(0, 12));
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(-30, -10, w + 60, 12 + ROCK[v].cut * 0.8 * 0.5 + 10);
-  ctx.clip();
-  ctx.fillStyle = C.paper;
-  ctx.fill(top, "evenodd");
-  ctx.restore();
   if (cracked) {
     // The split: a zigzag, widest in the middle. [x, y, half width]
     const pts = [[0.5, 0, 2], [0.42, 0.22, 5], [0.58, 0.42, 8], [0.42, 0.62, 8], [0.56, 0.82, 5], [0.47, 1, 2]].map(([u, k, hw]) => [w * u, h * k, hw]);
@@ -676,12 +719,82 @@ function paintBoulder(ctx, w, h, cracked, v) {
     stroke(ctx, [[w * 0.42, h * 0.62], [w * 0.22, h * 0.7]], LINE.detail);
   } else {
     // One flat facet on the lower right, the side away from the light.
-    const k = [0.6, 0.52, 0.64][v];
+    const k = [0.6, 0.52, 0.66][(P.cracks + P.big + (P.tilt > 0 ? 1 : 0)) % 3];
     ctx.fillStyle = C.ash;
     ctx.fill(shape.poly([[w * k, h + 4], [w * (k + 0.2), h * 0.46], [w + 30, h * 0.34], [w + 30, h + 4]]));
+    // Small cracks (none, one or two), each a short kinked line: one down
+    // from the tread into the lit face, one in from the left flank. Where
+    // they start and which way they kink changes with the rock.
+    const T = ROCK_TREAD;
+    const lean = P.tilt >= 0 ? 1 : -1;
+    if (P.cracks >= 1) {
+      const cx = w * [0.26, 0.38, 0.46][(P.inset / 2 + P.side) % 3];
+      const d = (h - T) * (P.big ? 0.3 : 0.42);
+      stroke(ctx, [[cx, T], [cx - lean * 5, T + d * 0.5], [cx + lean * 2, T + d]], LINE.detail);
+      if (P.big) stroke(ctx, [[cx - lean * 5, T + d * 0.5], [cx - lean * 11, T + d * 0.68]], LINE.detail);
+    }
+    if (P.cracks >= 2) {
+      const y = h * (P.side ? 0.68 : 0.56);
+      const x0 = (P.side === 0 ? P.inset : 0) - 2;
+      stroke(ctx, [[x0, y], [x0 + w * 0.14, y + lean * 4], [x0 + w * 0.2, y - lean * 2]], LINE.detail);
+    }
+  }
+  // The tread: the rock's own flat top, paper and 12 px deep from end to
+  // end, following it a little way round its two corners.
+  const tread = new Path2D();
+  tread.addPath(body);
+  tread.addPath(body, new DOMMatrix().translate(0, ROCK_TREAD));
+  ctx.beginPath();
+  ctx.rect(-30, -10, w + 60, ROCK_TREAD + 18);
+  ctx.clip();
+  ctx.fillStyle = C.paper;
+  ctx.fill(tread, "evenodd");
+  if (cracked) {
+    // The split runs on up through the tread.
+    flat(ctx, shape.poly([[w * 0.5 - 2.5, -2], [w * 0.5 + 2.5, -2], [w * 0.5 + 3.5, ROCK_TREAD + 1], [w * 0.5 - 3.5, ROCK_TREAD + 1]]), C.ink, 0);
   }
   ctx.restore();
   ink(ctx, body);
+}
+
+// A block on legs (b.legs), standing on b.footY: a mine trestle from its
+// underside down to the floor, two splayed silver legs on stone footings and
+// a cap beam under the rock, round a slate hollow with the rock's charcoal
+// shadow across its top, so the crawl space reads at a glance as an opening
+// to slide through, not as more rock. Nothing crosses the opening. Drawn per
+// frame (it depends on footY); without footY it takes crate.js's default
+// crawl space.
+const LEG_CLEAR = 56;
+let legsDrawn = null; // the block whose legs blockLegs has just drawn
+
+function blockLegs(ctx, b) {
+  legsDrawn = b;
+  const foot = b.footY ?? b.y + b.h + LEG_CLEAR;
+  if (foot > b.y + b.h + 8) drawRockLegs(ctx, b, foot);
+}
+
+function drawRockLegs(ctx, b, foot) {
+  const top = b.y + b.h - 6; // tucked up under the rock's foot
+  const inset = Math.min(16, b.w * 0.18);
+  const lx = b.x + inset;
+  const rx = b.x + b.w - inset;
+  // The crawl space: a slate backing, round at the bottom corners, with the
+  // rock's shadow lying across its top.
+  const hollow = shape.round(lx, top, rx - lx, foot - top + 2, 6);
+  ctx.fillStyle = C.slate;
+  ctx.fill(hollow);
+  ctx.save();
+  ctx.clip(hollow);
+  ctx.fillStyle = C.charcoal;
+  ctx.fillRect(lx, top, rx - lx, 16);
+  ctx.restore();
+  for (const [x, k] of [[lx, -1], [rx, 1]]) {
+    const leg = shape.poly([[x - 7, top], [x + 7, top], [x + 7 + k * 6, foot - 4], [x - 7 + k * 6, foot - 4]]);
+    shapeCel(ctx, leg, { fill: C.silver, shade: C.ash, depth: 4 });
+    shapeCel(ctx, shape.round(x + k * 6 - 13, foot - 8, 26, 9, 4), { fill: C.silver, shade: C.ash, depth: 2.5, line: LINE.small });
+  }
+  // The cap beam the rock sits on, just under it.
+  shapeCel(ctx, shape.round(b.x + 4, top - 2, b.w - 8, 12, 4), { fill: C.silver, shade: C.charcoal, depth: 3.5 });
 }
 
 // ---------------------------------------------------------------- crumbling slabs
@@ -777,11 +890,11 @@ function crumble(ctx, c, g) {
 
 // ---------------------------------------------------------------- rope swings
 
-// The hook: a thick rope from a pine bough that bends down into the frame
-// from above (like the lift's and the shelf's ropes, it comes from over the
-// top edge, so only a narrow upright crosses the HUD band), and a big iron
-// ring with a soft paper halo behind it that swells on the beat, so it reads
-// at speed.
+// The hook: a thick rope that comes straight down from over the top edge
+// (like the lift's and the shelf's ropes: the rope is all that crosses the
+// HUD band), lashed round a short sawn-off branch that hangs level on it
+// just under that band, and a big iron ring with a soft paper halo behind
+// it that swells on the beat, so it reads at speed.
 const HOOK = { knot: 108, ring: 21, hole: 10, halo: 34 };
 
 function hook(ctx, k, g) {
@@ -790,6 +903,7 @@ function hook(ctx, k, g) {
   const sw = swung ? 0 : Math.sin(g.time * 1.5 + x) * 3;
   const rx = x + sw;
   stamp(ctx, "mtn:bough", BOUGH.box[0], BOUGH.box[1], BOUGH.origin[0], BOUGH.origin[1], x, HOOK.knot, paintBough);
+  rope(ctx, [[x, -20], [x, HOOK.knot - 12]], 7, { core: C.paper });
   if (!swung) {
     ctx.beginPath();
     ctx.arc(rx, y, HOOK.halo + (g.beat ?? 0) * 8, 0, TAU);
@@ -800,7 +914,7 @@ function hook(ctx, k, g) {
     ctx.stroke();
   }
   rope(ctx, [[x, HOOK.knot], [x + sw * 0.5, (HOOK.knot + y) / 2], [rx, y - HOOK.ring + 2]], 7, { core: C.paper });
-  shapeCel(ctx, shape.round(x - 8, HOOK.knot - 11, 16, 15, 5), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.small });
+  shapeCel(ctx, shape.round(x - 7, HOOK.knot - 19, 14, 22, 5), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.small });
   const ring = new Path2D();
   ring.arc(rx, y, HOOK.ring, 0, TAU);
   ring.moveTo(rx + HOOK.hole, y);
@@ -809,17 +923,18 @@ function hook(ctx, k, g) {
   ink(ctx, ring, LINE.big);
 }
 
-// The bough a hook hangs from, in the quiet finish: one tapering limb that
-// enters above the top edge, bends down and ends in a short level stub over
-// the knot, with a broken twig at its elbow. Points are relative
-// to the knot; the limb is `w` thick at its root and `tip` at its end.
+// The branch on a hook's rope, in the quiet finish: a short level piece of
+// limb, sawn off at its root end (a paper cut-ring shows there) and tapering
+// to a round tip, with a broken twig at its elbow. It lies wholly between
+// y 84 and the knot, under the HUD band. Points are relative to the knot;
+// the limb is `w` thick at its root and `tip` at its end.
 const BOUGH = {
-  line: [[72, -150], [60, -100], [46, -52], [30, -18], [2, -6], [-26, -2]],
-  w: 21,
-  tip: 11,
-  stub: [[18, -10], [3, -27]], // a broken-off twig at the elbow, clear of the HUD
-  box: [150, 200],
-  origin: [50, 166],
+  line: [[38, -13], [14, -10.5], [-8, -7], [-30, -5]],
+  w: 15,
+  tip: 10,
+  stub: [[13, -15], [17, -19.5]], // a broken-off twig at the elbow
+  box: [100, 44],
+  origin: [46, 34],
 };
 
 // A smooth spine through `pts` (Catmull-Rom), as a list of points about
@@ -877,15 +992,22 @@ function limb(pts, w0, w1) {
 
 function paintBough(ctx) {
   const wood = limb(BOUGH.line, BOUGH.w, BOUGH.tip);
-  const stub = limb(BOUGH.stub, 10, 8);
+  const stub = limb(BOUGH.stub, 6.5, 5.5);
   // One silhouette: the outline of both behind, then the fills, then the
-  // stub's cut end.
+  // twig's broken end and the sawn root's cut-ring.
   inkBehind(ctx, wood, QUIET.line, QUIET.ink);
   inkBehind(ctx, stub, QUIET.line, QUIET.ink);
-  cel(ctx, stub, { fill: QUIET.wood, shade: QUIET.woodShade, depth: 3, line: 0 });
-  cel(ctx, wood, { fill: QUIET.wood, shade: QUIET.woodShade, depth: 5, line: 0 });
+  cel(ctx, stub, { fill: QUIET.wood, shade: QUIET.woodShade, depth: 2.5, line: 0 });
+  cel(ctx, wood, { fill: QUIET.wood, shade: QUIET.woodShade, depth: 4, line: 0 });
   const [sx, sy] = BOUGH.stub[1];
-  shapeCel(ctx, shape.oval(sx, sy, 4.6, 3.6, -0.7), { fill: QUIET.trim, line: LINE.thin, outline: QUIET.ink });
+  shapeCel(ctx, shape.oval(sx, sy, 2.6, 2.2, -0.7), { fill: QUIET.trim, line: LINE.thin, outline: QUIET.ink });
+  const [rx, ry] = BOUGH.line[0];
+  shapeCel(ctx, shape.oval(rx, ry, 3.6, BOUGH.w / 2, 0.1), { fill: C.paper, line: LINE.thin, outline: QUIET.ink });
+  ctx.strokeStyle = QUIET.trimShade;
+  ctx.lineWidth = LINE.thin;
+  ctx.beginPath();
+  ctx.ellipse(rx, ry, 1.4, BOUGH.w / 2 - 3.5, 0.1, 0, TAU);
+  ctx.stroke();
 }
 
 // ---------------------------------------------------------------- hoist lift
@@ -1064,6 +1186,219 @@ function paintBar(ctx, w, leg) {
   for (const bx of [leg, w - leg]) ctx.fillRect(bx - 4, top, 8, BAR.log);
   ctx.restore();
   ink(ctx, log, LINE.big);
+}
+
+// ---------------------------------------------------------------- springboard
+
+// A springboard in the zone's own timber and stone: a plank (a paper tread
+// on a silver face with a charcoal underside, under one 4 px outline) on a
+// fat ink coil that runs down into a socket of slate rock lying on the
+// ledge, so the coil has room to show its turns. It squashes as it throws
+// the hero (squish) and gives a little on every beat, and on the beat two
+// short arcs spring out from each end of the plank (wider ones as it
+// fires): on a ledge of still rock it is the one thing that bounces to the
+// music. No words.
+const SPRING = { plank: 12, tread: 4.5, over: 3, turns: 3, rx: 19, ry: 3.5, wire: 6, core: 2.4, sink: 8, socket: [31, 6.5], hole: [22, 3.8] };
+
+function spring(ctx, s, g) {
+  const { x, w } = s;
+  const cx = x + w / 2;
+  const base = s.base ?? s.y + (s.h ?? 24);
+  const k = s.squish ?? 0; // 1 as it fires, back to 0 a fifth of a second later
+  const beat = g?.beat ?? 0;
+  const top = s.y + k * 12 + (k > 0 ? 0 : beat * 2);
+  const sy = base + SPRING.sink; // the socket's middle, lying in the ledge's tread
+  stamp(ctx, "mtn:socket", 72, 24, 36, 12, cx, sy, paintSocket);
+  springCoil(ctx, cx, top + SPRING.plank - 5, sy + 3);
+  stamp(ctx, "mtn:socketlip", 72, 20, 36, 6, cx, sy, paintSocketLip);
+  stamp(ctx, `mtn:plank:${w}`, w + SPRING.over * 2 + 12, SPRING.plank + 12, SPRING.over + 6, 6, x, top, (c) => paintPlank(c, w));
+  const pulse = k > 0 ? k : beat;
+  if (pulse < 0.04) return;
+  const out = (1 - pulse) * (k > 0 ? 14 : 8);
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, pulse * 1.6);
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.small;
+  ctx.lineCap = "round";
+  const my = top + SPRING.plank / 2;
+  for (const side of [-1, 1]) {
+    const ex = side < 0 ? x - SPRING.over : x + w + SPRING.over;
+    const a = side < 0 ? Math.PI : 0;
+    for (const r of k > 0 ? [11, 20] : [8, 15]) {
+      ctx.beginPath();
+      ctx.arc(ex - side * 6, my, r + out, a - 0.55, a + 0.55);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// The socket, centred on its hole: a collar of slate rock round a dark hole.
+function paintSocket(ctx) {
+  const [cw, ch] = SPRING.socket;
+  const [hw, hh] = SPRING.hole;
+  shapeCel(ctx, shape.oval(0, 0, cw, ch), { fill: C.slate, light: C.ash, shade: C.charcoal, depth: 2.5, line: LINE.small });
+  ctx.fillStyle = C.ink;
+  ctx.fill(shape.oval(0, -0.5, hw, hh));
+}
+
+// The collar's near lip, drawn again over the coil where it goes down.
+function paintSocketLip(ctx) {
+  const [cw, ch] = SPRING.socket;
+  const [hw, hh] = SPRING.hole;
+  const lip = new Path2D();
+  lip.ellipse(0, 0, cw + 3, ch + 3, 0, 0, Math.PI);
+  lip.ellipse(0, -0.5, hw, hh, 0, Math.PI, 0, true);
+  lip.closePath();
+  ctx.save();
+  ctx.clip(lip);
+  shapeCel(ctx, shape.oval(0, 0, cw, ch), { fill: C.slate, light: C.ash, shade: C.charcoal, depth: 2.5, line: LINE.small });
+  ctx.restore();
+  const edge = new Path2D();
+  edge.ellipse(0, -0.5, hw, hh, 0, 0.14, Math.PI - 0.14);
+  ink(ctx, edge, LINE.thin);
+}
+
+// The coil from under the plank (y0) down into the socket (y1): a helix seen
+// from a little above. Its far half is a thin slate wire; its near half a
+// fat ink wire with a silver core, each turn stroked on its own from the top
+// down, so the turns stay apart even when they sit close (squashed, or at
+// rest in the short room the springboard has).
+function springCoil(ctx, cx, y0, y1) {
+  const { turns, rx, ry, wire, core } = SPRING;
+  const n = turns + 0.5;
+  const pitch = Math.max(0, y1 - y0 - ry * 2) / n;
+  const steps = Math.round(n * 24);
+  const at = (i) => {
+    const a = (i / 24) * TAU - Math.PI / 2;
+    return [cx - Math.cos(a) * rx, y0 + ry + (i / 24) * pitch + Math.sin(a) * ry, Math.sin(a) > 0];
+  };
+  // The runs of the wire on each side, each a list of points.
+  const runs = { far: [], near: [] };
+  let run = null;
+  let side = null;
+  for (let i = 0; i <= steps; i++) {
+    const [px, py, front] = at(i);
+    const k = front ? "near" : "far";
+    if (k !== side) {
+      if (run) run.push([px, py]); // on to where the wire turns away
+      run = [at(Math.max(0, i - 1)).slice(0, 2)];
+      runs[k].push(run);
+      side = k;
+    }
+    run.push([px, py]);
+  }
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const line = (pts, w, color) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+  };
+  for (const pts of runs.far) line(pts, LINE.small, C.slate);
+  for (const pts of runs.near) {
+    line(pts, wire, C.ink);
+    line(pts, core, C.silver);
+  }
+  ctx.restore();
+}
+
+// The plank, its top left corner at the origin.
+function paintPlank(ctx, w) {
+  const { plank, tread, over } = SPRING;
+  const board = shape.round(-over, 0, w + over * 2, plank, 5);
+  cel(ctx, board, { fill: C.silver, shade: C.charcoal, depth: 4.5 });
+  ctx.save();
+  ctx.clip(board);
+  ctx.fillStyle = C.paper;
+  ctx.fillRect(-over - 2, -2, w + over * 2 + 4, tread + 2);
+  ctx.restore();
+  ink(ctx, board);
+}
+
+// ---------------------------------------------------------------- the boss lever
+
+// The boss level's lever, the one thing that holds the Captain's cart off: a
+// mine switch-stand. A squat slate stone (no paper top: nothing to stand
+// on) bound by an ash iron band, a 6 px ink arm and a big paper knob; the
+// same footprint and arm as the game's own lever. No words. While the hero
+// comes up to it the knob throbs on the beat between two rings of noise;
+// while a whistle would pull it right now (s.lit), a paper glow swells
+// behind the knob and the rings turn bold and steady.
+const LEVER = { w: 44, h: 34, arm: 40, pivot: 30, knob: 9 };
+
+function paintSwitchStand(ctx) {
+  const { w, h } = LEVER;
+  const stone = new Path2D();
+  stone.moveTo(-w / 2, 0);
+  stone.lineTo(-w / 2 + 2, -h + 11);
+  stone.quadraticCurveTo(-w / 2 + 3, -h, -w / 2 + 14, -h);
+  stone.lineTo(w / 2 - 11, -h);
+  stone.quadraticCurveTo(w / 2 - 2, -h, w / 2 - 1, -h + 9);
+  stone.lineTo(w / 2, 0);
+  stone.closePath();
+  stone.bounds = [-w / 2, -h, w, h];
+  stone.size = h;
+  cel(ctx, stone, { fill: C.slate, light: C.ash, shade: C.charcoal, depth: 5 });
+  ctx.save();
+  ctx.clip(stone);
+  // The iron band round its middle, a rivet at each end.
+  shapeCel(ctx, shape.rect(-w / 2 - 4, -h * 0.56, w + 8, 9), { fill: C.ash, shade: C.slate, depth: 2.5, line: LINE.thin });
+  for (const k of [-1, 1]) dot(ctx, k * (w / 2 - 7), -h * 0.56 + 4.5, 2.1, C.charcoal);
+  ctx.restore();
+  ink(ctx, stone);
+  // The slot the arm comes out of.
+  ctx.fillStyle = C.ink;
+  ctx.fill(shape.round(-9, -h - 1.5, 18, 7, 3.5));
+}
+
+function lever(ctx, s, g) {
+  const { x, y } = s;
+  const { arm, pivot, knob } = LEVER;
+  const a = -0.7 + (s.flipped ?? 0) * 1.4;
+  const py = y - pivot;
+  const kx = x + Math.sin(a) * arm;
+  const ky = py - Math.cos(a) * arm;
+  const beat = g?.beat ?? 0;
+  const lit = !s.used && !!s.lit;
+  const waiting = !s.used && (lit || (g?.hero && g.hero.x < x && x - g.hero.x < 500));
+  stamp(ctx, "mtn:switchstand", LEVER.w + 14, LEVER.h + 14, LEVER.w / 2 + 7, LEVER.h + 7, x, y, paintSwitchStand);
+  const r = knob * (1 + (waiting ? 0.16 * beat : 0));
+  if (lit) {
+    // The glow: a paper disc behind the knob that swells on the beat.
+    ctx.beginPath();
+    ctx.arc(kx, ky, 24 + beat * 6, 0, TAU);
+    ctx.fillStyle = alpha(C.paper, 0.9);
+    ctx.fill();
+    ctx.strokeStyle = C.silver;
+    ctx.lineWidth = LINE.small;
+    ctx.stroke();
+  }
+  stroke(ctx, [[x, py], [kx, ky]], 6);
+  shapeCel(ctx, shape.oval(x, py, 5.5), { fill: C.silver, shade: C.ash, depth: 2.5, line: LINE.small });
+  shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.paper, shade: C.silver, depth: 3.5, line: lit ? LINE.big : LINE.prop });
+  if (!waiting) return;
+  // Rings of noise either side of the knob: pulsing while the hero comes
+  // up to it, bold and steady (and one more) while it is lit.
+  ctx.save();
+  if (!lit) ctx.globalAlpha *= 0.55 + 0.45 * Math.sin(g.time * 6);
+  ctx.lineCap = "round";
+  for (const [w, color] of [[LINE.small + (lit ? 4 : 3), C.ink], [LINE.small, C.paper]]) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    for (const side of [0, Math.PI]) {
+      for (const d of lit ? [10, 19] : [10]) {
+        ctx.moveTo(kx + Math.cos(side - 0.6) * (r + d), ky + Math.sin(side - 0.6) * (r + d));
+        ctx.arc(kx, ky, r + d, side - 0.6, side + 0.6);
+      }
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- dressing
@@ -1446,7 +1781,7 @@ export default {
   chaser: "minecart",
   drawBackground,
   drawForeground,
-  skins: { ledge, block, crumble, hook, lift, shelf, bar },
+  skins: { ledge, block, blockLegs, crumble, hook, lift, shelf, bar, spring, switch: lever },
   decos: {
     pine: decoPine,
     sign: decoSign,

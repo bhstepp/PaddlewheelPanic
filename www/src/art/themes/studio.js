@@ -479,12 +479,12 @@ function ledge(ctx, d, g) {
   const depth = WATER - d.y;
   const spr = cached(`st:board:${d.w}:${depth}`, d.w + 12, depth + 42, (c) => paintLedge(c, d.w, depth));
   ctx.drawImage(spr.canvas, d.x - 6, d.y - 6, spr.w, spr.h);
-  // The pushpins bounce on the beat.
+  // The pushpins stand on the board's top line and bounce on the beat.
   const pin = cached("st:pushpin", 40, 48, paintPushpin);
   const s = 1 + (g?.beat ?? 0) * 0.1;
   for (const px of [d.x + 16, d.x + d.w - 16]) {
     ctx.save();
-    ctx.translate(px, d.y + 4);
+    ctx.translate(px, d.y);
     ctx.scale(1 / Math.sqrt(s), s);
     ctx.drawImage(pin.canvas, -20, -44, 40, 48);
     ctx.restore();

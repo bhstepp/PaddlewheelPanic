@@ -10,7 +10,8 @@
 //      feet skate. The two rows should look alike.
 //   2. every other pose at scale 1, with the slide's clearance line (a bar
 //      hangs 54 px above the floor),
-//   3. everything again at 25%, for the squint test (lower right).
+//   3. everything again at 25%, with a second phase of the dash, for the
+//      squint test (lower right).
 //   ?halo=0  without the paper rim      ?t=0.4  time fed to the idle motion
 import { drawHero, HERO_STRIDE } from "../www/src/art/hero.js";
 import { PALETTE as C } from "../www/src/art/palette.js";
@@ -68,13 +69,13 @@ function poseRow(row, gy, text, line) {
   ctx.stroke();
   let cell = 0;
   for (const [name, pose, opts, span] of row) {
-    const x = CELL * (cell + span / 2) + (pose === "slide" ? 36 : 6);
+    const x = CELL * (cell + span / 2) + (pose === "slide" ? 24 : 6);
     cell += span;
     if (pose === "slide") {
       // Underside of a low bar: the slide has to pass below it.
       ctx.setLineDash([6, 5]);
       ctx.beginPath();
-      ctx.moveTo(x - 170, gy - 54);
+      ctx.moveTo(x - 150, gy - 54);
       ctx.lineTo(x + 100, gy - 54);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -144,13 +145,15 @@ bands.forEach(([bg, text, line], b) => {
   // 3. Squint row: everything at 25%.
   const all = [];
   for (let i = 0; i < 4; i++) all.push(["run", { gait: (i / 4) * PI * 2 }]);
-  for (const [, pose, opts] of [...ROW_A, ...ROW_B]) {
+  for (const [name, pose, opts] of [...ROW_A, ...ROW_B]) {
     all.push([pose, { ...opts, reach: opts.reach && { dx: opts.reach.dx / 4, dy: opts.reach.dy / 4 } }]);
+    // The wheel of legs again, a sixth of a turn on.
+    if (name === "dash") all.push([pose, { ...opts, gait: opts.gait + PI / 3.6 }]);
   }
   label("25%", 1040, below + 806, text);
   all.forEach(([pose, opts], i) => {
-    const x = 1082 + (i % 8) * 66 + (pose === "slide" ? 26 : 0);
-    const y = below + 734 + Math.floor(i / 8) * 72;
+    const x = 1078 + (i % 9) * 58 + (pose === "slide" ? 8 : 0);
+    const y = below + 734 + Math.floor(i / 9) * 72;
     drawHero(ctx, { x, y, pose, t, scale: 0.25, halo, ...opts });
   });
 });

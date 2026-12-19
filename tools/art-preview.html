@@ -11,6 +11,9 @@
 //   ?pose=slide[&zoom=4][&gait=1.57][&whistle=1][&dash=1][&speed=500]
 //   ?pose=swing[&rope=105][&theta=-0.3]   rope length and swing angle
 // (gait is the run-cycle angle: PI per step, a foot lands at PI / 2)
+// The run above the washboard dash, five frames of one step each, large and
+// at 25%: the dash has to read as the stronger one.
+//   ?strip=dash[&speed=462]
 import { drawHero } from "../www/src/art/hero.js";
 import { PALETTE as C } from "../www/src/art/palette.js";
 const q = new URLSearchParams(location.search);
@@ -60,7 +63,7 @@ function sheet() {
     for (const [label, pose, opts] of POSES) {
       const span = pose === "slide" ? 2 : 1;
       const cw = W / COLS;
-      const x = cw * ((cell % COLS) + span / 2) + (pose === "slide" ? 60 : 8);
+      const x = cw * ((cell % COLS) + span / 2) + (pose === "slide" ? 33 : 8);
       const y = top + 392 + Math.floor(cell / COLS) * 352;
       cell += span;
       ctx.strokeStyle = line;
@@ -90,7 +93,8 @@ function sheet() {
 }
 
 function single(pose) {
-  const zoom = +(q.get("zoom") || 4);
+  // The slide is long: it fits its half of the sheet up to zoom 3.6.
+  const zoom = +(q.get("zoom") || (pose === "slide" ? 3.5 : 4));
   const st = { pose, t, halo, scale: zoom, gait: +(q.get("gait") || 0), whistle: +(q.get("whistle") || 0), dash: !!q.get("dash") };
   if (q.get("speed")) st.speed = +q.get("speed");
   if (pose === "swing") {
@@ -104,7 +108,7 @@ function single(pose) {
     const left = (b * W) / 2;
     ctx.fillStyle = bg;
     ctx.fillRect(left, 0, W / 2, H);
-    const x = left + W / 4 + (pose === "slide" ? 90 : -20);
+    const x = left + W / 4 + (pose === "slide" ? 24 * zoom : -20);
     const y = pose === "slide" ? H * 0.6 : H - 150;
     if (st.reach) {
       ctx.strokeStyle = line;
@@ -136,7 +140,42 @@ function single(pose) {
   });
 }
 
-if (q.get("pose")) single(q.get("pose"));
+// Run (top) against dash (bottom), frame by frame. A box stands behind each
+// figure: nothing of it may show through him.
+function strip() {
+  const FRAMES = 5, ZOOM = 1.6, ROW = 380;
+  const speed = +(q.get("speed") || 462);
+  [[C.silver, C.ink, C.ash], [C.charcoal, C.silver, C.slate]].forEach(([bg, text, line], b) => {
+    const top = b * BAND;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, top, W, BAND);
+    const cw = (W - 250) / FRAMES;
+    [false, true].forEach((dash, row) => {
+      const gy = top + 364 + row * ROW;
+      ctx.strokeStyle = line;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.lineTo(W, gy);
+      ctx.stroke();
+      ctx.fillStyle = text;
+      ctx.font = "15px Georgia, serif";
+      ctx.textAlign = "left";
+      ctx.fillText(dash ? "dash" : "run", 12, gy + 22);
+      for (let i = 0; i < FRAMES; i++) {
+        const st = { pose: "run", gait: PI * (0.2 + i / FRAMES), t, halo, dash, speed: dash ? speed : 330 };
+        const x = cw * (i + 0.42);
+        ctx.fillStyle = line;
+        ctx.fillRect(x + 16, gy - 60, 60, 60);
+        drawHero(ctx, { x, y: gy, scale: ZOOM, ...st });
+        drawHero(ctx, { x: W - 232 + i * 40, y: gy, scale: 0.25, ...st });
+      }
+    });
+  });
+}
+
+if (q.get("strip") === "dash") strip();
+else if (q.get("pose")) single(q.get("pose"));
 else sheet();
 window.done = true;
 </script>

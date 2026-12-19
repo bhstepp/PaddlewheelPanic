@@ -129,7 +129,7 @@ function drawFaded(ctx, s) {
   // Room round the feet in world units, with slack for squash and stretch.
   const sc = s.scale ?? 1;
   let left = 205 * sc;
-  let right = 110 * sc;
+  let right = 120 * sc;
   let up = 280 * sc;
   const down = 34 * sc;
   if (s.reach) {
@@ -167,6 +167,11 @@ function drawFaded(ctx, s) {
 // A pose is a function (state, t, gait, beat) -> rig. Everything is in the
 // feet frame: origin on the ground under him, x forward, y down.
 //   px, py, lean    pelvis position and torso rotation about it
+//   hip, waist      rotation of the shorts when he bends at the waist (the
+//                   torso then keeps `lean`), and the point of the shorts,
+//                   in their own space, that the torso's base is pinned to
+//   stretch         lengthens the torso from its base
+//   deck            he lies on the ground: the torso is cut off flat there
 //   sq              the pose's own squash (multiplies state.squash)
 //   head, tilt      head centre (default: on top of the torso) and rotation
 //   foot*           { x, y, a }: sole point under the ankle and shoe pitch
@@ -176,6 +181,7 @@ function drawFaded(ctx, s) {
 function rigBase() {
   return {
     px: 0, py: -48, lean: 0.08, sq: 1, stretch: 1,
+    hip: null, waist: WAIST, deck: false,
     head: null, tilt: 0,
     capAt: CAP_AT, capUp: 0, capTilt: 0, capSq: 1,
     earA: EAR_A, earB: EAR_B,
@@ -188,6 +194,7 @@ function rigBase() {
     wheel: 0,         // 1: the legs are a spinning wheel, turned to `spin`
     spin: 0,
     bill: true,       // false hides the cap's visor
+    capRim: false,    // the cap keeps its paper rim where it lies over his head
     capHand: false,   // the far hand is drawn last, on top of the cap
     handsOver: false, // both hands are drawn last, on top of the head and cap
     rim: true,        // set by paint: the paper halo is on
@@ -198,6 +205,8 @@ function rigBase() {
 const EAR_A = { x: -25, y: -9 };  // at the back of the head
 const EAR_B = { x: -6, y: -31 };  // on top, behind the cap
 const CAP_AT = { x: -4, y: -23 }; // where the cap sits on the head
+const TORSO_BASE = -24;           // the torso's flat base, in pelvis space
+const WAIST = { x: 0, y: TORSO_BASE };
 
 // Joints that hang off the pelvis. Worked out once: a pose that needs them
 // calls this itself and may then move them.
@@ -205,13 +214,24 @@ function finish(r) {
   if (r.shF) return r;
   const c = Math.cos(r.lean);
   const s = Math.sin(r.lean);
-  const at = (x, y) => ({ x: r.px + x * c - y * s, y: r.py + x * s + y * c });
-  r.shF = at(5, -38 * r.stretch);
-  r.shB = at(-5, -38 * r.stretch);
-  r.hipF = at(8, -5);
-  r.hipB = at(-6, -5);
-  r.tailRoot = at(-22, -9);
-  if (!r.head) r.head = at(6, -72 * r.stretch);
+  // Shorts space and torso space to the feet frame. They are one and the
+  // same unless he bends at the waist.
+  let hips = (x, y) => ({ x: r.px + x * c - y * s, y: r.py + x * s + y * c });
+  let chest = hips;
+  if (r.hip !== null) {
+    const hc = Math.cos(r.hip);
+    const hs = Math.sin(r.hip);
+    hips = (x, y) => ({ x: r.px + x * hc - y * hs, y: r.py + x * hs + y * hc });
+    const w = hips(r.waist.x, r.waist.y);
+    chest = (x, y) => ({ x: w.x + x * c - (y - TORSO_BASE) * s, y: w.y + x * s + (y - TORSO_BASE) * c });
+  }
+  const up = (y) => TORSO_BASE + (y - TORSO_BASE) * r.stretch;
+  r.shF = chest(5, up(-38));
+  r.shB = chest(-5, up(-38));
+  r.hipF = hips(8, -5);
+  r.hipB = hips(-6, -5);
+  r.tailRoot = hips(-22, -9);
+  if (!r.head) r.head = chest(6, up(-72));
   return r;
 }
 
@@ -332,16 +352,17 @@ const POSES = {
     const dash = s.dash ? 1 : 0;
     const w = 2 * ph - PI; // 0 at each footfall, TAU a step
     // Lowest in the middle of each step, highest in the air between steps.
-    // In the dash the body rides low and level over the whirling legs.
+    // In the dash the body rides level over the whirling legs, leaning into
+    // the wind, high enough for the legs to show as spokes under the shorts.
     const bob = (dash ? 1 : 4.5) * Math.cos(w - 0.72 * PI);
     // Squash as the weight comes down, stretch into the air.
     r.sq = dash ? 1 : 1 - 0.055 * Math.cos(w - 0.5 * PI);
     r.px = 3 + 3 * dash;
-    r.py = -47 + 5 * dash + bob;
-    r.lean = 0.22 + 0.06 * fast + 0.12 * dash + 0.035 * Math.sin(w - 0.3 * PI);
+    r.py = -47 + bob;
+    r.lean = 0.22 + 0.06 * fast + 0.16 * dash + 0.035 * Math.sin(w - 0.3 * PI);
     r.tilt = 0.02 + 0.045 * Math.cos(w - 0.9 * PI) - 0.05 * dash;
     r.capUp = 2.2 * Math.max(0, Math.cos(w - 0.1 * PI));
-    r.capTilt = -0.035 * Math.cos(w - 0.1 * PI) - 0.1 * dash;
+    r.capTilt = -0.035 * Math.cos(w - 0.1 * PI) - 0.16 * dash;
     finish(r);
 
     // Undo the squash across, so planted feet stay put.
@@ -353,7 +374,9 @@ const POSES = {
     r.kneeF = knee(r.hipF, r.footF);
     r.kneeB = knee(r.hipB, r.footB);
     r.wheel = dash;
-    r.spin = ph * 0.45;
+    // Fast enough to whirl, slow enough that three shoes never look as if
+    // they turn backwards from one frame to the next.
+    r.spin = ph * 1.2;
 
     // Arms pump opposite to the legs: one fist swings out in front of the
     // belly at arm's length while the other tucks up behind the back. They
@@ -383,14 +406,22 @@ const POSES = {
     if (dash) {
       const j = 2.5 * Math.sin(2 * ph);
       r.handF.y += j;
-      r.handB.y -= j;
+      // The far arm is thrown straight back, clear of his back and shorts.
+      r.handB = { x: chest.x - 39, y: chest.y - 5 - j };
+      r.elbowB = elbow(chest, r.handB);
     }
 
     r.tailAng = 0.34 - 0.1 * fast + 0.12 * Math.cos(w - 1.25 * PI);
     r.tailLen = 46;
+    if (dash) {
+      // The tail streams out behind him.
+      r.tailAng = 0.1 + 0.05 * Math.cos(w - 1.25 * PI);
+      r.tailLen = 48;
+      r.tailCurl = 0.6;
+    }
     r.tailWave = 0.09 * Math.cos(w - 1.6 * PI);
     r.shadowX = 0;
-    r.shadowW = 28 + 3.5 * Math.cos(w - 0.72 * PI);
+    r.shadowW = dash ? 36 : 28 + 3.5 * Math.cos(w - 0.72 * PI);
     return r;
   },
 
@@ -564,40 +595,55 @@ const POSES = {
     return r;
   },
 
-  // A low feet-first slide: flat on his back and stretched out, both soles
-  // forward, one hand clamping the cap to the back of his head. It has to
-  // pass under a bar that hangs 54 px above the floor.
+  // A low feet-first slide that fits under a 54 px bar: flat on his back
+  // with his hips rolled back and his head up, looking along his body. The
+  // lead leg is straight with its sole forward and the other knee is up.
+  // His cap has tipped right back, and the far hand clamps it on from
+  // underneath.
   slide(s, t) {
     const r = rigBase();
-    const w = Math.sin(t * 34);
+    const w = Math.sin(t * 34); // rattling over the planks
     r.sq = 0.9;
-    r.px = 0;
-    r.py = -28;
-    r.lean = -1.42;
+    r.px = 14;
+    r.py = -15.4;
+    r.hip = -0.75;
+    // The chest lies on the deck behind the shorts, low enough to leave the
+    // snout clear against the backdrop.
+    r.waist = { x: -13.1, y: -3.4 };
+    r.lean = -1.62;
     r.stretch = 1.3;
-    r.head = { x: -94, y: -30 + w * 0.5 };
+    r.deck = true;
+    // The head takes up all the height there is, so nothing can sit on top
+    // of it: the one ear that shows is tucked down behind it and the cap
+    // lies back from there, visor up over the crown of his head.
+    r.head = { x: -65.5, y: -27 + w * 0.5 };
     r.tilt = -0.16;
-    r.earA = { x: -25, y: 8 };
-    r.earB = { x: -21, y: -15 };
-    r.capAt = { x: -19, y: -15 };
-    r.capTilt = -1.18;
-    r.capSq = 0.9;
-    r.bill = false;
-    r.footF = { x: 46, y: -22 + w * 0.6, a: -1.15 };
-    r.kneeF = { x: 0, y: -2 };
-    r.footB = { x: 62, y: -12 - w * 0.6, a: -0.95 };
-    r.kneeB = { x: 0, y: 2 };
-    r.handF = { x: -50, y: -17 };
-    r.elbowF = { x: 4, y: 4 };
-    r.handB = { x: -140, y: -46 + w * 0.5 };
-    r.elbowB = { x: 0, y: 0 };
+    r.earA = r.earB = { x: -19.7, y: -14.8 };
+    r.capAt = { x: -24.5, y: 4.5 };
+    r.capTilt = -0.74 + 0.02 * w;
+    r.capSq = 0.78;
+    r.capRim = true;
+    finish(r);
+    // The far leg starts higher in the shorts and arches over the lead one;
+    // its shoe is hidden behind the lead shoe.
+    r.footF = r.footB = { x: 65, y: -13 + w * 0.5, a: -1.2 };
+    r.kneeF = { x: 0, y: 3 };
+    r.hipB = { x: 18, y: -40 };
+    r.kneeB = { x: 6, y: -33 };
+    // The far arm comes out from under his head to the cap. The near arm
+    // stays out of sight behind him.
+    r.shB = { x: -72, y: -11.5 };
+    r.handB = { x: -104, y: -9.5 + w * 0.5 };
+    r.elbowB = { x: 0, y: 1 };
     r.capHand = true;
+    r.shF = r.handF = { x: -57.5, y: -16 };
+    r.elbowF = { x: 0, y: 0 };
+    // He sits on his tail.
     r.tailAng = -0.05;
-    r.tailLen = 34;
-    r.tailWave = 0.05 * w;
+    r.tailLen = 30;
     r.tailCurl = 0.25;
-    r.shadowX = -36;
-    r.shadowW = 104;
+    r.shadowX = -22;
+    r.shadowW = 98;
     return r;
   },
 
@@ -844,13 +890,30 @@ function drawBody(ctx, r, halo) {
   const P = parts();
   ctx.save();
   ctx.translate(r.px, r.py);
-  ctx.rotate(r.lean);
+  // The torso: pinned to the shorts by its base, and stretched from there,
+  // so its base always stays tucked under the waistband.
+  ctx.save();
+  if (r.deck) {
+    // Lying down: nothing of it shows below the ground line.
+    ctx.beginPath();
+    ctx.rect(-1000 - r.px, -1000 - r.py, 2000, 1000);
+    ctx.clip();
+  }
+  if (r.hip === null) ctx.rotate(r.lean);
+  else {
+    ctx.rotate(r.hip);
+    ctx.translate(r.waist.x, r.waist.y);
+    ctx.rotate(r.lean - r.hip);
+    ctx.translate(0, -TORSO_BASE);
+  }
   if (r.stretch !== 1) {
-    ctx.save();
+    ctx.translate(0, TORSO_BASE);
     ctx.scale(1, r.stretch);
-    mass(ctx, P.torso, halo);
-    ctx.restore();
-  } else mass(ctx, P.torso, halo);
+    ctx.translate(0, -TORSO_BASE);
+  }
+  mass(ctx, P.torso, halo);
+  ctx.restore();
+  ctx.rotate(r.hip ?? r.lean);
   light(ctx, P.shorts, halo, 6);
   if (!halo) {
     // Crease between the legs and two oval buttons on the front.
@@ -864,41 +927,67 @@ function drawBody(ctx, r, halo) {
   ctx.restore();
 }
 
-// Wheel of legs for the dash: the legs whirl into a pinwheel of three bent
-// legs over a pale blur. It turns the way a foot does (back along the
-// ground, forward over the top), slowly enough to read as a spin instead of
-// a flicker.
-const WHEEL_R = 35;      // sole radius
-const WHEEL_SHOE = 0.72; // the whirling feet are drawn a little smaller
+// Wheel of legs for the dash: three legs whirl round his hips like the
+// spokes of a wheel, each with a big shoe on the rim, over a flat blur. An
+// ink speed arc trails each shoe round the rim. It turns the way a foot
+// does: back along the ground and forward over the top.
+const WHEEL_R = 34;     // hub to the soles
+const WHEEL_SHOE = 0.9; // three whirling shoes just fit round the rim
 function drawWheel(ctx, r, halo) {
   const P = parts();
   const cx = r.px - 2;
-  const cy = -WHEEL_R - 2; // clear of the ground: the toes swing lower than the soles
-  const spin = r.spin;
+  const cy = -WHEEL_R - 3; // clear of the ground: the toes swing lower than the soles
   const reach = WHEEL_R - 17 * WHEEL_SHOE; // hub to ankle
+
+  // The blur: one flat disc inside the ring of shoes.
   ctx.beginPath();
   ctx.arc(cx, cy, WHEEL_R - 6, 0, TAU);
   if (halo) {
     ctx.lineWidth = 2 * HALO;
     ctx.stroke();
   } else {
-    ctx.fillStyle = alpha(C.paper, 0.55);
+    ctx.fillStyle = C.silver;
     ctx.fill();
   }
+
   for (let i = 0; i < 3; i++) {
     // Angle round the wheel, clockwise from the bottom.
-    const a = spin + (i * TAU) / 3;
+    const a = r.spin + (i * TAU) / 3;
     const sin = Math.sin(a);
     const cos = Math.cos(a);
+    // The speed arc: along the path of the soles, from just behind the toe.
+    // Only below him: higher up it would run along the edge of his shorts.
+    const mid = a - 1.02 - TAU * Math.round((a - 1.02) / TAU);
+    const from = Math.max(mid - 0.4, -1.3);
+    const to = Math.min(mid + 0.4, 1.3);
+    if (to - from > 0.55) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, WHEEL_R, from + PI / 2, to + PI / 2);
+      if (!halo) ctx.strokeStyle = C.ink;
+      ctx.lineWidth = halo ? DETAIL + 2 * HALO : DETAIL;
+      ctx.stroke();
+    }
     // The leg: a hose from the hip, bent the way the wheel turns.
     hose(ctx, { x: cx, y: cy }, { x: cx - sin * reach, y: cy + cos * reach },
       { x: -Math.sin(a + 1.1) * reach * 0.28, y: Math.cos(a + 1.1) * reach * 0.28 }, LEG, halo);
+  }
+  for (let i = 0; i < 3; i++) {
+    const a = r.spin + (i * TAU) / 3;
     ctx.save();
-    ctx.translate(cx - sin * WHEEL_R, cy + cos * WHEEL_R);
+    ctx.translate(cx - Math.sin(a) * WHEEL_R, cy + Math.cos(a) * WHEEL_R);
     ctx.rotate(a);
     ctx.scale(WHEEL_SHOE, WHEEL_SHOE);
     ctx.translate(-9, 0);
-    light(ctx, P.shoe, halo, 4);
+    // Like light(), with the line widths the scale takes away put back.
+    if (halo) {
+      ctx.lineWidth = (OUT + 2 * HALO) / WHEEL_SHOE;
+      ctx.stroke(P.shoe);
+    } else {
+      cel(ctx, P.shoe, { fill: C.paper, shade: C.silver, depth: 5 });
+      ctx.strokeStyle = C.ink;
+      ctx.lineWidth = OUT / WHEEL_SHOE;
+      ctx.stroke(P.shoe);
+    }
     ctx.restore();
   }
 }
@@ -916,6 +1005,16 @@ function drawCap(ctx, r, halo) {
   ctx.restore();
 }
 
+// Outline of the cranium and both ears, as the current path.
+function skull(ctx, r) {
+  ctx.beginPath();
+  ctx.arc(r.earA.x, r.earA.y, 15.5, 0, TAU);
+  ctx.moveTo(r.earB.x + 15.5, r.earB.y);
+  ctx.arc(r.earB.x, r.earB.y, 15.5, 0, TAU);
+  ctx.moveTo(26, 0);
+  ctx.arc(0, 0, 26, 0, TAU);
+}
+
 function drawHead(ctx, r, s, t, halo) {
   const P = parts();
   ctx.save();
@@ -923,12 +1022,7 @@ function drawHead(ctx, r, s, t, halo) {
   ctx.rotate(r.tilt);
 
   // Big round ears and the cranium: one ink mass.
-  ctx.beginPath();
-  ctx.arc(r.earA.x, r.earA.y, 15.5, 0, TAU);
-  ctx.moveTo(r.earB.x + 15.5, r.earB.y);
-  ctx.arc(r.earB.x, r.earB.y, 15.5, 0, TAU);
-  ctx.moveTo(26, 0);
-  ctx.arc(0, 0, 26, 0, TAU);
+  skull(ctx, r);
   if (halo) {
     ctx.lineWidth = 2 * HALO;
     ctx.stroke();
@@ -947,8 +1041,8 @@ function drawHead(ctx, r, s, t, halo) {
   ctx.fillStyle = C.ink;
   ctx.fill();
 
-  // The nose keeps its paper rim where it lies over his own black body
-  // (chin on his chest in the slide), so it never melts into it.
+  // The nose keeps its paper rim where it lies over his own black body,
+  // so it never melts into it.
   if (r.rim) {
     ctx.strokeStyle = C.paper;
     ctx.lineWidth = 2 * HALO;
@@ -1048,6 +1142,16 @@ function drawHead(ctx, r, s, t, halo) {
   ctx.ellipse(44.4, -16.4, 3, 1.6, -0.25, 0, TAU);
   ctx.fill();
 
+  // A cap that has tipped back over his head keeps its paper rim there, so
+  // that its black band and visor do not melt into the black head.
+  if (r.capRim && r.rim) {
+    ctx.save();
+    skull(ctx, r);
+    ctx.clip();
+    ctx.strokeStyle = C.paper;
+    drawCap(ctx, r, true);
+    ctx.restore();
+  }
   drawCap(ctx, r, false);
   ctx.restore();
 }

@@ -1,13 +1,142 @@
-<!doctype html><meta charset="utf-8"><body style="margin:0;background:#cfcbc3">
-<canvas id="c" width="1600" height="900"></canvas>
+<!doctype html><meta charset="utf-8"><title>Hero poses</title><body style="margin:0">
+<canvas id="c"></canvas>
 <script type="module">
+// Hero pose sheet for art review: every pose, on a light (silver) and a dark
+// (charcoal) backdrop.
+//   ?halo=0     without the paper rim
+//   ?scale=1.4  size of each figure
+//   ?t=0.4      time fed to the idle motion
+// One pose, large, with a height ruler (a tick every 10 hero units; the long
+// ticks are the slide clearance at 54 and the standing hit box at 88):
+//   ?pose=slide[&zoom=4][&gait=1.57][&whistle=1][&dash=1][&speed=500]
+//   ?pose=swing[&rope=105][&theta=-0.3]   rope length and swing angle
+// (gait is the run-cycle angle: PI per step, a foot lands at PI / 2)
 import { drawHero } from "../www/src/art/hero.js";
-const ctx = document.getElementById("c").getContext("2d");
-ctx.fillStyle="#cfcbc3";ctx.fillRect(0,0,1600,900);
-const poses=[["run",0],["run",1.5],["run",3],["jump",0],["fall",0],["dance",0.3],["hurt",0],["caught",0],["stand",0]];
-poses.forEach(([p,ph],i)=>{
-  const x=150+(i%5)*300, y=420+Math.floor(i/5)*450;
-  drawHero(ctx,{x,y,pose:p,phase:ph,t:ph,scale:2.1,whistle:i==2?1:0});
-});
-window.done=true;
+import { PALETTE as C } from "../www/src/art/palette.js";
+const q = new URLSearchParams(location.search);
+document.body.style.background = C.silver;
+const W = 1600, H = 1560, BAND = H / 2;
+const canvas = document.getElementById("c");
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+canvas.width = W * dpr; canvas.height = H * dpr;
+canvas.style.cssText = `display:block;width:${W}px;height:${H}px`;
+const ctx = canvas.getContext("2d");
+ctx.scale(dpr, dpr);
+
+const scale = +(q.get("scale") || 1.4);
+const t = +(q.get("t") || 0.4);
+const halo = q.get("halo") === "0" ? false : undefined;
+const PI = Math.PI;
+const AIR = new Set(["jump", "fall", "swing", "dive", "caught"]);
+// The hook of a swing is given the way the game gives it: its offset from
+// his feet in screen pixels. On a short rope it is down by his cap, and he
+// pulls his knees up as he passes under it.
+const POSES = [
+  ["run: contact", "run", { gait: PI * 0.5 }],
+  ["run: passing", "run", { gait: PI }],
+  ["run: in the air", "run", { gait: PI * 1.36 }],
+  ["jump", "jump", {}],
+  ["fall", "fall", {}],
+  ["swing", "swing", { reach: { dx: 26 * scale, dy: -204 * scale } }],
+  ["swing: short rope", "swing", { reach: { dx: 7 * scale, dy: -166 * scale } }],
+  ["dive", "dive", {}],
+  ["dance", "dance", { t: 0.3 }],
+  ["hurt", "hurt", {}],
+  ["caught", "caught", { t: 0.06 }],
+  ["stand", "stand", {}],
+  ["whistle", "run", { gait: PI * 1.6, whistle: 1 }],
+  ["dash", "run", { gait: PI * 0.7, dash: true, speed: 600 }],
+  ["slide", "slide", {}],
+];
+
+function sheet() {
+  const COLS = 8;
+  const bands = [[C.silver, C.ink, C.ash], [C.charcoal, C.silver, C.slate]];
+  bands.forEach(([bg, text, line], b) => {
+    const top = b * BAND;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, top, W, BAND);
+    let cell = 0;
+    for (const [label, pose, opts] of POSES) {
+      const span = pose === "slide" ? 2 : 1;
+      const cw = W / COLS;
+      const x = cw * ((cell % COLS) + span / 2) + (pose === "slide" ? 60 : 8);
+      const y = top + 392 + Math.floor(cell / COLS) * 352;
+      cell += span;
+      ctx.strokeStyle = line;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x - (cw * span) / 2 + 20, y);
+      ctx.lineTo(x + (cw * span) / 2 - 20, y);
+      ctx.stroke();
+      if (opts.reach) {
+        // The hook he hangs from: a ring on a stem.
+        const hx = x + opts.reach.dx;
+        const hy = y - 14 + opts.reach.dy;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 15 * scale, 0, PI * 2);
+        ctx.moveTo(hx, hy - 15 * scale);
+        ctx.lineTo(hx, hy - 15 * scale - 30);
+        ctx.stroke();
+      }
+      drawHero(ctx, { x, y: AIR.has(pose) ? y - 14 : y, pose, t, scale, halo, ...opts });
+      ctx.fillStyle = text;
+      ctx.font = "15px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.fillText(label, x, y + 22);
+    }
+  });
+}
+
+function single(pose) {
+  const zoom = +(q.get("zoom") || 4);
+  const st = { pose, t, halo, scale: zoom, gait: +(q.get("gait") || 0), whistle: +(q.get("whistle") || 0), dash: !!q.get("dash") };
+  if (q.get("speed")) st.speed = +q.get("speed");
+  if (pose === "swing") {
+    // As in the game: the rope runs from the hook to a point 62 above his
+    // feet, at `theta` from straight down.
+    const rope = +(q.get("rope") || 190);
+    const theta = +(q.get("theta") || 0);
+    st.reach = { dx: -Math.sin(theta) * rope * zoom, dy: -(Math.cos(theta) * rope + 62) * zoom };
+  }
+  [[C.silver, C.ash], [C.charcoal, C.slate]].forEach(([bg, line], b) => {
+    const left = (b * W) / 2;
+    ctx.fillStyle = bg;
+    ctx.fillRect(left, 0, W / 2, H);
+    const x = left + W / 4 + (pose === "slide" ? 90 : -20);
+    const y = pose === "slide" ? H * 0.6 : H - 150;
+    if (st.reach) {
+      ctx.strokeStyle = line;
+      ctx.lineWidth = 3 * zoom;
+      ctx.beginPath();
+      ctx.arc(x + st.reach.dx, y + st.reach.dy, 12 * zoom, 0, PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(left + W / 2, y);
+    for (let k = 1; k <= 22; k++) {
+      ctx.moveTo(left + 8, y - k * 10 * zoom);
+      ctx.lineTo(left + 22, y - k * 10 * zoom);
+    }
+    for (const mark of [54, 88]) {
+      ctx.moveTo(left + 8, y - mark * zoom);
+      ctx.lineTo(left + 90, y - mark * zoom);
+    }
+    ctx.stroke();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, 0, W / 2, H);
+    ctx.clip();
+    drawHero(ctx, { x, y, ...st });
+    ctx.restore();
+  });
+}
+
+if (q.get("pose")) single(q.get("pose"));
+else sheet();
+window.done = true;
 </script>

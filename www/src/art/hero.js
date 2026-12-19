@@ -1,447 +1,1001 @@
 // The hero: the 1928 riverboat deckhand mouse, drawn entirely with vector paths.
-// Only the 1928 public-domain design is used: tall pilot's cap, pie-cut eyes,
-// short upturned snout, light shorts and shoes,
-// round ears, bare black hands (no gloves), button shorts, thin tail.
+// Only the 1928 public-domain design is used: tall white pilot's cap, pie-cut
+// eyes, short upturned snout with a big oval nose, round black ears on the
+// back of the head, big bare black hands (no gloves), light two-button
+// shorts, big light shoes, thin tail.
 // All hero drawing stays behind drawHero(ctx, state).
+//
+// Finish ("Ink & Cel"): solid ink masses, paper parts with a 4 px ink outline
+// and ONE crisp shadow shape on the lower right, rubber-hose limbs of uniform
+// width, and a thin paper halo round the whole silhouette so the black body
+// reads on dark backdrops.
+import { CONFIG } from "../config.js";
 import { PALETTE as C } from "./palette.js";
+import { alpha, cel } from "./ink.js";
 
 const TAU = Math.PI * 2;
+const PI = Math.PI;
+
+// Line weights in hero units (pixels at scale 1).
+const OUT = 4;      // outline of the paper parts: face, shorts, shoes, cap
+const DETAIL = 2.6; // interior lines: mouth, buttons, cuffs
+const LEG = 6.5;
+const ARM = 6;
+const TAIL = 3.5;
+const HALO = 2.5;   // paper rim outside the silhouette
+
+// Ground covered by one step (half a run cycle), in hero units: a foot
+// lands every HERO_STRIDE * scale pixels he runs.
+export const HERO_STRIDE = 70;
+
+// Run-cycle angle of a state: PI per step, a foot lands at PI / 2 (mod PI).
+// The game's `phase` grows by CONFIG.strideRate radians for every pixel he
+// runs, so it is really a distance. The gait is geared to that distance, so
+// one step always covers HERO_STRIDE and the planted foot stays put on the
+// ground whatever the stride rate, the run speed or the hero's scale.
+function gaitOf(s) {
+  if (s.gait !== undefined) return s.gait;
+  const perPixel = CONFIG.strideRate > 0 ? CONFIG.strideRate : PI / HERO_STRIDE;
+  return (((s.phase ?? 0) / perPixel) * PI) / (HERO_STRIDE * (s.scale ?? 1));
+}
 
 /**
  * state = {
  *   x, y        feet position in screen space
- *   pose        "run" | "jump" | "fall" | "dance" | "hurt" | "caught" | "stand"
+ *   pose        "run" | "jump" | "fall" | "swing" | "hurt" | "dance" |
+ *               "caught" | "stand" | "slide" | "dive"
+ *               (anything else is drawn as "run")
  *   t           time in seconds (for idle motion)
- *   phase       run cycle phase in radians
+ *   phase       how far he has run, as the game counts it:
+ *               CONFIG.strideRate radians per pixel
+ *   gait        optional run-cycle angle (PI per step) that overrides the
+ *               one worked out from `phase`; for previews
  *   squash      vertical scale (>1 stretch, <1 squash)
  *   whistle     0..1, puckered whistle mouth while > 0
  *   scale       overall scale
  *   beat        0..1 pulse on the music beat
+ *   shadow      false: no ground shadow
+ *   reach       { dx, dy }: the hook both hands hold ("swing"), as an
+ *               offset from his feet in the same units as x and y
+ *   halo        false: no paper rim
+ *   speed       optional run speed in px/s: more lean the faster he goes
+ *   dash        optional, true during the washboard dash: legs become a
+ *               spinning wheel
  * }
  */
 export function drawHero(ctx, s) {
+  if (ctx.globalAlpha < 0.99 && drawFaded(ctx, s)) return;
+  paint(ctx, s);
+}
+
+function paint(ctx, s) {
   const scale = s.scale ?? 1;
-  const sq = s.squash ?? 1;
-  const pose = s.pose ?? "run";
-  const t = s.t ?? 0;
-  const ph = s.phase ?? 0;
-  const rig = buildRig(pose, ph, t, s.beat ?? 0);
+  const pose = Object.prototype.hasOwnProperty.call(POSES, s.pose) ? s.pose : "run";
+  const rig = finish(POSES[pose](s, s.t ?? 0, gaitOf(s), s.beat ?? 0));
+  const sq = (s.squash ?? 1) * rig.sq;
+  const sx = scale / Math.sqrt(sq);
+  const sy = scale * sq;
   if (s.reach) {
-    // Rubber-hose arm stretched all the way up to the hook (reach is the
-    // hook's offset from the feet in world units).
-    const sx = scale / Math.sqrt(sq);
-    const sy = scale * sq;
-    const hx = s.reach.dx / sx;
-    const hy = s.reach.dy / sy + 12;
-    rig.handF = { x: hx, y: hy };
+    // Rubber-hose arms stretched all the way up to the hook.
+    const hook = hookAt(s, sq);
+    rig.handF = hook;
     rig.elbowF = { x: -6, y: 0 };
-    rig.handB = { x: hx - 10, y: hy + 6 };
+    rig.handB = { x: hook.x - 10, y: hook.y + 6 };
     rig.elbowB = { x: -10, y: 0 };
   }
 
   ctx.save();
   ctx.translate(s.x, s.y);
-  ctx.scale(scale / Math.sqrt(sq), scale * sq);
+  ctx.scale(sx, sy);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
-  // Ground shadow while near the floor.
-  if (s.shadow !== false && (pose === "run" || pose === "stand" || pose === "dance")) {
-    ctx.fillStyle = C.charcoal;
-    ctx.globalAlpha = 0.25;
+  // Ground shadow while he is on the floor.
+  const floor = pose === "run" || pose === "stand" || pose === "dance" || pose === "slide";
+  if (s.shadow !== false && (floor || (s.shadow === true && (pose === "hurt" || pose === "caught")))) {
+    ctx.fillStyle = alpha(C.ink, 0.24);
     ctx.beginPath();
-    ctx.ellipse(2, 1, 24, 4, 0, 0, TAU);
+    ctx.ellipse(rig.shadowX, 1.5, rig.shadowW, 4.5, 0, 0, TAU);
     ctx.fill();
-    ctx.globalAlpha = 1;
   }
 
-  // Longer legs: everything above the hips is lifted by LEG.
-  const LEG = 12;
-  const up = (fn) => {
-    ctx.save();
-    ctx.translate(0, -LEG);
-    fn();
-    ctx.restore();
-  };
-  const hipF = { x: rig.hipF.x, y: rig.hipF.y - LEG };
-  const hipB = { x: rig.hipB.x, y: rig.hipB.y - LEG };
-
-  // Back limbs first.
-  drawLeg(ctx, hipB, rig.footB, rig.kneeB);
-  up(() => {
-    drawArm(ctx, rig.shoulderB, rig.handB, rig.elbowB);
-    drawTail(ctx, rig, t);
-    ctx.save();
-    ctx.translate(0, rig.bodyY);
-    ctx.rotate(rig.lean);
-    drawBody(ctx);
-    ctx.restore();
-  });
-
-  drawLeg(ctx, hipF, rig.footF, rig.kneeF);
-
-  // A raised front arm tucks behind the head so it never covers the face.
-  const armUp = rig.handF.y < rig.shoulderF.y - 20;
-  up(() => {
-    if (armUp) drawArm(ctx, rig.shoulderF, rig.handF, rig.elbowF);
-    ctx.save();
-    ctx.translate(rig.head.x, rig.head.y);
-    ctx.rotate(rig.headTilt);
-    drawHead(ctx, s, pose, t);
-    ctx.restore();
-    if (!armUp) drawArm(ctx, rig.shoulderF, rig.handF, rig.elbowF);
-  });
-
+  // Two passes over the same figure: first every part as a widened paper
+  // stroke (the halo), then the figure itself on top. No offscreen canvas.
+  rig.rim = s.halo ?? ctx.globalAlpha > 0.99;
+  if (rig.rim) {
+    ctx.strokeStyle = C.paper;
+    figure(ctx, rig, s, true);
+  }
+  figure(ctx, rig, s, false);
   ctx.restore();
+}
+
+// The hook both hands hold, in hero units from his feet. `reach` is its
+// offset in world units; `sq` is the squash he is drawn with.
+function hookAt(s, sq) {
+  const scale = s.scale ?? 1;
+  return { x: (s.reach.dx * Math.sqrt(sq)) / scale, y: s.reach.dy / (scale * sq) };
+}
+
+// Translucent draws (the film ghost, fades): the figure is painted opaque
+// into one reusable scratch canvas and stamped through the context's alpha,
+// so that overlapping parts do not show through each other. Returns false
+// when it cannot be done this way (the caller then paints directly).
+let scratch = null;
+function drawFaded(ctx, s) {
+  if (typeof document === "undefined" || !ctx.getTransform) return false;
+  const m = ctx.getTransform();
+  if (m.b || m.c || !(m.a > 0) || !(m.d > 0)) return false;
+  // Room round the feet in world units, with slack for squash and stretch.
+  const sc = s.scale ?? 1;
+  let left = 205 * sc;
+  let right = 110 * sc;
+  let up = 280 * sc;
+  const down = 34 * sc;
+  if (s.reach) {
+    left = Math.max(left, 40 * sc - s.reach.dx);
+    right = Math.max(right, 40 * sc + s.reach.dx);
+    up = Math.max(up, 40 * sc - s.reach.dy);
+  }
+  const w = Math.ceil((left + right) * m.a) + 2;
+  const h = Math.ceil((up + down) * m.d) + 2;
+  if (w > 2048 || h > 2048) return false;
+  if (!scratch) scratch = document.createElement("canvas");
+  if (scratch.width < w || scratch.height < h) {
+    scratch.width = Math.max(scratch.width, w);
+    scratch.height = Math.max(scratch.height, h);
+  }
+  // Where his feet are on the screen, and a whole-pixel place for the stamp.
+  const fx = m.a * s.x + m.e;
+  const fy = m.d * s.y + m.f;
+  const x0 = Math.floor(fx - left * m.a);
+  const y0 = Math.floor(fy - up * m.d);
+  const g = scratch.getContext("2d");
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.setTransform(m.a, 0, 0, m.d, fx - x0, fy - y0);
+  paint(g, { ...s, x: 0, y: 0 });
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(scratch, 0, 0, w, h, x0, y0, w, h);
+  ctx.restore();
+  return true;
 }
 
 // ---------------------------------------------------------------- rig
 
-function buildRig(pose, ph, t, beat) {
-  const r = {
-    bodyY: 0,
-    lean: 0.08,
-    headTilt: 0,
-    head: { x: 6, y: -108 },
-    hipF: { x: 4, y: -36 },
-    hipB: { x: -4, y: -36 },
-    shoulderF: { x: 5, y: -74 },
-    shoulderB: { x: -5, y: -74 },
+// A pose is a function (state, t, gait, beat) -> rig. Everything is in the
+// feet frame: origin on the ground under him, x forward, y down.
+//   px, py, lean    pelvis position and torso rotation about it
+//   sq              the pose's own squash (multiplies state.squash)
+//   head, tilt      head centre (default: on top of the torso) and rotation
+//   foot*           { x, y, a }: sole point under the ankle and shoe pitch
+//                   (a > 0 points the toe down)
+//   knee*, elbow*   how far the hose bows away from the straight line
+//   hand*           hand positions
+function rigBase() {
+  return {
+    px: 0, py: -48, lean: 0.08, sq: 1, stretch: 1,
+    head: null, tilt: 0,
+    capAt: CAP_AT, capUp: 0, capTilt: 0, capSq: 1,
+    earA: EAR_A, earB: EAR_B,
+    footF: { x: 10, y: 0, a: 0 }, footB: { x: -8, y: 0, a: 0 },
+    kneeF: { x: 0, y: 0 }, kneeB: { x: 0, y: 0 },
+    handF: { x: 20, y: -54 }, handB: { x: -18, y: -54 },
+    elbowF: { x: 6, y: 2 }, elbowB: { x: -6, y: 2 },
+    tailAng: 0.25, tailLen: 44, tailWave: 0, tailCurl: 1,
+    face: "grin",
+    wheel: 0,         // 1: the legs are a spinning wheel, turned to `spin`
+    spin: 0,
+    bill: true,       // false hides the cap's visor
+    capHand: false,   // the far hand is drawn last, on top of the cap
+    handsOver: false, // both hands are drawn last, on top of the head and cap
+    rim: true,        // set by paint: the paper halo is on
+    shadowX: 2, shadowW: 27,
   };
+}
 
-  if (pose === "run") {
-    const bob = -Math.abs(Math.sin(ph)) * 5;
-    r.bodyY = bob;
-    r.lean = 0.12;
-    r.headTilt = 0.06 + Math.sin(ph * 2) * 0.03;
-    // Each foot plants and slides back while it's on the ground (cos < 0),
-    // then lifts and swings forward (cos > 0). Knees bow forward, never back.
-    const leg = (a) => {
-      const lift = Math.max(0, Math.cos(a));
-      return { x: Math.sin(a) * 20 + 3, y: -lift * 16 };
-    };
-    const knee = (a) => ({ x: 6 + Math.max(0, Math.cos(a)) * 7, y: -2 });
-    r.footF = leg(ph);
-    r.footB = leg(ph + Math.PI);
-    r.kneeF = knee(ph);
-    r.kneeB = knee(ph + Math.PI);
-    // Arms swing opposite to legs, bending like hoses.
-    r.handF = { x: 4 - Math.sin(ph) * 26, y: -46 - Math.cos(ph) * 6 + bob };
-    r.handB = { x: -4 + Math.sin(ph) * 24, y: -48 + Math.cos(ph) * 6 + bob };
-    r.elbowF = { x: Math.sin(ph) * 10, y: 6 };
-    r.elbowB = { x: -Math.sin(ph) * 10, y: 6 };
-  } else if (pose === "jump") {
-    r.lean = 0.05;
-    r.headTilt = -0.12;
-    r.footF = { x: 18, y: -18 };
-    r.kneeF = { x: 10, y: -14 };
-    r.footB = { x: -20, y: -2 };
-    r.kneeB = { x: -6, y: 8 };
-    r.handF = { x: 40, y: -56 };
-    r.elbowF = { x: 2, y: -10 };
-    r.handB = { x: -32, y: -96 };
-    r.elbowB = { x: 8, y: 4 };
-  } else if (pose === "fall") {
-    const w = Math.sin(t * 22) * 4;
-    r.lean = -0.04;
-    r.headTilt = 0.1;
-    r.footF = { x: 12, y: 4 + w };
-    r.kneeF = { x: 8, y: 0 };
-    r.footB = { x: -12, y: 2 - w };
-    r.kneeB = { x: -8, y: 0 };
-    r.handF = { x: 34, y: -124 + w };
-    r.elbowF = { x: 10, y: 2 };
-    r.handB = { x: -30, y: -118 - w };
-    r.elbowB = { x: -10, y: 2 };
-  } else if (pose === "swing") {
-    // Hanging from a hook: legs trail behind, body stretched.
-    const w = Math.sin(t * 10) * 3;
-    r.lean = -0.05;
-    r.headTilt = -0.18;
-    r.footF = { x: -6, y: 2 + w };
-    r.kneeF = { x: -6, y: 0 };
-    r.footB = { x: -22, y: -4 - w };
-    r.kneeB = { x: -6, y: 0 };
-    r.handF = { x: 20, y: -120 };
-    r.elbowF = { x: 0, y: 0 };
-    r.handB = { x: 4, y: -118 };
-    r.elbowB = { x: -6, y: 0 };
-  } else if (pose === "dance") {
-    const k = Math.sin(t * Math.PI * 2); // one cycle per second at 120 bpm half-time
-    const hop = -Math.max(0, Math.sin(t * Math.PI * 4)) * 8 - beat * 3;
-    r.bodyY = hop;
-    r.lean = k * 0.1;
-    r.headTilt = k * 0.12;
-    r.hipF.y += hop;
-    r.hipB.y += hop;
-    r.footF = k > 0 ? { x: 24, y: -20 + hop * 0.5 } : { x: 8, y: 0 };
-    r.footB = k > 0 ? { x: -8, y: 0 } : { x: -24, y: -20 + hop * 0.5 };
-    r.kneeF = { x: 6, y: -6 };
-    r.kneeB = { x: -6, y: -6 };
-    r.handF = { x: 46, y: -120 + hop - k * 8 };
-    r.elbowF = { x: 10, y: 6 };
-    r.handB = { x: -32, y: -112 + hop + k * 8 };
-    r.elbowB = { x: -10, y: 6 };
-  } else if (pose === "hurt") {
-    const w = Math.sin(t * 30) * 3;
-    r.lean = -0.25;
-    r.headTilt = -0.25;
-    r.footF = { x: 18, y: -10 };
-    r.kneeF = { x: 4, y: 6 };
-    r.footB = { x: -6, y: 2 };
-    r.kneeB = { x: -10, y: 0 };
-    r.handF = { x: 40, y: -62 + w };
-    r.elbowF = { x: -2, y: -8 };
-    r.handB = { x: -26, y: -86 - w };
-    r.elbowB = { x: 4, y: -6 };
-  } else if (pose === "caught") {
-    const w = Math.sin(t * 26);
-    r.lean = 0.0;
-    r.headTilt = -0.15;
-    r.footF = { x: 10 + w * 10, y: -6 - Math.abs(w) * 6 };
-    r.kneeF = { x: 8, y: 0 };
-    r.footB = { x: -10 - w * 10, y: -6 - Math.abs(w) * 6 };
-    r.kneeB = { x: -8, y: 0 };
-    r.handF = { x: 44, y: -128 + w * 4 };
-    r.elbowF = { x: 12, y: 4 };
-    r.handB = { x: -32, y: -126 - w * 4 };
-    r.elbowB = { x: -12, y: 4 };
-  } else {
-    // stand
-    const breathe = Math.sin(t * 3) * 1.5;
-    r.bodyY = breathe;
-    r.footF = { x: 10, y: 0 };
-    r.kneeF = { x: 0, y: 0 };
-    r.footB = { x: -8, y: 0 };
-    r.kneeB = { x: 0, y: 0 };
-    r.handF = { x: 18, y: -42 + breathe };
-    r.elbowF = { x: 6, y: 2 };
-    r.handB = { x: -16, y: -42 + breathe };
-    r.elbowB = { x: -6, y: 2 };
-  }
+const EAR_A = { x: -25, y: -9 };  // at the back of the head
+const EAR_B = { x: -6, y: -31 };  // on top, behind the cap
+const CAP_AT = { x: -4, y: -23 }; // where the cap sits on the head
 
-  r.hipF = { x: r.hipF.x, y: r.hipF.y + (pose === "dance" ? 0 : r.bodyY) };
-  r.hipB = { x: r.hipB.x, y: r.hipB.y + (pose === "dance" ? 0 : r.bodyY) };
-  const sh = Math.sin(r.lean) * 36;
-  r.shoulderF = { x: r.shoulderF.x + sh, y: r.shoulderF.y + r.bodyY };
-  r.shoulderB = { x: r.shoulderB.x + sh, y: r.shoulderB.y + r.bodyY };
-  r.head = { x: r.head.x + Math.sin(r.lean) * 62, y: r.head.y + r.bodyY };
+// Joints that hang off the pelvis. Worked out once: a pose that needs them
+// calls this itself and may then move them.
+function finish(r) {
+  if (r.shF) return r;
+  const c = Math.cos(r.lean);
+  const s = Math.sin(r.lean);
+  const at = (x, y) => ({ x: r.px + x * c - y * s, y: r.py + x * s + y * c });
+  r.shF = at(5, -38 * r.stretch);
+  r.shB = at(-5, -38 * r.stretch);
+  r.hipF = at(8, -5);
+  r.hipB = at(-6, -5);
+  r.tailRoot = at(-22, -9);
+  if (!r.head) r.head = at(6, -72 * r.stretch);
   return r;
 }
 
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const ease = (v) => v * v * (3 - 2 * v);
+
+// Eased curve through [u, value] keys.
+function keyed(keys, u) {
+  for (let i = 1; i < keys.length; i++) {
+    if (u <= keys[i][0]) {
+      const [u0, v0] = keys[i - 1];
+      const [u1, v1] = keys[i];
+      return v0 + (v1 - v0) * ease((u - u0) / (u1 - u0));
+    }
+  }
+  return keys[keys.length - 1][1];
+}
+
+// The run is a bounding gait: each foot is planted for STANCE of its
+// two-unit cycle (36% of the time), so he is in the air between steps.
+const STANCE = 0.72;
+// Shoe pitch through one cycle of a running foot (u 0..STANCE planted, then
+// in the air): heel strike with the toe up, flat, heel peels off, the foot
+// kicks up behind, then swings through to the next heel strike.
+const RUN_PITCH = [[0, -0.36], [0.14, 0], [0.42, 0], [STANCE, 0.62], [1.04, 0.95], [1.5, 0.28], [1.82, -0.42], [2, -0.36]];
+const SHOE_TOE = 25; // sole length ahead of the foot point
+const SHOE_HEEL = 8; // and behind it
+const LEG_LEN = 37;  // hip to ankle, standing
+const ARM_LEN = 40;  // shoulder to wrist along a bent arm
+const SWING_TUCK = 24; // how far he can sink by pulling his knees up on a hook
+
+// One running foot at cycle angle `a`. It lands at a = PI/2 and travels
+// back along the ground at exactly HERO_STRIDE per PI (so it stays planted
+// while the world scrolls), then lifts and swings forward.
+function runFoot(a, x0) {
+  let u = ((a - PI / 2) / PI) % 2;
+  if (u < 0) u += 2;
+  const half = (HERO_STRIDE * STANCE) / 2;
+  const pitch = keyed(RUN_PITCH, u);
+  // Lift the foot point so the lowest corner of the pitched sole is the
+  // part that touches down.
+  const rock = Math.max(SHOE_TOE * Math.sin(pitch), -SHOE_HEEL * Math.sin(pitch), 0);
+  // ...and shift it so the toe does not creep back as the heel peels off.
+  x0 += SHOE_TOE * (1 - Math.cos(Math.max(0, pitch)));
+  if (u < STANCE) return { x: x0 + half - HERO_STRIDE * u, y: -rock, a: pitch };
+  const air = 2 - STANCE;
+  const v = (u - STANCE) / air;
+  const v2 = v * v;
+  const v3 = v2 * v;
+  // Hermite swing whose speed matches the planted foot at both ends.
+  const m = -HERO_STRIDE * air;
+  const x = x0 + half * (-4 * v3 + 6 * v2 - 1) + m * (2 * v3 - 3 * v2 + v);
+  return { x, y: -rock - 15 * Math.sin(PI * Math.pow(v, 0.85)), a: pitch };
+}
+
+// Knee of a leg that must keep its length: the further the ankle comes in
+// toward the hip, the more the hose bows out, forward and a little down.
+function knee(hip, foot) {
+  const ax = foot.x + Math.sin(foot.a) * 17 - hip.x;
+  const ay = foot.y - Math.cos(foot.a) * 17 - hip.y;
+  const d = Math.hypot(ax, ay) || 1;
+  const bow = 2.5 + Math.sqrt(Math.max(0, 3 * (LEG_LEN * LEG_LEN - d * d))) / 2;
+  // The side of the leg that faces forward.
+  let nx = ay / d;
+  let ny = -ax / d;
+  if (nx + ny * 0.3 < 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  return { x: nx * bow, y: ny * bow };
+}
+
+// Elbow of a bent arm that must keep its length: the closer the hand comes
+// to the shoulder, the further the hose bows out behind the line between
+// them. A stretched arm still sags a little, like a hose.
+function elbow(sh, hand) {
+  const ax = hand.x - sh.x;
+  const ay = hand.y - sh.y;
+  const d = Math.hypot(ax, ay) || 1;
+  const bow = Math.max(4, Math.sqrt(Math.max(0, ARM_LEN * ARM_LEN - d * d)));
+  const side = ay > 0 ? -1 : 1; // the perpendicular that points backward
+  return { x: (side * ay * bow) / d, y: (-side * ax * bow) / d };
+}
+
+// A near arm thrown up comes out from behind the head through the gap
+// between the cap's visor and the nose; anywhere else it seems to grow out
+// of one of them. Puts the hand `out` beyond that gap, the forearm turned a
+// little more upright, and bows the hose so it passes through the gap
+// (call after finish).
+const BROW_GAP = { x: 32, y: -24 }; // in head space
+function armUp(r, out, turn = -0.3) {
+  const c = Math.cos(r.tilt);
+  const s = Math.sin(r.tilt);
+  const gx = r.head.x + BROW_GAP.x * c - BROW_GAP.y * s;
+  const gy = r.head.y + BROW_GAP.x * s + BROW_GAP.y * c;
+  const dx = gx - r.shF.x;
+  const dy = gy - r.shF.y;
+  const d = Math.hypot(dx, dy) || 1;
+  const ct = Math.cos(turn);
+  const st = Math.sin(turn);
+  const hx = gx + ((dx * ct - dy * st) / d) * out;
+  const hy = gy + ((dx * st + dy * ct) / d) * out;
+  // Control point of the curve from the shoulder to the hand that goes
+  // through the gap, as an offset from the middle of that line.
+  const u = d / (d + out);
+  const k = 2 * u * (1 - u);
+  r.handF = { x: hx, y: hy };
+  r.elbowF = {
+    x: (gx - (1 - u) * (1 - u) * r.shF.x - u * u * hx) / k - (r.shF.x + hx) / 2,
+    y: (gy - (1 - u) * (1 - u) * r.shF.y - u * u * hy) / k - (r.shF.y + hy) / 2,
+  };
+}
+
+const POSES = {
+  run(s, t, ph) {
+    const r = rigBase();
+    const fast = clamp01(((s.speed ?? 320) - 320) / 240);
+    const dash = s.dash ? 1 : 0;
+    const w = 2 * ph - PI; // 0 at each footfall, TAU a step
+    // Lowest in the middle of each step, highest in the air between steps.
+    // In the dash the body rides low and level over the whirling legs.
+    const bob = (dash ? 1 : 4.5) * Math.cos(w - 0.72 * PI);
+    // Squash as the weight comes down, stretch into the air.
+    r.sq = dash ? 1 : 1 - 0.055 * Math.cos(w - 0.5 * PI);
+    r.px = 3 + 3 * dash;
+    r.py = -47 + 5 * dash + bob;
+    r.lean = 0.22 + 0.06 * fast + 0.12 * dash + 0.035 * Math.sin(w - 0.3 * PI);
+    r.tilt = 0.02 + 0.045 * Math.cos(w - 0.9 * PI) - 0.05 * dash;
+    r.capUp = 2.2 * Math.max(0, Math.cos(w - 0.1 * PI));
+    r.capTilt = -0.035 * Math.cos(w - 0.1 * PI) - 0.1 * dash;
+    finish(r);
+
+    // Undo the squash across, so planted feet stay put.
+    const k = Math.sqrt(r.sq * (s.squash ?? 1));
+    r.footF = runFoot(ph, -2);
+    r.footB = runFoot(ph + PI, -2);
+    r.footF.x *= k;
+    r.footB.x *= k;
+    r.kneeF = knee(r.hipF, r.footF);
+    r.kneeB = knee(r.hipB, r.footB);
+    r.wheel = dash;
+    r.spin = ph * 0.45;
+
+    // Arms pump opposite to the legs: one fist swings out in front of the
+    // belly at arm's length while the other tucks up behind the back. They
+    // snap from one end to the other, passing behind the body, and stay
+    // clear of the silhouette at both ends. Both arms hang from the middle
+    // of the chest (the body hides the shoulders), so the two steps of the
+    // cycle look alike.
+    const chest = { x: (r.shF.x + r.shB.x) / 2, y: (r.shF.y + r.shB.y) / 2 };
+    r.shF = r.shB = chest;
+    const pump = (v) => {
+      const a = Math.sign(v) * Math.pow(Math.abs(v), 0.6);
+      const hand = {
+        x: chest.x + 2 + (a > 0 ? 42 : 36) * a,
+        y: chest.y + 5 + 9 * Math.max(0, a) - 3 * Math.max(0, -a) + bob * 0.4,
+      };
+      return { hand, elbow: elbow(chest, hand) };
+    };
+    // In the dash the legs do the work: the arms hold a sprinter's pose
+    // and just shiver.
+    const swing = dash ? 1 : -Math.sin(ph);
+    const aF = pump(swing);
+    const aB = pump(-swing);
+    r.handF = aF.hand;
+    r.elbowF = aF.elbow;
+    r.handB = aB.hand;
+    r.elbowB = aB.elbow;
+    if (dash) {
+      const j = 2.5 * Math.sin(2 * ph);
+      r.handF.y += j;
+      r.handB.y -= j;
+    }
+
+    r.tailAng = 0.34 - 0.1 * fast + 0.12 * Math.cos(w - 1.25 * PI);
+    r.tailLen = 46;
+    r.tailWave = 0.09 * Math.cos(w - 1.6 * PI);
+    r.shadowX = 0;
+    r.shadowW = 28 + 3.5 * Math.cos(w - 0.72 * PI);
+    return r;
+  },
+
+  jump() {
+    const r = rigBase();
+    r.lean = 0.1;
+    r.tilt = -0.14;
+    r.footF = { x: 22, y: -22, a: -0.3 };
+    r.kneeF = { x: 12, y: -12 };
+    r.footB = { x: -24, y: -5, a: 0.75 };
+    r.kneeB = { x: -3, y: 7 };
+    r.handF = { x: 44, y: -72 };
+    r.elbowF = { x: 0, y: -10 };
+    r.handB = { x: -42, y: -104 };
+    r.elbowB = { x: 8, y: 4 };
+    r.tailAng = -0.25;
+    r.tailLen = 46;
+    r.capUp = 1;
+    return r;
+  },
+
+  fall(s, t) {
+    const r = rigBase();
+    const w = Math.sin(t * 22);
+    r.lean = -0.05;
+    r.tilt = 0.12;
+    r.footF = { x: 15, y: 2 + w * 4, a: 0.3 + w * 0.12 };
+    r.kneeF = { x: 8, y: 0 };
+    r.footB = { x: -15, y: 0 - w * 4, a: 0.45 - w * 0.12 };
+    r.kneeB = { x: -8, y: 0 };
+    finish(r);
+    armUp(r, 36 + w * 4);
+    r.handB = { x: -57, y: -128 - w * 4 };
+    r.elbowB = { x: -10, y: 8 };
+    r.tailAng = 1.25;
+    r.tailLen = 44;
+    r.tailWave = 0.12 * w;
+    r.capUp = 3 + w;
+    r.capTilt = -0.05;
+    return r;
+  },
+
+  // Hanging from a hook by both hands: the body leans along the line to the
+  // hook like a pendulum bob, legs trailing behind. On a short rope the hook
+  // is down among his head and cap: as he passes under it he pulls his knees
+  // up and hangs lower, so the cap stays below his hands.
+  swing(s, t) {
+    const r = rigBase();
+    const w = Math.sin(t * 10);
+    // The hook from his feet. Without `reach`, as for the film ghost, it is
+    // where a hook usually is.
+    const hook = s.reach ? hookAt(s, s.squash ?? 1) : { x: 24, y: -216 };
+    const up = -hook.y;
+    const over = clamp01(1 - (Math.abs(hook.x) - 20) / 45); // 1: right above him
+    const tuck = Math.min(SWING_TUCK, Math.max(0, 202 - up)) * over;
+    const k = tuck / SWING_TUCK;
+    // He does not lean into a hook that is close in front of his face.
+    const near = clamp01((150 - Math.hypot(hook.x, up - 86)) / 50) * clamp01(hook.x / 40);
+    const rope = 0.55 * Math.max(-1, Math.min(1, Math.atan2(hook.x, up))) * (1 - 0.75 * near);
+    r.py = -48 + tuck;
+    r.lean = -0.06 + rope;
+    r.tilt = -0.2 + rope * 0.8 + 0.3 * near;
+    finish(r);
+
+    // Feet swing round the pelvis with the lean, and come up under him in
+    // the tuck.
+    const c = Math.cos(rope);
+    const sn = Math.sin(rope);
+    const hang = (x, y, a) => {
+      const dx = x - r.px;
+      const dy = y - r.py;
+      return { x: r.px + dx * c - dy * sn, y: r.py + dx * sn + dy * c, a: a + rope };
+    };
+    const bend = (hip, foot) => {
+      const kn = knee(hip, foot);
+      return { x: -5 + (kn.x + 5) * k, y: kn.y * k };
+    };
+    r.footF = hang(-4 + 12 * k, w * 3 - 4 * k, 0.5 - 0.3 * k);
+    r.kneeF = bend(r.hipF, r.footF);
+    r.footB = hang(-24 + 14 * k, -6 - w * 3 - 2 * k, 0.7 - 0.3 * k);
+    r.kneeB = bend(r.hipB, r.footB);
+    // Both arms straight up, both hands on the hook.
+    r.handF = hook;
+    r.elbowF = { x: -6, y: 0 };
+    r.handB = { x: hook.x - 10, y: hook.y + 6 };
+    r.elbowB = { x: -10, y: 0 };
+    r.handsOver = true;
+    r.tailAng = 0.9 + rope;
+    r.tailWave = 0.1 * w;
+    return r;
+  },
+
+  dance(s, t, ph, beat) {
+    const r = rigBase();
+    const k = Math.sin(t * TAU); // one cycle per second at 120 bpm half-time
+    const hop = -Math.max(0, Math.sin(t * TAU * 2)) * 8 - beat * 3;
+    r.py = -48 + hop;
+    r.lean = k * 0.1;
+    r.tilt = k * 0.12;
+    r.footF = k > 0 ? { x: 26, y: -20 + hop * 0.5, a: -0.35 } : { x: 9, y: 0, a: 0 };
+    r.footB = k > 0 ? { x: -9, y: 0, a: 0 } : { x: -27, y: -20 + hop * 0.5, a: 0.5 };
+    r.kneeF = { x: 6, y: -6 };
+    r.kneeB = { x: -6, y: -6 };
+    finish(r);
+    armUp(r, 32 + k * 6);
+    r.handB = { x: -58, y: -132 + hop + k * 8 };
+    r.elbowB = { x: -10, y: 8 };
+    r.tailAng = 0.3 + k * 0.2;
+    r.tailWave = 0.1 * Math.sin(t * TAU * 2);
+    r.capUp = Math.max(0, -hop) * 0.25;
+    r.shadowW = 27 + hop * 0.5;
+    return r;
+  },
+
+  hurt(s, t) {
+    const r = rigBase();
+    const w = Math.sin(t * 30) * 3;
+    r.lean = -0.25;
+    r.tilt = -0.25;
+    r.footF = { x: 20, y: -12, a: -0.5 };
+    r.kneeF = { x: 4, y: 6 };
+    r.footB = { x: -8, y: 0, a: 0.1 };
+    r.kneeB = { x: -9, y: 0 };
+    r.handF = { x: 42, y: -74 + w };
+    r.elbowF = { x: -2, y: -8 };
+    r.handB = { x: -54, y: -86 - w };
+    r.elbowB = { x: 0, y: 6 };
+    r.tailAng = -0.3;
+    r.tailWave = 0.04 * w;
+    r.capUp = 7;
+    r.capTilt = -0.22;
+    r.face = "shock";
+    return r;
+  },
+
+  caught(s, t) {
+    const r = rigBase();
+    const w = Math.sin(t * 26);
+    r.lean = 0;
+    r.tilt = -0.15;
+    r.footF = { x: 12 + w * 11, y: -7 - Math.abs(w) * 6, a: -0.25 * w };
+    r.kneeF = { x: 8, y: 0 };
+    r.footB = { x: -12 - w * 11, y: -7 - Math.abs(w) * 6, a: 0.25 * w + 0.2 };
+    r.kneeB = { x: -8, y: 0 };
+    finish(r);
+    armUp(r, 34 + w * 4);
+    r.handB = { x: -57, y: -136 - w * 4 };
+    r.elbowB = { x: -12, y: 6 };
+    r.tailAng = 0.6;
+    r.tailWave = 0.14 * w;
+    r.capUp = 5 + w;
+    r.capTilt = -0.12;
+    r.face = "shock";
+    return r;
+  },
+
+  stand(s, t) {
+    const r = rigBase();
+    const breathe = Math.sin(t * 3) * 1.5;
+    r.py = -48 + breathe;
+    r.footF = { x: 11, y: 0, a: 0 };
+    r.footB = { x: -9, y: 0, a: 0 };
+    // Ready stance: one fist up in front, the other behind his back.
+    finish(r);
+    r.handF = { x: r.shF.x + 33, y: r.shF.y + 7 + breathe * 0.6 };
+    r.elbowF = elbow(r.shF, r.handF);
+    r.handB = { x: r.shB.x - 33, y: r.shB.y + 4 + breathe * 0.6 };
+    r.elbowB = elbow(r.shB, r.handB);
+    r.tailWave = 0.06 * Math.sin(t * 2.2);
+    r.face = "smile";
+    return r;
+  },
+
+  // A low feet-first slide: flat on his back and stretched out, both soles
+  // forward, one hand clamping the cap to the back of his head. It has to
+  // pass under a bar that hangs 54 px above the floor.
+  slide(s, t) {
+    const r = rigBase();
+    const w = Math.sin(t * 34);
+    r.sq = 0.9;
+    r.px = 0;
+    r.py = -28;
+    r.lean = -1.42;
+    r.stretch = 1.3;
+    r.head = { x: -94, y: -30 + w * 0.5 };
+    r.tilt = -0.16;
+    r.earA = { x: -25, y: 8 };
+    r.earB = { x: -21, y: -15 };
+    r.capAt = { x: -19, y: -15 };
+    r.capTilt = -1.18;
+    r.capSq = 0.9;
+    r.bill = false;
+    r.footF = { x: 46, y: -22 + w * 0.6, a: -1.15 };
+    r.kneeF = { x: 0, y: -2 };
+    r.footB = { x: 62, y: -12 - w * 0.6, a: -0.95 };
+    r.kneeB = { x: 0, y: 2 };
+    r.handF = { x: -50, y: -17 };
+    r.elbowF = { x: 4, y: 4 };
+    r.handB = { x: -140, y: -46 + w * 0.5 };
+    r.elbowB = { x: 0, y: 0 };
+    r.capHand = true;
+    r.tailAng = -0.05;
+    r.tailLen = 34;
+    r.tailWave = 0.05 * w;
+    r.tailCurl = 0.25;
+    r.shadowX = -36;
+    r.shadowW = 104;
+    return r;
+  },
+
+  // A feet-first stomp plunge: stretched straight, legs together and
+  // pointed down, arms thrown up, cap lifting off.
+  dive(s, t) {
+    const r = rigBase();
+    const w = Math.sin(t * 40);
+    r.sq = 1.08;
+    r.py = -58;
+    r.lean = -0.03;
+    r.tilt = 0.17;
+    r.footF = { x: 3, y: -13, a: 0.6 };
+    r.kneeF = { x: 1, y: 0 };
+    r.footB = { x: -7, y: -18, a: 0.72 };
+    r.kneeB = { x: -1, y: 0 };
+    finish(r);
+    armUp(r, 30 + w, -0.36);
+    r.handB = { x: -47, y: -172 - w };
+    r.elbowB = { x: -8, y: 8 };
+    r.tailAng = 1.5;
+    r.tailLen = 48;
+    r.tailWave = 0.1 * w;
+    r.tailCurl = 0.5;
+    r.capUp = 10 + w;
+    r.capTilt = -0.16;
+    return r;
+  },
+};
+
 // ---------------------------------------------------------------- parts
 
-// A rubber-hose limb: a smooth quadratic curve bent sideways by `bend`.
-function hose(ctx, a, b, bend, width) {
-  const mx = (a.x + b.x) / 2 + bend.x;
-  const my = (a.y + b.y) / 2 + bend.y;
+// Outlines of the fixed parts, built once on first use.
+let PARTS = null;
+function parts() {
+  if (PARTS) return PARTS;
+  const P = {};
+
+  // Big round shoe. Origin: the sole under the ankle; the toe points +x.
+  const shoe = new Path2D();
+  shoe.moveTo(-8, 0);
+  shoe.bezierCurveTo(-14, 0, -15, -9, -12, -14);
+  shoe.bezierCurveTo(-10, -19, -4, -21, 2, -20);
+  shoe.bezierCurveTo(6, -19, 9, -18, 12, -19);
+  shoe.bezierCurveTo(17, -26, 31, -26, 34, -15);
+  shoe.bezierCurveTo(37, -6, 32, 0, 24, 0);
+  shoe.quadraticCurveTo(8, 1.5, -8, 0);
+  shoe.closePath();
+  P.shoe = shoe;
+  const cuff = new Path2D();
+  cuff.ellipse(-2, -19.5, 7.6, 3.5, -0.08, 0, TAU);
+  P.cuff = cuff;
+
+  // Bare mitten hand. Origin: the wrist; the fingers point +x, thumb up.
+  const hand = new Path2D();
+  hand.ellipse(5.5, 0, 11.5, 9.4, 0, 0, TAU);
+  hand.moveTo(4.8, -8.8);
+  hand.ellipse(0.8, -8.8, 4, 5.8, -0.5, 0, TAU);
+  P.hand = hand;
+
+  // Pear-shaped torso and the shorts. Origin: the pelvis.
+  const torso = new Path2D();
+  torso.moveTo(0, -58);
+  torso.bezierCurveTo(14, -58, 20.5, -40, 20.5, -24);
+  torso.lineTo(-20.5, -24);
+  torso.bezierCurveTo(-20.5, -40, -14, -58, 0, -58);
+  torso.closePath();
+  P.torso = torso;
+  const shorts = new Path2D();
+  shorts.moveTo(-20.5, -27);
+  shorts.bezierCurveTo(-9, -31.5, 10, -31.5, 21.5, -27);
+  shorts.bezierCurveTo(29.5, -17, 28, -3, 20, 1.5);
+  shorts.bezierCurveTo(15, 4.5, 7, 4.5, 1.5, 0.5);
+  shorts.bezierCurveTo(-4, 4.5, -12, 4.5, -17, 1.5);
+  shorts.bezierCurveTo(-26, -3, -29, -17, -20.5, -27);
+  shorts.closePath();
+  P.shorts = shorts;
+  const buttons = new Path2D();
+  for (const [x, y] of [[4.5, -16.5], [16.5, -15.5]]) {
+    buttons.moveTo(x + 4.3, y);
+    buttons.ellipse(x, y, 4.3, 5.5, 0.1, 0, TAU);
+  }
+  P.buttons = buttons;
+
+  // Face mask in 3/4 view. Origin: the centre of the head, a circle of
+  // radius 26; the white face fills its front half and only the snout and
+  // the cheek break the silhouette.
+  const mask = new Path2D();
+  mask.moveTo(2, 24);
+  mask.bezierCurveTo(-6, 21.5, -10, 12, -7, 2);        // back edge of the face
+  mask.bezierCurveTo(-5, -10, 0, -20, 8, -22);         // up over the near eye
+  mask.bezierCurveTo(12, -23, 14, -20, 15, -18);       // dip between the eyes
+  mask.bezierCurveTo(17, -24, 23, -24, 24, -16);       // over the far eye
+  mask.bezierCurveTo(30, -12.5, 36, -12.5, 42, -14.5); // short snout, tilted up
+  mask.bezierCurveTo(50, -16.5, 52, -8.5, 45, -6.5);   // round tip under the nose
+  mask.bezierCurveTo(40, -5.5, 36, -3.5, 34, -1.5);    // underside of the snout
+  mask.bezierCurveTo(30, 9.5, 21.5, 18, 13, 22);       // jaw, following the head circle
+  mask.bezierCurveTo(9, 24, 5, 24, 2, 24);             // chin
+  mask.closePath();
+  P.mask = mask;
+
+  // Pie-cut eyes: tall ovals, set high and close, a wedge sliced out of the
+  // upper front of each.
+  const pie = (cx, cy, rx, ry) => {
+    const p = new Path2D();
+    p.moveTo(cx + 0.6, cy - ry * 0.08);
+    p.ellipse(cx, cy, rx, ry, 0, -0.72, -1.8 + TAU);
+    p.closePath();
+    return p;
+  };
+  P.eyeA = pie(8.8, -9.6, 5, 9.4);
+  P.eyeB = pie(19.6, -10.8, 4.5, 8.9);
+
+  // The big open grin from the 1928 film: deep mouth with a tongue.
+  const grin = new Path2D();
+  grin.moveTo(35, -1);
+  grin.bezierCurveTo(35, 14, 27, 22, 19, 21);
+  grin.bezierCurveTo(13, 20, 11, 14, 11.5, 10);
+  grin.bezierCurveTo(20, 10, 30, 6, 35, -1);
+  grin.closePath();
+  P.grin = grin;
+
+  // Big oval nose on the end of the snout.
+  const nose = new Path2D();
+  nose.ellipse(47, -13, 9, 7, -0.15, 0, TAU);
+  P.nose = nose;
+
+  // Tall white pilot's cap. Origin: the middle of its base.
+  const crown = new Path2D();
+  crown.moveTo(-12, 1);
+  crown.lineTo(-11, -31);
+  crown.bezierCurveTo(-11, -38, -7, -40.5, 0.3, -40.5);
+  crown.bezierCurveTo(7.6, -40.5, 11.6, -38, 11.6, -31);
+  crown.lineTo(12, 1);
+  crown.closePath();
+  P.crown = crown;
+  const band = new Path2D();
+  band.moveTo(-12.2, -7.5);
+  band.quadraticCurveTo(0, -4, 12.2, -7.5);
+  band.lineTo(12.2, 0);
+  band.quadraticCurveTo(0, 5.5, -12.2, 0);
+  band.closePath();
+  P.band = band;
+  const bill = new Path2D();
+  bill.moveTo(7, -6);
+  bill.bezierCurveTo(16, -8.5, 27, -4, 28.5, 1.5);
+  bill.bezierCurveTo(24, 5.5, 14, 4.6, 8, 2.5);
+  bill.closePath();
+  P.bill = bill;
+
+  return (PARTS = P);
+}
+
+// Pass-aware primitives. In the halo pass everything is a widened paper
+// stroke (paint sets strokeStyle once for the whole pass).
+
+// A solid ink mass with no outline of its own.
+function mass(ctx, path, halo) {
+  if (halo) {
+    ctx.lineWidth = 2 * HALO;
+    ctx.stroke(path);
+  } else {
+    ctx.fillStyle = C.ink;
+    ctx.fill(path);
+  }
+}
+
+// A paper part: flat fill, one crisp shadow on the lower right, ink outline.
+function light(ctx, path, halo, depth) {
+  if (halo) {
+    ctx.lineWidth = OUT + 2 * HALO;
+    ctx.stroke(path);
+    return;
+  }
+  cel(ctx, path, { fill: C.paper, shade: depth ? C.silver : null, depth });
   ctx.strokeStyle = C.ink;
-  ctx.lineWidth = width;
+  ctx.lineWidth = OUT;
+  ctx.stroke(path);
+}
+
+// A rubber-hose limb: a smooth curve from a to b, bowed sideways by `bend`.
+function hose(ctx, a, b, bend, width, halo) {
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
-  ctx.quadraticCurveTo(mx, my, b.x, b.y);
+  ctx.quadraticCurveTo((a.x + b.x) / 2 + bend.x, (a.y + b.y) / 2 + bend.y, b.x, b.y);
+  if (!halo) ctx.strokeStyle = C.ink;
+  ctx.lineWidth = halo ? width + 2 * HALO : width;
   ctx.stroke();
 }
 
-function drawLeg(ctx, hip, foot, knee) {
-  hose(ctx, hip, { x: foot.x, y: foot.y - 9 }, knee, 5);
-  // Big, rounded light shoe with a dark outline and an ankle cuff.
+// Where the leg meets the shoe: the middle of the cuff.
+function ankle(foot) {
+  return { x: foot.x + Math.sin(foot.a) * 17, y: foot.y - Math.cos(foot.a) * 17 };
+}
+
+function drawShoe(ctx, foot, halo) {
+  const P = parts();
   ctx.save();
-  ctx.translate(foot.x + 7, foot.y - 8);
-  ctx.scale(1.3, 1.3);
-  ctx.fillStyle = C.paper;
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 3;
-  const shoe = new Path2D();
-  shoe.moveTo(-12, 6);
-  shoe.bezierCurveTo(-16, -4, -6, -10, 2, -9);
-  shoe.bezierCurveTo(14, -10, 22, -3, 20, 3);
-  shoe.bezierCurveTo(19, 8, 8, 8, -12, 6);
-  shoe.closePath();
-  ctx.fill(shoe);
-  // Shaded sole and toe.
-  ctx.save();
-  ctx.clip(shoe);
-  ctx.fillStyle = C.silver;
-  ctx.beginPath();
-  ctx.ellipse(6, 7, 20, 5, 0, 0, TAU);
-  ctx.fill();
-  ctx.restore();
-  ctx.stroke(shoe);
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(-6, -7, 5.5, 2.4, -0.1, 0, TAU);
-  ctx.fillStyle = C.paper;
-  ctx.fill();
-  ctx.stroke();
+  ctx.translate(foot.x, foot.y);
+  ctx.rotate(foot.a);
+  light(ctx, P.shoe, halo, 5.5);
+  if (!halo) {
+    ctx.fillStyle = C.paper;
+    ctx.fill(P.cuff);
+    ctx.lineWidth = DETAIL;
+    ctx.stroke(P.cuff);
+  }
   ctx.restore();
 }
 
-function drawArm(ctx, shoulder, hand, elbow) {
-  hose(ctx, shoulder, hand, elbow, 4.5);
-  // Big bare black mitten hand with a thumb, 1928 style (no gloves).
-  const ang = Math.atan2(hand.y - shoulder.y, hand.x - shoulder.x);
+function drawHand(ctx, from, hand, bend, halo) {
+  // The hand follows the end of the forearm.
+  const cx = (from.x + hand.x) / 2 + bend.x;
+  const cy = (from.y + hand.y) / 2 + bend.y;
+  const ang = Math.atan2(hand.y - cy, hand.x - cx);
   ctx.save();
   ctx.translate(hand.x, hand.y);
   ctx.rotate(ang);
-  ctx.fillStyle = C.ink;
-  ctx.beginPath();
-  ctx.ellipse(4, 0, 9, 7.5, 0, 0, TAU);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(1, -7, 3.2, 4.4, -0.5, 0, TAU);
-  ctx.fill();
+  if (Math.cos(ang) < 0) ctx.scale(1, -1); // thumb stays on the upper side
+  mass(ctx, parts().hand, halo);
   ctx.restore();
 }
 
-function drawTail(ctx, r, t) {
-  const y0 = -40 + r.bodyY;
-  const w = Math.sin(t * 9) * 6;
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 2.6;
+// Thin tail: sags out of the shorts, then hooks up at the tip. `tailAng`
+// turns it from straight back (0) toward straight up (PI / 2).
+function drawTail(ctx, r, halo) {
+  const L = r.tailLen;
+  const w = r.tailWave;
+  const k = r.tailCurl;
+  const dx = -Math.cos(r.tailAng);
+  const dy = -Math.sin(r.tailAng);
+  const X = (u, v) => r.tailRoot.x + L * (u * dx - v * dy);
+  const Y = (u, v) => r.tailRoot.y + L * (u * dy + v * dx);
   ctx.beginPath();
-  ctx.moveTo(-12, y0);
-  ctx.bezierCurveTo(-30, y0 + 6, -36, y0 - 16 + w, -46, y0 - 20 + w);
-  ctx.quadraticCurveTo(-56, y0 - 24 + w, -54, y0 - 34 + w * 1.4);
+  ctx.moveTo(X(0, 0), Y(0, 0));
+  ctx.bezierCurveTo(X(0.4, -0.15), Y(0.4, -0.15), X(0.55, 0.34 * k + w), Y(0.55, 0.34 * k + w), X(0.78, 0.42 * k + w), Y(0.78, 0.42 * k + w));
+  ctx.quadraticCurveTo(X(1.0, 0.5 * k + w), Y(1.0, 0.5 * k + w), X(0.96, 0.76 * k + w * 1.5), Y(0.96, 0.76 * k + w * 1.5));
+  if (!halo) ctx.strokeStyle = C.ink;
+  ctx.lineWidth = halo ? TAIL + 2 * HALO : TAIL;
   ctx.stroke();
 }
 
-function drawBody(ctx) {
-  // Pear-shaped torso: narrow chest, full belly.
-  ctx.fillStyle = C.ink;
-  ctx.beginPath();
-  ctx.moveTo(0, -94);
-  ctx.bezierCurveTo(14, -94, 20, -76, 20, -62);
-  ctx.lineTo(-20, -62);
-  ctx.bezierCurveTo(-20, -76, -14, -94, 0, -94);
-  ctx.fill();
-
-  // Big, rounded light shorts with two oval buttons on the front.
-  ctx.fillStyle = C.paper;
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 3;
-  const shorts = new Path2D();
-  shorts.moveTo(-20, -64);
-  shorts.bezierCurveTo(-8, -68, 10, -68, 21, -64);
-  shorts.bezierCurveTo(28, -52, 26, -38, 19, -34);
-  shorts.quadraticCurveTo(10, -36, 3, -34);
-  shorts.quadraticCurveTo(-6, -36, -16, -34);
-  shorts.bezierCurveTo(-25, -38, -28, -52, -20, -64);
-  shorts.closePath();
-  ctx.fill(shorts);
-  // Soft shading on the far side.
+function drawBody(ctx, r, halo) {
+  const P = parts();
   ctx.save();
-  ctx.clip(shorts);
-  ctx.fillStyle = C.silver;
-  ctx.beginPath();
-  ctx.ellipse(-18, -46, 8, 16, 0.2, 0, TAU);
-  ctx.fill();
-  ctx.restore();
-  ctx.stroke(shorts);
-  // Crease between the legs.
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(3, -34);
-  ctx.quadraticCurveTo(2, -40, 3, -44);
-  ctx.stroke();
-
-  ctx.fillStyle = C.paper;
-  ctx.lineWidth = 2;
-  for (const [bx, by] of [[4, -53], [16, -52]]) {
+  ctx.translate(r.px, r.py);
+  ctx.rotate(r.lean);
+  if (r.stretch !== 1) {
+    ctx.save();
+    ctx.scale(1, r.stretch);
+    mass(ctx, P.torso, halo);
+    ctx.restore();
+  } else mass(ctx, P.torso, halo);
+  light(ctx, P.shorts, halo, 6);
+  if (!halo) {
+    // Crease between the legs and two oval buttons on the front.
+    ctx.lineWidth = DETAIL;
     ctx.beginPath();
-    ctx.ellipse(bx, by, 4.2, 5.4, 0.1, 0, TAU);
-    ctx.fill();
+    ctx.moveTo(1.5, 0.5);
+    ctx.quadraticCurveTo(0.8, -3, 1.2, -6.5);
     ctx.stroke();
+    ctx.stroke(P.buttons);
+  }
+  ctx.restore();
+}
+
+// Wheel of legs for the dash: the legs whirl into a pinwheel of three bent
+// legs over a pale blur. It turns the way a foot does (back along the
+// ground, forward over the top), slowly enough to read as a spin instead of
+// a flicker.
+const WHEEL_R = 35;      // sole radius
+const WHEEL_SHOE = 0.72; // the whirling feet are drawn a little smaller
+function drawWheel(ctx, r, halo) {
+  const P = parts();
+  const cx = r.px - 2;
+  const cy = -WHEEL_R - 2; // clear of the ground: the toes swing lower than the soles
+  const spin = r.spin;
+  const reach = WHEEL_R - 17 * WHEEL_SHOE; // hub to ankle
+  ctx.beginPath();
+  ctx.arc(cx, cy, WHEEL_R - 6, 0, TAU);
+  if (halo) {
+    ctx.lineWidth = 2 * HALO;
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = alpha(C.paper, 0.55);
+    ctx.fill();
+  }
+  for (let i = 0; i < 3; i++) {
+    // Angle round the wheel, clockwise from the bottom.
+    const a = spin + (i * TAU) / 3;
+    const sin = Math.sin(a);
+    const cos = Math.cos(a);
+    // The leg: a hose from the hip, bent the way the wheel turns.
+    hose(ctx, { x: cx, y: cy }, { x: cx - sin * reach, y: cy + cos * reach },
+      { x: -Math.sin(a + 1.1) * reach * 0.28, y: Math.cos(a + 1.1) * reach * 0.28 }, LEG, halo);
+    ctx.save();
+    ctx.translate(cx - sin * WHEEL_R, cy + cos * WHEEL_R);
+    ctx.rotate(a);
+    ctx.scale(WHEEL_SHOE, WHEEL_SHOE);
+    ctx.translate(-9, 0);
+    light(ctx, P.shoe, halo, 4);
+    ctx.restore();
   }
 }
 
-function pieEye(ctx, x, y, rx, ry, look) {
-  ctx.fillStyle = C.ink;
-  ctx.beginPath();
-  ctx.ellipse(x, y, rx, ry, 0, 0, TAU);
-  ctx.fill();
-  // The pie cut: a wedge of white sliced from the upper side of the pupil.
-  ctx.fillStyle = C.paper;
-  ctx.beginPath();
-  ctx.moveTo(x + look * 0.6, y - ry * 0.05);
-  ctx.ellipse(x, y, rx, ry, 0, -1.95 + look * 0.25, -1.2 + look * 0.25);
-  ctx.closePath();
-  ctx.fill();
+function drawCap(ctx, r, halo) {
+  const P = parts();
+  ctx.save();
+  ctx.translate(r.capAt.x, r.capAt.y);
+  ctx.rotate(-0.32 + r.capTilt);
+  ctx.translate(0, -r.capUp);
+  ctx.scale(1, r.capSq);
+  light(ctx, P.crown, halo, 7.5);
+  mass(ctx, P.band, halo);
+  if (r.bill) mass(ctx, P.bill, halo);
+  ctx.restore();
 }
 
-function drawHead(ctx, s, pose, t) {
-  const whistle = s.whistle ?? 0;
-  const hurt = pose === "hurt" || pose === "caught";
+function drawHead(ctx, r, s, t, halo) {
+  const P = parts();
+  ctx.save();
+  ctx.translate(r.head.x, r.head.y);
+  ctx.rotate(r.tilt);
 
-  ctx.fillStyle = C.ink;
-  // Big round ears: one at the back of the head, one on top behind the cap.
+  // Big round ears and the cranium: one ink mass.
   ctx.beginPath();
-  ctx.arc(-25, -9, 15.5, 0, TAU);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(-6, -31, 15.5, 0, TAU);
-  ctx.fill();
-  // Cranium.
-  ctx.beginPath();
+  ctx.arc(r.earA.x, r.earA.y, 15.5, 0, TAU);
+  ctx.moveTo(r.earB.x + 15.5, r.earB.y);
+  ctx.arc(r.earB.x, r.earB.y, 15.5, 0, TAU);
+  ctx.moveTo(26, 0);
   ctx.arc(0, 0, 26, 0, TAU);
+  if (halo) {
+    ctx.lineWidth = 2 * HALO;
+    ctx.stroke();
+    ctx.lineWidth = 2 * OUT + 2 * HALO;
+    ctx.stroke(P.mask);
+    if (r.face === "grin" && !(s.whistle > 0)) {
+      ctx.lineWidth = DETAIL + 2 * HALO;
+      ctx.stroke(P.grin);
+    }
+    ctx.lineWidth = 2 * HALO;
+    ctx.stroke(P.nose);
+    drawCap(ctx, r, true);
+    ctx.restore();
+    return;
+  }
+  ctx.fillStyle = C.ink;
   ctx.fill();
 
-  // Face mask in 3/4 view. Construction: the head is one circle (r = 26);
-  // the white face fills its front half and stays inside that circle, and
-  // only the snout breaks the silhouette. Stroke first, then fill, so only
-  // the outer edge is inked.
-  const mask = new Path2D();
-  mask.moveTo(2, 25);
-  mask.bezierCurveTo(-6, 22, -10, 12, -7, 2);      // back edge of the face
-  mask.bezierCurveTo(-5, -10, 0, -20, 8, -22);     // up over the near eye
-  mask.bezierCurveTo(12, -23, 14, -20, 15, -18);   // dip between the eyes
-  mask.bezierCurveTo(17, -24, 23, -24, 24, -16);   // over the far eye
-  mask.bezierCurveTo(30, -13, 36, -13, 42, -15);   // short snout, tilted up
-  mask.bezierCurveTo(50, -17, 52, -8, 45, -6);     // round tip under the nose
-  mask.bezierCurveTo(40, -5, 36, -3, 34, -1);      // underside of the snout
-  mask.bezierCurveTo(30, 10, 22, 19, 13, 23);      // jaw, following the head circle
-  mask.bezierCurveTo(9, 25, 5, 25, 2, 25);         // chin
-  mask.closePath();
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 4;
-  ctx.stroke(mask);
-  ctx.fillStyle = C.paper;
-  ctx.fill(mask);
+  // The nose keeps its paper rim where it lies over his own black body
+  // (chin on his chest in the slide), so it never melts into it.
+  if (r.rim) {
+    ctx.strokeStyle = C.paper;
+    ctx.lineWidth = 2 * HALO;
+    ctx.stroke(P.nose);
+  }
 
-  // Eyes: tall ovals set high and close, with a small pie-cut notch.
-  if (hurt) {
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 2.2;
-    for (const [ex, ey, rx, ry] of [[9, -10, 4.6, 9], [19.5, -11, 4.2, 8.6]]) {
+  // Face mask: stroked from behind, so the 4 px outline sits outside the
+  // white and only shows where the face breaks the silhouette.
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = 2 * OUT;
+  ctx.stroke(P.mask);
+  ctx.fillStyle = C.paper;
+  ctx.fill(P.mask);
+
+  const whistle = s.whistle ?? 0;
+  const shock = r.face === "shock";
+
+  // Eyes.
+  ctx.fillStyle = C.ink;
+  if (shock) {
+    // Wide open, with pin pupils.
+    ctx.lineWidth = 3;
+    for (const [ex, ey, rx, ry] of [[8.8, -9.6, 5, 9.4], [19.6, -10.8, 4.5, 8.9]]) {
       ctx.beginPath();
-      ctx.ellipse(ex, ey, rx, ry, 0, 0, TAU);
+      ctx.ellipse(ex, ey, rx - 0.6, ry - 1, 0, 0, TAU);
       ctx.stroke();
-      ctx.fillStyle = C.ink;
       ctx.beginPath();
-      ctx.arc(ex + 1, ey + 2, 2.1, 0, TAU);
+      ctx.arc(ex + 1, ey + 1.6, 2.5, 0, TAU);
       ctx.fill();
     }
+  } else if (((t * 0.7 + 1.3) % 3.1) < 0.09) {
+    // Blink.
+    ctx.lineWidth = DETAIL;
+    ctx.beginPath();
+    ctx.moveTo(4.5, -8);
+    ctx.quadraticCurveTo(9, -3.5, 13.2, -8);
+    ctx.moveTo(15.8, -9);
+    ctx.quadraticCurveTo(19.6, -4.5, 23.4, -9);
+    ctx.stroke();
   } else {
-    const blink = ((t * 0.7 + 1.3) % 3.1) < 0.09;
-    if (blink) {
-      ctx.strokeStyle = C.ink;
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(5, -8); ctx.quadraticCurveTo(9, -4, 13, -8);
-      ctx.moveTo(16, -9); ctx.quadraticCurveTo(19.5, -5, 23, -9);
-      ctx.stroke();
-    } else {
-      pieEye(ctx, 9, -10, 4.6, 9, 1);
-      pieEye(ctx, 19.5, -11, 4.2, 8.6, 1);
-    }
+    ctx.fill(P.eyeA);
+    ctx.fill(P.eyeB);
   }
 
-  // Mouth and cheek.
-  ctx.strokeStyle = C.ink;
-  ctx.fillStyle = C.ink;
-  ctx.lineWidth = 2.8;
-  // The smile ends in a short upturned hook at the back corner of the mouth,
-  // which suggests the round cheek.
+  // Mouth and cheek. The smile ends in a short upturned hook at the back
+  // corner of the mouth, which suggests the round cheek.
+  ctx.lineWidth = DETAIL;
   const cheek = () => {
     ctx.beginPath();
     ctx.moveTo(11.5, 10);
@@ -449,18 +1003,25 @@ function drawHead(ctx, s, pose, t) {
     ctx.stroke();
   };
   if (whistle > 0) {
-    // Puckered lips under the snout and a puffed-out cheek.
+    // Puckered lips pushed out under the snout, and the crease of a
+    // puffed-out cheek behind them.
     ctx.beginPath();
-    ctx.ellipse(35, 3, 4, 3.4, 0, 0, TAU);
+    ctx.ellipse(34.5, 3.6, 6, 5.4, -0.2, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = C.paper;
+    ctx.beginPath();
+    ctx.ellipse(36.2, 3.9, 2.3, 2, -0.2, 0, TAU);
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(14, 8, 8, 0.2, 2.4);
+    ctx.moveTo(24.5, -1.5);
+    ctx.quadraticCurveTo(19.5, 5, 24, 11.5);
     ctx.stroke();
-  } else if (hurt) {
+  } else if (shock) {
+    // A round "oh!" in the middle of the cheek.
     ctx.beginPath();
-    ctx.ellipse(25, 11, 6, 7, 0, 0, TAU);
+    ctx.ellipse(19.5, 9.2, 5.2, 6.4, 0.1, 0, TAU);
     ctx.fill();
-  } else if (pose === "stand") {
+  } else if (r.face === "smile") {
     // Closed, easy smile.
     ctx.beginPath();
     ctx.moveTo(35, -1);
@@ -468,71 +1029,56 @@ function drawHead(ctx, s, pose, t) {
     ctx.stroke();
     cheek();
   } else {
-    // The big open grin from the 1928 film: deep mouth with a tongue.
-    const mouth = new Path2D();
-    mouth.moveTo(35, -1);
-    mouth.bezierCurveTo(35, 14, 27, 22, 19, 21);
-    mouth.bezierCurveTo(13, 20, 11, 14, 11.5, 10);
-    mouth.bezierCurveTo(20, 10, 30, 6, 35, -1);
-    mouth.closePath();
-    ctx.fill(mouth);
+    ctx.fill(P.grin);
     ctx.save();
-    ctx.clip(mouth);
+    ctx.clip(P.grin);
     ctx.fillStyle = C.ash;
     ctx.beginPath();
-    ctx.ellipse(22, 19, 7.5, 4.2, -0.2, 0, TAU);
+    ctx.ellipse(22, 19.5, 8, 4.6, -0.2, 0, TAU);
     ctx.fill();
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(22, 16);
-    ctx.lineTo(23, 20);
-    ctx.stroke();
     ctx.restore();
-    ctx.lineWidth = 2.6;
-    ctx.stroke(mouth);
+    ctx.stroke(P.grin);
     cheek();
   }
 
-  // Big horizontal oval nose on the end of the snout.
   ctx.fillStyle = C.ink;
-  ctx.beginPath();
-  ctx.ellipse(47, -13, 8.5, 6.5, -0.15, 0, TAU);
-  ctx.fill();
+  ctx.fill(P.nose);
   ctx.fillStyle = C.paper;
   ctx.beginPath();
-  ctx.ellipse(44.5, -16, 2.6, 1.4, -0.15, 0, TAU);
+  ctx.ellipse(44.4, -16.4, 3, 1.6, -0.25, 0, TAU);
   ctx.fill();
 
-  // Tall white pilot's cap tipped back, with a dark crown and short brim.
-  ctx.save();
-  ctx.translate(-4, -23);
-  ctx.rotate(-0.32);
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 3;
-  const cap = new Path2D();
-  cap.moveTo(-12, 0);
-  cap.lineTo(-10, -36);
-  cap.quadraticCurveTo(1, -40, 11, -36);
-  cap.lineTo(12, 0);
-  cap.closePath();
-  ctx.fillStyle = C.paper;
-  ctx.fill(cap);
-  ctx.save();
-  ctx.clip(cap);
-  ctx.fillStyle = C.silver;
-  ctx.fillRect(5, -42, 10, 44);
+  drawCap(ctx, r, false);
   ctx.restore();
-  ctx.stroke(cap);
-  ctx.fillStyle = C.ink;
-  ctx.beginPath();
-  ctx.ellipse(0.5, -37, 12, 5.5, 0, 0, TAU);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(0, -1, 13.5, 4.5, 0, 0, TAU);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(13, 0, 9, 3.2, 0.15, 0, TAU);
-  ctx.fill();
-  ctx.restore();
+}
+
+// The whole figure, back to front. halo = true strokes the same parts wide
+// in paper instead.
+function figure(ctx, r, s, halo) {
+  const t = s.t ?? 0;
+
+  // Far arm, far leg, tail. A hand that grips something in front of his
+  // head (his cap in the slide, the hook he hangs from) comes last instead.
+  const farHandLast = r.capHand || r.handsOver;
+  hose(ctx, r.shB, r.handB, r.elbowB, ARM, halo);
+  if (!farHandLast) drawHand(ctx, r.shB, r.handB, r.elbowB, halo);
+  if (r.wheel) {
+    drawTail(ctx, r, halo);
+    drawWheel(ctx, r, halo);
+  } else {
+    hose(ctx, r.hipB, ankle(r.footB), r.kneeB, LEG, halo);
+    drawShoe(ctx, r.footB, halo);
+    drawTail(ctx, r, halo);
+    hose(ctx, r.hipF, ankle(r.footF), r.kneeF, LEG, halo);
+  }
+  // The near arm also tucks behind the body and the head, so a hand never
+  // covers the buttons or the face: hands only show where they stick out.
+  hose(ctx, r.shF, r.handF, r.elbowF, ARM, halo);
+  if (!r.handsOver) drawHand(ctx, r.shF, r.handF, r.elbowF, halo);
+  // Both legs come out from under the shorts.
+  drawBody(ctx, r, halo);
+  if (!r.wheel) drawShoe(ctx, r.footF, halo);
+  drawHead(ctx, r, s, t, halo);
+  if (farHandLast) drawHand(ctx, r.shB, r.handB, r.elbowB, halo);
+  if (r.handsOver) drawHand(ctx, r.shF, r.handF, r.elbowF, halo);
 }

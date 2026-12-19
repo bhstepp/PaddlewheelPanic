@@ -19,7 +19,8 @@
 //   &beat=1      force the beat pulse (0..1) instead
 //   &dark=1      every frame again on a flat charcoal panel, right under it
 //   &hero=0.9    hero scale (default 1, the scale the game is moving to)
-//   &guides=0    no guide marks in the Captain frames
+//   &guides=0    no guide marks (the ticks at a shelf's and a bar's contract
+//                lines, the head band, the bracket at the vehicle's front)
 //   &zoom=0.25   draw the whole sheet smaller (the squint test)
 //   &break=ledge  swap that skin for one that fails, to see how the sheet
 //                 reports a broken skin (a check of this page, not of a zone)
@@ -112,9 +113,11 @@ function attempt(what, fn) {
   floor = outerFloor;
   stray = outerStray;
   while (depth > base) ctx.restore();
-  if (!problem && leaked > 0) problem = `left ${leaked} save() without a restore()`;
-  else if (!problem && extra > 0) problem = `called restore() ${extra} more times than save()`;
-  if (problem && (leaked > 0 || extra > 0)) console.error(`zone-sheet: ${what}: ${problem}`);
+  // After an error the leftovers are its doing; without one they are the fault.
+  if (!problem && (leaked > 0 || extra > 0)) {
+    problem = leaked > 0 ? `left ${leaked} save() without a restore()` : `called restore() ${extra} more times than save()`;
+    console.error(`zone-sheet: ${what}: ${problem}`);
+  }
   return problem;
 }
 
@@ -367,17 +370,19 @@ async function main() {
     ["shelf, bar", (f) => {
       const v = f.view();
       v.put("", { type: "dock", x: -60, y: LEDGE, w: 1400 });
-      v.put("shelf 420", { type: "shelf", x: 40, y: 400, w: 420, h: 18 });
-      v.put("shelf 120", { type: "shelf", x: 520, y: 310, w: 120, h: 18 });
-      v.put("", { type: "notes", x: 250, y: 352, w: 150, h: 0, count: 3 });
-      v.put("bar 100", { type: "bar", x: 690, w: 100, y: LEDGE - 54 });
-      v.put("bar 50", { type: "bar", x: 905, w: 50, y: LEDGE - 54 });
-      v.put("bar 140 and bar 100, side by side", { type: "bar", x: 1030, w: 140, y: LEDGE - 54 }, { labelX: 1150 });
-      v.put("", { type: "bar", x: 1170, w: 100, y: LEDGE - 54 });
-      v.hero(130, 400, "stand");
-      v.hero(350, LEDGE, "run", { gait: PI * 0.5 });
-      v.hero(780, LEDGE, "slide");
-      v.hero(1075, LEDGE, "run", { gait: PI });
+      v.put("shelf 420", { type: "shelf", x: 30, y: 400, w: 420, h: 18 });
+      v.put("shelf 120", { type: "shelf", x: 480, y: 262, w: 120, h: 18 });
+      v.put("", { type: "notes", x: 240, y: 352, w: 150, h: 0, count: 3 });
+      // Every bar hangs 54 px above the ledge: the slide has to fit under it.
+      v.put("bar 100", { type: "bar", x: 700, w: 100, y: LEDGE - 54 });
+      v.put("bar 50", { type: "bar", x: 862, w: 50, y: LEDGE - 54 });
+      v.put("bar 140 and bar 100, side by side", { type: "bar", x: 980, w: 140, y: LEDGE - 54 }, { labelX: 1100 });
+      v.put("", { type: "bar", x: 1120, w: 100, y: LEDGE - 54 });
+      v.hero(120, 400, "stand");
+      v.hero(330, LEDGE, "run", { gait: PI * 0.5 });
+      v.hero(606, LEDGE, "run", { gait: PI });
+      v.hero(1128, LEDGE, "slide");
+      if (GUIDES) v.caption.push("ticks: a shelf's top surface (y) and its underside (y + h), a bar's bottom edge (y)");
     }],
     ["ledge, block, crumble", (f) => {
       const v = f.view();
@@ -702,6 +707,35 @@ async function main() {
     if (!dark) {
       const p = attempt("drawForeground", () => theme.drawForeground(ctx, view.cam, g));
       if (p) alerts.push(`drawForeground: ${p}`);
+    }
+
+    // Guides for shelves and bars: a tick on each side at the lines a skin
+    // has to meet. A shelf's top surface is its y and it is h thick; the
+    // heavy part of a bar ends exactly on its y.
+    if (GUIDES) {
+      const boxes = view.items.filter((it) => it.e && (it.o.type === "shelf" || it.o.type === "bar")).map((it) => it.e);
+      ctx.save();
+      ctx.translate(-view.cam, 0);
+      ctx.lineCap = "butt";
+      for (const e of boxes) {
+        const lines = e.type === "bar" ? [e.y] : [e.y, e.y + (e.h ?? 18)];
+        for (const side of [-1, 1]) {
+          const edge = side < 0 ? e.x : e.x + e.w;
+          // No tick where the next piece starts.
+          if (boxes.some((o) => o !== e && o.type === e.type && Math.abs((side < 0 ? o.x + o.w : o.x) - edge) < 1)) continue;
+          for (const [lw, color] of [[3, C.ink], [1, C.paper]]) {
+            ctx.lineWidth = lw;
+            ctx.strokeStyle = color;
+            ctx.beginPath();
+            for (const y of lines) {
+              ctx.moveTo(edge + side * 4, y);
+              ctx.lineTo(edge + side * 13, y);
+            }
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
     }
 
     // Guide for the vehicle: over the last 30 px before its front, nothing

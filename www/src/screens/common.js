@@ -1,4 +1,5 @@
-// Shared bits for menu screens: pill buttons with hit-testing, star rows.
+// Shared bits for menu screens: the frame every menu wears, pill buttons
+// with hit-testing, star rows.
 //
 // A button is a chunky pill that stands on its own edge (the "lip"), so it
 // reads as something to press:
@@ -11,6 +12,67 @@
 // the booth (see inside()).
 import { PALETTE as C, SERIF } from "../art/palette.js";
 import { TAU, roundRect, spacedText } from "../art/draw.js";
+import { CONFIG } from "../config.js";
+
+// ---------------------------------------------------------------- frame
+//
+// The menus' one frame, as bold as the levels' ink: a thick outer rule, a
+// thin inner rule just inside it, and a round boss holding each corner.
+// The map wears it in ink on its paper page; the booth and the cards wear
+// it in paper on black. No other flourish, apart from the diamond rule under
+// a card's title.
+
+export const FRAME = Object.freeze({
+  inset: 17, // from the edge of the box to the middle of the outer rule
+  outer: 6, // outer rule
+  inner: 2.5, // inner rule
+  gap: 10.5, // from the middle of the outer rule to the middle of the inner one
+  boss: 10, // corner boss radius
+  bossAt: 5, // the bosses' centres, in from the outer rule's corners
+});
+
+// The whole screen, as a box for boldFrame().
+export const PAGE = Object.freeze({ x: 0, y: 0, w: CONFIG.width, h: CONFIG.height });
+
+// How far in from a framed box's edge its content may start: the inner
+// edge of the inner rule (28.75 px).
+export const FRAME_IN = FRAME.inset + FRAME.gap + FRAME.inner / 2;
+
+// The frame of box r ({ x, y, w, h }: PAGE, or a card), drawn FRAME.inset
+// inside the box's edges in `color`, after filling the whole box with
+// `fill` when one is given. Everything stays inside the box.
+//   boldFrame(ctx, PAGE)                                     the map (ink, on its page)
+//   boldFrame(ctx, PAGE, { color: C.paper, fill: C.ink })    a black card filling the screen
+export function boldFrame(ctx, r = PAGE, { color = C.ink, fill = null } = {}) {
+  const x = r.x + FRAME.inset;
+  const y = r.y + FRAME.inset;
+  const w = r.w - FRAME.inset * 2;
+  const h = r.h - FRAME.inset * 2;
+  const g = FRAME.gap;
+  const b = FRAME.bossAt;
+  ctx.save();
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+  }
+  // Round joins: the outer rule's corners then hide wholly behind the bosses.
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = FRAME.outer;
+  ctx.strokeRect(x, y, w, h);
+  ctx.lineWidth = FRAME.inner;
+  ctx.strokeRect(x + g, y + g, w - g * 2, h - g * 2);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (const [bx, by] of [[x + b, y + b], [x + w - b, y + b], [x + b, y + h - b], [x + w - b, y + h - b]]) {
+    ctx.moveTo(bx + FRAME.boss, by);
+    ctx.arc(bx, by, FRAME.boss, 0, TAU);
+  }
+  ctx.fill();
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- buttons
 
 // padY widens the target above and below (pills are wide but short, so
 // they get extra room where the layout leaves it; see TAP_PAD).
@@ -24,9 +86,10 @@ export const TAP_PAD = 8;
 const OUTLINE = 3;
 
 // The largest size and spacing (at most the ones asked for) at which a label
-// fits `maxW`: spacing gives way first, then size. Memoised per label.
+// of bold capitals fits `maxW`: spacing gives way first, then size.
+// Memoised per label.
 const fits = new Map();
-function fitLabel(ctx, label, maxW, size, spacing, italic) {
+export function fitLabel(ctx, label, maxW, size, spacing, italic = false) {
   const key = `${label}|${Math.round(maxW)}|${size}|${spacing}|${italic}`;
   let v = fits.get(key);
   if (v) return v;

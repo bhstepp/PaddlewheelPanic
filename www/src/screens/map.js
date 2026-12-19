@@ -13,7 +13,7 @@ import { CONFIG } from "../config.js";
 import { ZONES } from "../zones/index.js";
 import { levelDef } from "../levels/index.js";
 import { levelRecord, isDone, totalStars, totalReels } from "../storage.js";
-import { button, inside, starRow, reelIcon, TAP_PAD } from "./common.js";
+import { button, inside, starRow, reelIcon, TAP_PAD, boldFrame, PAGE, FRAME, FRAME_IN } from "./common.js";
 
 const W = CONFIG.width;
 const H = CONFIG.height;
@@ -89,10 +89,10 @@ function paintMap() {
   g.addColorStop(1, C.silver);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
-  // The river ends under the border's double rule.
+  // The river ends under the frame's outer rule.
   ctx.save();
   ctx.beginPath();
-  ctx.rect(17, 17, W - 34, H - 34);
+  ctx.rect(FRAME.inset, FRAME.inset, W - FRAME.inset * 2, H - FRAME.inset * 2);
   ctx.clip();
   paintRiver(ctx);
   ctx.restore();
@@ -104,7 +104,7 @@ function paintMap() {
   });
   compass(ctx, 150, 512, 40);
   helm(ctx, W - 150, 512, 40);
-  paintBorder(ctx);
+  boldFrame(ctx, PAGE);
   spacedText(ctx, "THE RIVER JOURNEY", W / 2, TITLE_Y, 34, 8, { color: C.ink });
   return lay;
 }
@@ -170,28 +170,6 @@ function helm(ctx, x, y, r) {
   ctx.fill(hub);
   ink(ctx, shape.oval(0, 0, r * 0.1), 2, C.slate);
   ctx.restore();
-}
-
-// The page's ink double rule, held at each corner by a round boss.
-export function pageBorder(ctx, color = C.ink) {
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 6;
-  ctx.strokeRect(17, 17, W - 34, H - 34);
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(27.5, 27.5, W - 55, H - 55);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  for (const [x, y] of [[22, 22], [W - 22, 22], [22, H - 22], [W - 22, H - 22]]) {
-    ctx.moveTo(x + 10, y);
-    ctx.arc(x, y, 10, 0, TAU);
-  }
-  ctx.fill();
-  ctx.restore();
-}
-
-function paintBorder(ctx) {
-  pageBorder(ctx, C.ink);
 }
 
 // One wave mark: a short arch, thick in the middle and tapering to both
@@ -280,7 +258,8 @@ function steamer(ctx, t) {
   const slope = Math.atan2(riverY(x + 12) - riverY(x - 12), 24);
   ctx.save();
   ctx.beginPath();
-  ctx.rect(29, 29, W - 58, H - 58);
+  const inside = Math.ceil(FRAME_IN);
+  ctx.rect(inside, inside, W - inside * 2, H - inside * 2);
   ctx.clip();
   ctx.translate(x, y);
   ctx.rotate(slope + Math.sin(t * 2.4 + 1.2) * 0.025);
@@ -731,51 +710,58 @@ function lockedStop(ctx, x, y) {
   ctx.restore();
 }
 
-// The hero's pilot's cap, after hero.js: the same flat-topped crown that
-// widens a little toward the top and the same slim visor (root and length),
-// in cap space with the origin in the middle of its base. On its own, away
-// from his black head, the band is drawn as a plain hat band: the dome he
-// wears it with reads as a blot without the head behind it.
+// The hero's pilot's cap as he wears it, after hero.js (its CAP_AT, CAP_ROT
+// and DOME, and its crown, fold and visor shapes): a tall white crown that
+// is white right down to its base, with parallel sides, tipped back 41
+// degrees on the back of his head, one fold line on its front, a short fat
+// visor lying on his brow, and between the two the round black dome of his
+// head. The crown, fold and visor are in cap space (origin: the middle of
+// the crown's base; the crown rises along -y); the dome is in head space
+// (origin: the middle of his round head), where the cap's origin sits at
+// HERO_CAP.at, turned by HERO_CAP.rot. If hero.js changes his cap, copy the
+// change here.
+const HERO_CAP = { at: [2.1, -20.5], rot: -0.717, dome: [8.6, -35.8, 10.5] };
 let capParts = null;
 function capShapes() {
   if (capParts) return capParts;
   const crown = new Path2D();
-  crown.moveTo(-10, 2);
-  crown.lineTo(-12.8, -33);
-  crown.bezierCurveTo(-13, -36, -10.5, -38.5, -7.5, -38.5);
-  crown.lineTo(7.5, -38.5);
-  crown.bezierCurveTo(10.5, -38.5, 13, -36, 12.8, -33);
-  crown.lineTo(10, 2);
+  crown.moveTo(-11, -20);
+  crown.arcTo(-11, -42.1, 11, -37.6, 4.5);
+  crown.arcTo(11, -37.6, 11, 2.7, 3.5);
+  crown.arcTo(11, 2.7, -11, -2.7, 1.2);
+  crown.arcTo(-11, -2.7, -11, -42.1, 1.2);
   crown.closePath();
-  crown.bounds = [-12.8, -38.5, 25.6, 40.5];
-  crown.size = 25;
-  const band = new Path2D();
-  band.moveTo(-12.9, -8.5);
-  band.quadraticCurveTo(0, -4.5, 12.9, -8.5);
-  band.quadraticCurveTo(14.6, -3, 12.3, 2.2);
-  band.quadraticCurveTo(0, 7, -12.3, 2.2);
-  band.quadraticCurveTo(-14.6, -3, -12.9, -8.5);
-  band.closePath();
-  // The visor comes out of the band's front and, as the cap is worn on the
-  // map (tipped back by CAP.tilt), points forward and a little up.
-  const a = 0.15;
-  const at = ([u, v]) => [8.1 + u * Math.cos(a) - v * Math.sin(a), -1 + u * Math.sin(a) + v * Math.cos(a)];
-  const v = [[-2, -4.2], [4, -5.1], [10.5, -5.2], [16.5, -4.4], [22, -3.2], [22.5, 5.3], [16.5, 5.1], [10.5, 5.1], [4, 5.2], [-1, 4.6]].map(at);
+  // The fold: a lens of white between it and the crown's front edge.
+  const fold = new Path2D();
+  fold.moveTo(11, -23.8);
+  fold.bezierCurveTo(8.6, -26.6, 2.8, -26.4, 3, -22);
+  fold.bezierCurveTo(3.2, -17, 7, -11.5, 11, -8.2);
+  // The visor is drawn where it lies on his brow, in head space, and carried
+  // into cap space.
+  const [ax, ay] = HERO_CAP.at;
+  const c = Math.cos(-HERO_CAP.rot);
+  const sn = Math.sin(-HERO_CAP.rot);
+  const cap = (x, y) => [(x - ax) * c - (y - ay) * sn, (x - ax) * sn + (y - ay) * c];
   const visor = new Path2D();
-  visor.moveTo(...v[0]);
-  visor.bezierCurveTo(...v[1], ...v[2], ...v[3]);
-  visor.bezierCurveTo(...v[4], ...v[5], ...v[6]);
-  visor.bezierCurveTo(...v[7], ...v[8], ...v[9]);
+  visor.moveTo(...cap(11.3, -25.1));
+  visor.bezierCurveTo(...cap(16, -30.6), ...cap(23.4, -37.8), ...cap(29.4, -38.4));
+  visor.bezierCurveTo(...cap(33.6, -38.8), ...cap(35.4, -33.6), ...cap(33.8, -29.6));
+  visor.bezierCurveTo(...cap(32.6, -26.4), ...cap(30.6, -24.6), ...cap(27.2, -24.5));
+  visor.bezierCurveTo(...cap(21, -24.3), ...cap(15, -24.4), ...cap(11.3, -25.1));
   visor.closePath();
-  visor.bounds = [6, -6, 25, 14];
-  visor.size = 10;
-  return (capParts = { crown, band, visor });
+  const [dx, dy, dr] = HERO_CAP.dome;
+  const dome = new Path2D();
+  dome.arc(dx, dy, dr, 0, TAU);
+  return (capParts = { crown, fold, visor, dome });
 }
 
-// How the cap sits on its stop: scale, tilt (tipped back), its outline and
-// the paper keyline round it (so it stands off a black token), and how far
-// below the face's top edge its base sits.
-const CAP = { s: 0.88, tilt: -0.3, line: 3.5, key: 2.5, seat: 1 };
+// How the cap sits on its stop: its scale (head units to px), its outline,
+// fold line and crown shadow (the hero's), the paper keyline round its
+// crown and visor (so they stand off the page, the river and a black
+// token), the point of his head space that sits on the token's top edge
+// (the foot of the dome, a little ahead of the middle of his head) and how
+// far below that edge it sits.
+const CAP = { s: 0.88, line: 3.5, fold: 2.4, shade: 7.5, key: 2.5, at: [-3.5, -25.3], seat: 1 };
 // The box the cap is drawn in, relative to its stop (part of the stop's
 // tap target).
 const CAP_BOX = { x: -26, y: -70, w: 60, h: 42 };
@@ -794,25 +780,43 @@ function pulse(ctx, x, y, t) {
   ctx.restore();
 }
 
-// The cap perched upright on its stop, tipped back like the hero wears it,
-// hopping and squashing a little each time it lands.
+// The hero's cap on its stop, worn as he wears it: the stop's token is his
+// round head, the dome sits on its top and the crown leans back over its
+// shoulder. It hops and squashes a little each time it lands.
 function capMarker(ctx, x, y, t, sunk) {
   ctx.save();
   const p = (t * 1.1) % 1;
   const air = Math.sin(p * Math.PI);
   const land = Math.max(0, 1 - Math.min(p, 1 - p) / 0.12);
-  const { crown, band, visor } = capShapes();
+  const { crown, fold, visor, dome } = capShapes();
   const s = CAP.s;
   ctx.translate(x, y + (sunk ? LIP : 0) - STOP_R + CAP.seat - air * 6);
-  ctx.rotate(CAP.tilt - 0.06 * air);
+  ctx.rotate(-0.06 * air);
   ctx.scale(s * (1 + 0.06 * land), s * (1 - 0.1 * land));
+  ctx.translate(-CAP.at[0], -CAP.at[1]);
   const w = CAP.line / s;
-  for (const part of [crown, visor, band]) inkBehind(ctx, part, (CAP.line / 2 + CAP.key) / s, C.paper);
-  shapeCel(ctx, crown, { fill: C.paper, shade: C.silver, line: w, depth: 7 });
-  shapeCel(ctx, visor, { fill: C.paper, line: w });
+  const onCap = (draw) => {
+    ctx.save();
+    ctx.translate(...HERO_CAP.at);
+    ctx.rotate(HERO_CAP.rot);
+    draw();
+    ctx.restore();
+  };
+  onCap(() => {
+    inkBehind(ctx, crown, (CAP.line / 2 + CAP.key) / s, C.paper);
+    inkBehind(ctx, visor, (CAP.line / 2 + CAP.key) / s, C.paper);
+  });
+  // The dome has no line and no keyline: like his head, it melts into the
+  // black of the token under it.
   ctx.fillStyle = C.ink;
-  ctx.fill(band);
-  ink(ctx, band, w);
+  ctx.fill(dome);
+  onCap(() => {
+    cel(ctx, crown, { fill: C.paper, shade: C.silver, depth: CAP.shade });
+    ink(ctx, crown, w);
+    ink(ctx, fold, CAP.fold / s);
+    cel(ctx, visor, { fill: C.paper });
+    ink(ctx, visor, w);
+  });
   ctx.restore();
 }
 

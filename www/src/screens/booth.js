@@ -14,11 +14,10 @@ import { levelDef } from "../levels/index.js";
 import { SONGS } from "../music/songs.js";
 import { FILTERS } from "../art/film.js";
 import { noteGlyph } from "../art/draw.js";
-import { button, inside, reelIcon, TAP_PAD } from "./common.js";
-import { isUnlocked, zoneVignette, pageBorder } from "./map.js";
+import { button, inside, reelIcon, TAP_PAD, boldFrame, PAGE, fitLabel } from "./common.js";
+import { isUnlocked, zoneVignette } from "./map.js";
 
 const W = CONFIG.width;
-const H = CONFIG.height;
 const TAU = Math.PI * 2;
 
 // One line of ballyhoo per lobby card.
@@ -39,7 +38,8 @@ const TAGLINES = {
   "5-2": "The greatest little show on the pier!",
   "5-3": "One last ride on the big coaster!",
 };
-const SHORT = ["RIVER", "PEAKS", "MANOR", "STUDIO", "PIER"];
+// Each zone's column label on the shelf (the map's names, shortened).
+const SHORT = ["RIVER", "MOUNTAINS", "MANOR", "STUDIO", "PIER"];
 
 // ---------------------------------------------------------------- layout
 
@@ -82,12 +82,6 @@ export function boothLayout() {
 }
 
 // ---------------------------------------------------------------- drawing helpers
-
-// The poster's frame: the map's double rule with round corner bosses, in
-// paper.
-function frame(ctx) {
-  pageBorder(ctx, C.paper);
-}
 
 // A group heading: spaced capitals and a rule running to the group's edge.
 function heading(ctx, text, x, y, right, note = "") {
@@ -313,9 +307,8 @@ export function registerBooth(extras) {
 
     draw(ctx, t) {
       now = t;
-      ctx.fillStyle = C.ink;
-      ctx.fillRect(0, 0, W, H);
-      frame(ctx);
+      // The poster: black, in the menus' frame (the map's, in paper).
+      boldFrame(ctx, PAGE, { color: C.paper, fill: C.ink });
 
       // Header.
       button(ctx, BACK, "MAP", { size: 18, spacing: 3, pressed: pressed("back") });
@@ -326,7 +319,9 @@ export function registerBooth(extras) {
       // Film reels: the shelf (one column per zone) and the lobby card.
       heading(ctx, "FILM REELS", M, TOP + 8, M + 5 * TILE_W + 4 * GAP);
       ZONES.forEach((z, zi) => {
-        spacedText(ctx, SHORT[zi], cell(zi, 0).x + TILE_W / 2, SHELF_Y - 20, 14, 3, { color: C.ash });
+        // A label keeps to its column (a long one closes up its spacing).
+        const [size, spacing] = fitLabel(ctx, SHORT[zi], TILE_W + GAP - 4, 14, 3);
+        spacedText(ctx, SHORT[zi], cell(zi, 0).x + TILE_W / 2, SHELF_Y - 20, size, spacing, { color: C.ash });
         z.levels.forEach((id, li) => tile(ctx, id, zi, li, t));
       });
       lobbyCard(ctx, selected, t);

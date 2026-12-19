@@ -51,12 +51,25 @@ body {
 }
 
 #rotate .card {
+  position: relative;
   text-align: center;
   padding: 36px 28px;
   margin: 16px;
-  border: 4px double #f8f6f0;
-  outline: 1px solid #9a968f;
-  outline-offset: 6px;
+  border: 4px solid #f8f6f0;
+  box-shadow: inset 0 0 0 4px #171614, inset 0 0 0 6px #f8f6f0;
+}
+
+/* Round corner bosses, as on the game's bold frame. */
+#rotate .card::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 7px 7px, #f8f6f0 6px, transparent 6.6px),
+    radial-gradient(circle at calc(100% - 7px) 7px, #f8f6f0 6px, transparent 6.6px),
+    radial-gradient(circle at 7px calc(100% - 7px), #f8f6f0 6px, transparent 6.6px),
+    radial-gradient(circle at calc(100% - 7px) calc(100% - 7px), #f8f6f0 6px, transparent 6.6px);
 }
 
 #rotate p {

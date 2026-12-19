@@ -1,19 +1,161 @@
-<!doctype html><meta charset="utf-8"><body style="margin:0;background:#cfcbc3">
-<canvas id="c" width="1600" height="900"></canvas>
+<!doctype html><meta charset="utf-8"><title>Hero sheet</title><body style="margin:0">
+<canvas id="c"></canvas>
 <script type="module">
-// Hero review sheet: a big close-up plus eight frames of the run cycle with a
-// ground line, so foot planting and direction are easy to judge.
-import { drawHero } from "../www/src/art/hero.js";
-const ctx = document.getElementById("c").getContext("2d");
-ctx.fillStyle = "#cfcbc3"; ctx.fillRect(0, 0, 1600, 900);
-drawHero(ctx, { x: 260, y: 500, pose: "jump", t: 0.4, scale: 3.3, shadow: false });
-drawHero(ctx, { x: 640, y: 500, pose: "stand", t: 0.4, scale: 2.4 });
-drawHero(ctx, { x: 960, y: 500, pose: "fall", t: 0.2, scale: 2.4, whistle: 1 });
-drawHero(ctx, { x: 1300, y: 500, pose: "hurt", t: 0.2, scale: 2.4 });
-ctx.strokeStyle = "#5c5955"; ctx.lineWidth = 2;
-ctx.beginPath(); ctx.moveTo(0, 860); ctx.lineTo(1600, 860); ctx.stroke();
-for (let i = 0; i < 8; i++) {
-  drawHero(ctx, { x: 110 + i * 190, y: 860, pose: "run", phase: (i / 8) * Math.PI * 2, t: 0.4, scale: 1.75 });
-  ctx.fillStyle = "#171614"; ctx.font = "16px Georgia"; ctx.fillText(String(i + 1), 100 + i * 190, 890);
+// Hero review sheet at game size, on a light (silver) and a dark (charcoal)
+// backdrop:
+//   1. sixteen frames of the run cycle, one step to a row, driven the way the
+//      game drives it (phase = pixels run x CONFIG.strideRate). The ticks on
+//      the ground lines are fixed to the world: a planted shoe must sit on
+//      the same tick from frame to frame (the heel lands on a tick), or the
+//      feet skate. The two rows should look alike.
+//   2. every other pose at scale 1, with the slide's clearance line (a bar
+//      hangs 54 px above the floor),
+//   3. everything again at 25%, with a second phase of the dash, for the
+//      squint test (lower right).
+//   ?halo=0  without the paper rim      ?t=0.4  time fed to the idle motion
+import { drawHero, HERO_STRIDE } from "../www/src/art/hero.js";
+import { PALETTE as C } from "../www/src/art/palette.js";
+import { CONFIG } from "../www/src/config.js";
+const q = new URLSearchParams(location.search);
+document.body.style.background = C.silver;
+const W = 1600, H = 2168, BAND = H / 2;
+const canvas = document.getElementById("c");
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+canvas.width = W * dpr; canvas.height = H * dpr;
+canvas.style.cssText = `display:block;width:${W}px;height:${H}px`;
+const ctx = canvas.getContext("2d");
+ctx.scale(dpr, dpr);
+
+const t = +(q.get("t") || 0.4);
+const halo = q.get("halo") === "0" ? false : undefined;
+const PI = Math.PI;
+const FRAMES = 16;      // two steps
+const PER_ROW = 8;      // one step
+const RUN_ROW = 250;    // height of one row of run frames
+const AIR = new Set(["jump", "fall", "swing", "dive", "caught"]);
+// [label, pose, extra state, cells it takes]
+const ROW_A = [
+  ["jump", "jump", {}, 1],
+  ["fall", "fall", {}, 1],
+  ["swing", "swing", { reach: { dx: 26, dy: -204 } }, 1],
+  ["dive", "dive", {}, 1],
+  ["hurt", "hurt", {}, 1],
+  ["dance", "dance", { t: 0.3 }, 1],
+  ["caught", "caught", { t: 0.06 }, 1],
+  ["stand", "stand", {}, 1],
+];
+const ROW_B = [
+  ["whistle", "run", { gait: PI * 1.6, whistle: 1 }, 1],
+  ["dash", "run", { gait: PI * 0.7, dash: true, speed: 600 }, 1],
+  ["slide", "slide", {}, 2],
+  // A hook down by his cap: he pulls his knees up as he passes under it.
+  ["swing: short rope", "swing", { reach: { dx: 7, dy: -166 } }, 1],
+];
+const CELL = W / 8;
+
+function label(text, x, y, color) {
+  ctx.fillStyle = color;
+  ctx.font = "13px Georgia, serif";
+  ctx.textAlign = "center";
+  ctx.fillText(text, x, y);
 }
+
+function poseRow(row, gy, text, line) {
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, gy);
+  ctx.lineTo(CELL * row.reduce((n, o) => n + o[3], 0), gy);
+  ctx.stroke();
+  let cell = 0;
+  for (const [name, pose, opts, span] of row) {
+    const x = CELL * (cell + span / 2) + (pose === "slide" ? 24 : 6);
+    cell += span;
+    if (pose === "slide") {
+      // Underside of a low bar: the slide has to pass below it.
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(x - 150, gy - 54);
+      ctx.lineTo(x + 100, gy - 54);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (opts.reach) {
+      // The hook he hangs from: a ring on a stem.
+      const hx = x + opts.reach.dx;
+      const hy = gy - 12 + opts.reach.dy;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(hx, hy, 15, 0, PI * 2);
+      ctx.moveTo(hx, hy - 15);
+      ctx.lineTo(hx, hy - 36);
+      ctx.stroke();
+      ctx.lineWidth = 1.5;
+    }
+    drawHero(ctx, { x, y: AIR.has(pose) ? gy - 12 : gy, pose, t, scale: 1, halo, ...opts });
+    label(name, x, gy + 20, text);
+  }
+}
+
+const bands = [[C.silver, C.ink, C.ash], [C.charcoal, C.silver, C.slate]];
+bands.forEach(([bg, text, line], b) => {
+  const top = b * BAND;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, top, W, BAND);
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 1.5;
+
+  // 1. Run cycle with world-fixed ground ticks, one step to a row.
+  const cw = W / PER_ROW;
+  for (let row = 0; row < FRAMES / PER_ROW; row++) {
+    const gy = top + 226 + row * RUN_ROW;
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(W, gy);
+    ctx.stroke();
+  }
+  for (let i = 0; i < FRAMES; i++) {
+    const col = i % PER_ROW;
+    const gy = top + 226 + Math.floor(i / PER_ROW) * RUN_ROW;
+    const x = cw * col + cw / 2;
+    // He has run this far by frame i: two steps over the sixteen frames.
+    const run = (i / FRAMES) * 2 * HERO_STRIDE;
+    // The ticks stay inside the frame's own cell.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(cw * col + 6, gy, cw - 12, 12);
+    ctx.clip();
+    ctx.beginPath();
+    for (let k = -4; k <= 4; k++) {
+      const tx = x + k * HERO_STRIDE - (run % HERO_STRIDE) - 20;
+      ctx.moveTo(tx, gy);
+      ctx.lineTo(tx, gy + 9);
+    }
+    ctx.stroke();
+    ctx.restore();
+    drawHero(ctx, { x, y: gy, pose: "run", phase: run * CONFIG.strideRate, t, scale: 1, halo });
+    label(String(i + 1), x, gy + 24, text);
+  }
+
+  // 2. The other poses at game size.
+  const below = top + RUN_ROW;
+  poseRow(ROW_A, below + 548, text, line);
+  poseRow(ROW_B, below + 806, text, line);
+
+  // 3. Squint row: everything at 25%.
+  const all = [];
+  for (let i = 0; i < 4; i++) all.push(["run", { gait: (i / 4) * PI * 2 }]);
+  for (const [name, pose, opts] of [...ROW_A, ...ROW_B]) {
+    all.push([pose, { ...opts, reach: opts.reach && { dx: opts.reach.dx / 4, dy: opts.reach.dy / 4 } }]);
+    // The wheel of legs again, a sixth of a turn on.
+    if (name === "dash") all.push([pose, { ...opts, gait: opts.gait + PI / 3.6 }]);
+  }
+  label("25%", 1040, below + 806, text);
+  all.forEach(([pose, opts], i) => {
+    const x = 1078 + (i % 9) * 58 + (pose === "slide" ? 8 : 0);
+    const y = below + 734 + Math.floor(i / 9) * 72;
+    drawHero(ctx, { x, y, pose, t, scale: 0.25, halo, ...opts });
+  });
+});
+window.done = true;
 </script>

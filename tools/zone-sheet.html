@@ -1,0 +1,860 @@
+<!doctype html><meta charset="utf-8"><title>Zone sheet</title><body style="margin:0;background:#171614">
+<canvas id="c" width="1280" height="720" style="display:block"></canvas>
+<script type="module">
+// Contact sheet for one zone's theme, for art review: every platform skin
+// (or the default the zone falls back to), every decoration and the
+// Captain's vehicle, at game scale on the zone's own backdrop, with the hero
+// next to things for size.
+//   ?zone=river|mountains|haunted|studio|park
+// The sheet is a stack of 1280 x 720 frames. Each is a view of the zone the
+// way the game draws it: backdrop, decorations, platforms, hooks, switches,
+// notes, critters, the Captain's vehicle, the hero, then the foreground.
+//   1 shelf, bar                  5 decorations and birds
+//   2 ledge, block, crumble       6 the landing
+//   3 hook, lift, balloon, ghost  7 the Captain at meter 20 and 60
+//   4 beat, spring, switch        8 the Captain at meter 95
+// Options:
+//   &frame=1,2   only these frames (numbers, comma-separated)
+//   &t=0.6       animation time in seconds; the beat follows the zone's song
+//   &beat=1      force the beat pulse (0..1) instead
+//   &dark=1      every frame again on a flat charcoal panel, right under it
+//   &hero=0.9    hero scale (default 1, the scale the game is moving to)
+//   &guides=0    no guide marks (the ticks at a shelf's and a bar's contract
+//                lines, the head band, the bracket at the vehicle's front)
+//   &zoom=0.25   draw the whole sheet smaller (the squint test)
+//   &break=ledge  swap that skin for one that fails, to see how the sheet
+//                 reports a broken skin (a check of this page, not of a zone)
+// The whole sheet is 1280 x (720 x frames): the first frame's caption gives
+// the size to shoot it at. The page sets window.done when it is painted and
+// window.sheet = { zone, frames, width, height }.
+//
+// Every entity is built from a plain level object by level.js, exactly as in
+// a real level, and drawn through its own draw(), so a zone's skin is called
+// the way the game calls it. A piece the game has no class for yet (shelf,
+// bar) is handed to the zone's skin as the plain object the level format
+// promises; without a skin its cell says "no skin yet". One broken skin does
+// not spoil the sheet: its error is printed in its place and in the console.
+
+const q = new URLSearchParams(location.search);
+const num = (key, fallback) => {
+  const v = parseFloat(q.get(key));
+  return Number.isFinite(v) ? v : fallback;
+};
+const ZONE = (q.get("zone") || "river").replace(/[^a-z0-9_-]/gi, "");
+const T = num("t", 0.6);
+const DARK = q.get("dark") === "1";
+const GUIDES = q.get("guides") !== "0";
+const ZOOM = Math.min(2, Math.max(0.1, num("zoom", 1)));
+const PICK = (q.get("frame") || "").split(",").map((s) => s.trim()).filter(Boolean);
+
+const W = 1280;
+const H = 720;
+const LEDGE = 520; // ledge tops, as in levels/chunks.js
+const PI = Math.PI;
+
+// Smoke and sparks use Math.random: seed it, so two shots of the same sheet
+// are the same picture.
+let seed = 19283;
+Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+
+// Count save() and restore(), so that whatever a skin leaves behind (an
+// error half way through, a forgotten restore) can be undone before the next
+// item is drawn, and reported.
+let depth = 0;
+let floor = 0;
+let stray = 0;
+const rawSave = ctx.save.bind(ctx);
+const rawRestore = ctx.restore.bind(ctx);
+ctx.save = () => {
+  depth++;
+  rawSave();
+};
+ctx.restore = () => {
+  if (depth > floor) {
+    depth--;
+    rawRestore();
+  } else stray++;
+};
+
+function resize(h) {
+  canvas.width = Math.round(W * ZOOM * dpr);
+  canvas.height = Math.round(h * ZOOM * dpr);
+  canvas.style.width = `${W * ZOOM}px`;
+  canvas.style.height = `${h * ZOOM}px`;
+  depth = 0;
+  floor = 0;
+  ctx.setTransform(dpr * ZOOM, 0, 0, dpr * ZOOM, 0, 0);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+}
+
+// Run one piece of drawing so that it cannot hurt the rest of the sheet.
+// Returns null, or a short description of what went wrong.
+function attempt(what, fn) {
+  const base = depth;
+  const outerFloor = floor;
+  const outerStray = stray;
+  ctx.save();
+  floor = depth;
+  stray = 0;
+  let problem = null;
+  try {
+    fn();
+  } catch (e) {
+    problem = String(e?.message || e);
+    console.error(`zone-sheet: ${what}: ${e?.stack || e}`);
+  }
+  const leaked = depth - floor;
+  const extra = stray;
+  floor = outerFloor;
+  stray = outerStray;
+  while (depth > base) ctx.restore();
+  // After an error the leftovers are its doing; without one they are the fault.
+  if (!problem && (leaked > 0 || extra > 0)) {
+    problem = leaked > 0 ? `left ${leaked} save() without a restore()` : `called restore() ${extra} more times than save()`;
+    console.error(`zone-sheet: ${what}: ${problem}`);
+  }
+  return problem;
+}
+
+// The page could not get as far as drawing a sheet: say why.
+function fatal(lines) {
+  resize(H);
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "black";
+  ctx.font = "16px Georgia, serif";
+  lines.forEach((s, i) => ctx.fillText(String(s).slice(0, 150), 30, 50 + i * 26));
+  console.error(`zone-sheet: ${lines.join(" | ")}`);
+}
+
+async function main() {
+  const src = "../www/src/";
+  let m;
+  try {
+    const names = ["config", "art/palette", "art/hero", "level", "physics", "entities/chasers", "fx"];
+    const mods = await Promise.all(names.map((n) => import(`${src}${n}.js`)));
+    m = Object.fromEntries(names.map((n, i) => [n, mods[i]]));
+  } catch (e) {
+    return fatal(["A game module did not load, so there is nothing to draw with:", e?.message || e, e?.stack?.split("\n")[1] || ""]);
+  }
+  const { CONFIG } = m.config;
+  const { PALETTE: C, SERIF } = m["art/palette"];
+  const { drawHero } = m["art/hero"];
+  const { loadLevel } = m.level;
+  const { createHero, GRIP = 62 } = m.physics;
+  const { createChaser } = m["entities/chasers"];
+  const { FX } = m.fx;
+  // Nice to have; the sheet works without them.
+  const optional = (n) => import(`${src}${n}.js`).catch(() => null);
+  const [zones, songs, scenery] = await Promise.all([optional("zones/index"), optional("music/songs"), optional("art/scenery")]);
+
+  let theme;
+  try {
+    theme = (await import(`${src}art/themes/${ZONE}.js`)).default;
+    if (!theme || typeof theme !== "object") throw new Error("the module has no default export");
+  } catch (e) {
+    return fatal([`The theme www/src/art/themes/${ZONE}.js did not load:`, e?.message || e, e?.stack?.split("\n")[1] || "", "", "Zones: river, mountains, haunted, studio, park."]);
+  }
+
+  // ---------------------------------------------------------------- the stand-in game
+
+  const zone = zones?.ZONES?.find((z) => z.theme === ZONE) ?? { id: ZONE, name: theme.name ?? ZONE, theme: ZONE, song: ZONE };
+  const bpm = songs?.SONGS?.[zone.song]?.bpm ?? CONFIG.bpm ?? 120;
+  // The beat pulse, worked out the way Game.setMusicTime does.
+  const beatAt = (t) => {
+    const beatCount = t / (60 / bpm);
+    const beatPhase = beatCount - Math.floor(beatCount);
+    const k = Math.max(0, 1 - beatPhase * 3.5);
+    return { beatCount, beatPhase, beat: num("beat", k * k) };
+  };
+  const HERO = num("hero", Math.max(1, CONFIG.heroScale ?? 1));
+  if (q.get("break")) {
+    const broken = () => {
+      ctx.save();
+      ctx.translate(40, 40);
+      throw new Error("broken on purpose (&break)");
+    };
+    theme = { ...theme, skins: { ...theme.skins, [q.get("break")]: broken } };
+  }
+  const kinds = [...(theme.decoKinds ?? ["lamp", "lifering", "coil"])]; // as the level builder picks them
+  const perch = theme.perch ?? "gull";
+  for (const k of Object.keys(theme.decos ?? {})) if (![...kinds, "stack", "shed", perch].includes(k)) kinds.push(k);
+
+  // What a skin is handed as `g`: the fields of the real Game that drawing
+  // code reads, with harmless stand-ins for the rest.
+  const g = {
+    hooks: { sfx() {}, haptic() {}, win() {}, lose() {}, musicTime: () => T },
+    fx: new FX(),
+    theme,
+    zone,
+    mode: "level",
+    def: { id: "sheet", name: "Zone sheet" },
+    songId: zone.song,
+    bpm,
+    time: T,
+    runTime: T,
+    musicT: T,
+    ...beatAt(T),
+    state: "play",
+    boss: false,
+    meter: CONFIG.meterStart ?? 20,
+    notes: 0,
+    bonus: 0,
+    combo: 0,
+    camX: 0,
+    level: null,
+    hero: createHero(0, LEDGE),
+    boat: null,
+    onBeat: () => false,
+    bounce() {},
+    addMeter() {},
+    breakCombo() {},
+    showHint() {},
+    smash() {},
+    flipSwitch() {},
+  };
+
+  // ---------------------------------------------------------------- views
+
+  // Which skin slot draws each kind of level object.
+  const SLOT = { dock: "ledge", crate: "block", crumble: "crumble", hook: "hook", lift: "lift", beat: "beat", spring: "spring", balloon: "balloon", switch: "switch", ghost: "ghost", shelf: "shelf", bar: "bar" };
+  // The order Game.draw goes through a level's lists. Lists it does not know
+  // (new kinds of entity) are drawn after the platforms.
+  const ORDER = ["decos", "platforms", "bars", "hooks", "switches", "notes", "powers", "reels", "critters"];
+
+  // The pieces the game has no class for yet, as the level format describes
+  // them. These are the only fields a skin may count on.
+  const PLAIN = {
+    shelf: (o) => ({ type: "shelf", x: o.x, y: o.y, w: o.w, h: o.h ?? 18 }),
+    bar: (o) => ({ type: "bar", x: o.x, w: o.w, y: o.y }),
+  };
+
+  // A view is one camera position: a strip of world `width` wide, drawn at
+  // `left` inside its frame. Coordinates given to put() and hero() are
+  // screen coordinates of the view; the world x is that plus `cam`.
+  class View {
+    constructor(cam, left = 0, width = W) {
+      this.cam = cam;
+      this.left = left;
+      this.width = width;
+      this.items = [];
+      this.heroes = [];
+      this.landingX = cam + 9000;
+      this.boat = null;
+      this.caption = [];
+    }
+
+    // One level object, with the label for its cell. Options:
+    //   setup(e)   put the entity into the state to show
+    //   hero       where the game says the hero is while this one is drawn
+    //   draw(e)    draw it this way instead of e.draw()
+    //   at         [x, y] of the label, when it should not go under the item
+    put(label, o, opts = {}) {
+      const item = { label, o: { ...o, x: this.cam + o.x }, ...opts };
+      this.items.push(item);
+      return item;
+    }
+
+    hero(x, y, pose, more = {}) {
+      this.heroes.push({ x: this.cam + x, y, pose, ...more });
+    }
+
+    build() {
+      const def = (objects) => ({ id: "sheet", name: "Zone sheet", objects, landing: { x: this.landingX } });
+      let level;
+      try {
+        level = loadLevel(def(this.items.map((it) => it.o)), theme, { bpm });
+      } catch (e) {
+        // One object upset the loader: load them one at a time and keep the rest.
+        console.error(`zone-sheet: loadLevel: ${e?.stack || e}`);
+        level = loadLevel(def([]), theme, { bpm });
+        for (const it of this.items) {
+          try {
+            const one = loadLevel(def([it.o]), theme, { bpm });
+            for (const [k, list] of Object.entries(one)) if (Array.isArray(list)) (level[k] ??= []).push(...list);
+          } catch (err) {
+            it.problem = `could not be built: ${err?.message || err}`;
+          }
+        }
+      }
+      this.level = level;
+      const lists = Object.entries(level).filter(([k, v]) => Array.isArray(v) && k !== "hints");
+      const taken = new Set();
+      this.loose = []; // plain objects for pieces the loader does not know
+      for (const it of this.items) {
+        const o = it.o;
+        if (o.type === "notes" || o.type === "note") continue;
+        let found = null;
+        for (const [, list] of lists) {
+          found = list.find((e) => e && !taken.has(e) && e.type === o.type && (o.type !== "deco" || e.kind === o.kind) && Math.abs(e.x - o.x) < 0.5 && (o.type !== "crate" || Math.abs(e.y + e.h - o.y) < 0.5));
+          if (found) break;
+        }
+        if (!found && PLAIN[o.type]) {
+          found = PLAIN[o.type](o);
+          this.loose.push(found);
+        }
+        if (!found) {
+          it.problem ??= "the level loader made nothing of it";
+          continue;
+        }
+        taken.add(found);
+        it.e = found;
+        found.sheetItem = it;
+      }
+    }
+
+    // Put every entity into the state its cell shows. `g` must be on this view.
+    setup() {
+      for (const it of this.items) {
+        if (!it.e || !it.setup) continue;
+        try {
+          it.setup(it.e);
+        } catch (e) {
+          it.problem = `setup: ${e?.message || e}`;
+          console.error(`zone-sheet: ${it.label}: ${e?.stack || e}`);
+        }
+      }
+    }
+  }
+
+  function enter(view) {
+    g.level = view.level;
+    g.camX = view.cam;
+    g.boat = view.boat;
+    g.meter = view.meter ?? CONFIG.meterStart ?? 20;
+    const h = view.heroes[0];
+    g.hero = Object.assign(createHero(h ? h.x : view.cam + W / 3, h ? h.y : LEDGE), { ground: view.level?.platforms?.[0] ?? null });
+  }
+
+  // ---------------------------------------------------------------- the frames
+
+  // A bird that has been in the air for `t` seconds, flown by its own update().
+  const flown = (t) => (e) => {
+    e.fly = 0.0001;
+    for (let i = Math.round(t * 120); i > 0; i--) e.update(1 / 120, g);
+  };
+
+  // A beat platform at phase `ph` of its bar.
+  const beatAtPhase = (ph) => (e) => {
+    e.offset = ph - g.beatCount;
+    try {
+      e.update(1, g);
+    } catch (err) {
+      console.error(`zone-sheet: beat update: ${err?.stack || err}`);
+    }
+    const lit = ph < e.on;
+    e.solid = lit ? "top" : null;
+    e.vis = lit ? 1 : 0;
+    e.warn = lit && ph > e.on - 0.5 ? (ph - e.on + 0.5) * 2 : 0;
+  };
+
+  // The Captain's vehicle after chasing for a while at a steady meter.
+  function chaserAt(meter, toot) {
+    const boat = createChaser(theme.chaser);
+    boat.reset?.();
+    const n = 330;
+    for (let i = 0; i < n; i++) {
+      const t = T - (n - 1 - i) / 60;
+      if (toot && i === n - 15) boat.toot?.();
+      boat.update(1 / 60, meter, t, beatAt(t).beat);
+    }
+    return boat;
+  }
+
+  const FRAMES = [
+    ["shelf, bar", (f) => {
+      const v = f.view();
+      v.put("", { type: "dock", x: -60, y: LEDGE, w: 1400 });
+      v.put("shelf 420", { type: "shelf", x: 30, y: 400, w: 420, h: 18 });
+      v.put("shelf 120", { type: "shelf", x: 480, y: 262, w: 120, h: 18 });
+      v.put("", { type: "notes", x: 240, y: 352, w: 150, h: 0, count: 3 });
+      // Every bar hangs 54 px above the ledge: the slide has to fit under it.
+      v.put("bar 100", { type: "bar", x: 700, w: 100, y: LEDGE - 54 });
+      v.put("bar 50", { type: "bar", x: 862, w: 50, y: LEDGE - 54 });
+      v.put("bar 140 and bar 100, side by side", { type: "bar", x: 980, w: 140, y: LEDGE - 54 }, { labelX: 1100 });
+      v.put("", { type: "bar", x: 1120, w: 100, y: LEDGE - 54 });
+      v.hero(120, 400, "stand");
+      v.hero(330, LEDGE, "run", { gait: PI * 0.5 });
+      v.hero(606, LEDGE, "run", { gait: PI });
+      v.hero(1128, LEDGE, "slide");
+      if (GUIDES) v.caption.push("ticks: a shelf's top surface (y) and its underside (y + h), a bar's bottom edge (y)");
+    }],
+    ["ledge, block, crumble", (f) => {
+      const v = f.view();
+      v.put("ledge", { type: "dock", x: 30, y: LEDGE, w: 500 }, { labelX: 110 });
+      v.put("block 80 x 80", { type: "crate", x: 190, y: LEDGE, w: 80, h: 80 });
+      v.put("critter", { type: "critter", x: 230, y: LEDGE - 80 }, { at: [230, 366] });
+      v.put("blocks 80 x 70", { type: "crate", x: 290, y: LEDGE, w: 80, h: 70 });
+      v.put("", { type: "crate", x: 290, y: LEDGE - 70, w: 80, h: 70 });
+      v.put("breakable 90 x 90, 90 x 70", { type: "crate", x: 395, y: LEDGE, w: 90, h: 90, breakable: true });
+      v.put("", { type: "crate", x: 395, y: LEDGE - 90, w: 90, h: 70, breakable: true });
+      v.put("shelf 240", { type: "shelf", x: 200, y: 270, w: 240, h: 18 }, { at: [320, 240] });
+      v.put("crumble", { type: "crumble", x: 640, y: LEDGE, w: 150 });
+      v.put("crumble, about to go", { type: "crumble", x: 830, y: LEDGE, w: 150 }, {
+        setup(e) {
+          e.onLand(g.hero, g);
+          e.update(0.3, g);
+        },
+      });
+      v.put("crumble, falling", { type: "crumble", x: 1020, y: LEDGE, w: 150 }, {
+        setup(e) {
+          e.onLand(g.hero, g);
+          const steps = Math.round(((CONFIG.crumbleDelay ?? 0.6) + 0.2) * 120);
+          for (let i = 0; i < steps; i++) e.update(1 / 120, g);
+        },
+      });
+      v.put("", { type: "dock", x: 1210, y: LEDGE, w: 200 });
+      v.put("", { type: "notes", x: 700, y: 420, w: 190, h: 60, count: 3 });
+      v.hero(100, LEDGE, "stand");
+    }],
+    ["hook, lift, balloon, ghost", (f) => {
+      const v = f.view();
+      v.put("", { type: "dock", x: -60, y: LEDGE, w: 230 });
+      v.hero(95, LEDGE, "run", { gait: PI * 0.5 });
+      v.put("hook", { type: "hook", x: 285, y: 285 });
+      // A second hook with the hero on it: rope length L at angle th, held GRIP above his feet.
+      const L = 150;
+      const th = 0.32;
+      const hx = 430;
+      const hy = 285;
+      const fx = hx + Math.sin(th) * L;
+      const fy = hy + Math.cos(th) * L + GRIP;
+      const inUse = v.put("hook, in use", { type: "hook", x: hx, y: hy });
+      inUse.hero = () => ({ x: v.cam + fx, y: fy, ground: null, swing: { hook: inUse.e, L, theta: th, omega: 0, t: 0.4 } });
+      v.hero(fx, fy, "swing", { reach: { dx: hx - fx, dy: hy - fy } });
+      const move = (e) => e.update(0, g);
+      v.put("lift", { type: "lift", x: 590, y: 470, w: 160, range: 60, speed: 1.4, phase: 0 }, { setup: move });
+      v.put("balloon", { type: "balloon", x: 800, y: 440 }, { setup: move });
+      v.put("balloon", { type: "balloon", x: 881, y: 440 }, { setup: move });
+      v.put("", { type: "dock", x: 980, y: LEDGE, w: 420 });
+      v.put("ghost", { type: "ghost", x: 1030, y: 450, range: 6 }, { setup: move });
+      v.put("ghost, whistled", { type: "ghost", x: 1110, y: 450, range: 6 }, {
+        setup(e) {
+          e.whistled();
+          e.update(0.4, g);
+        },
+      });
+      v.hero(1200, LEDGE, "stand");
+    }],
+    ["beat, spring, switch", (f) => {
+      const v = f.view();
+      v.put("", { type: "dock", x: -60, y: LEDGE, w: 420 });
+      v.hero(62, LEDGE, "stand");
+      v.put("spring", { type: "spring", x: 165, y: LEDGE });
+      v.put("spring, sprung", { type: "spring", x: 250, y: LEDGE }, { setup: (e) => (e.squish = 1) });
+      const beat = (x) => ({ type: "beat", x, y: LEDGE, w: 170, period: 4, on: 3.5, offset: 0 });
+      v.put("beat, solid", beat(415), { setup: beatAtPhase(1) });
+      v.put("beat, about to go", beat(622), { setup: beatAtPhase(3.3) });
+      v.put("beat, gone", beat(829), { setup: beatAtPhase(3.75) });
+      v.put("", { type: "notes", x: 545, y: 440, w: 130, h: 60, count: 2 });
+      v.put("", { type: "dock", x: 1040, y: LEDGE, w: 400 });
+      // The hero is coming up to the first switch, so a skin can prompt.
+      v.put("switch", { type: "switch", x: 1100, y: LEDGE }, { hero: () => ({ x: v.cam + 870, y: LEDGE }) });
+      v.put("switch, thrown", { type: "switch", x: 1205, y: LEDGE }, {
+        setup(e) {
+          e.used = true;
+          e.update(1, g);
+        },
+      });
+    }],
+    ["decorations and birds", (f) => {
+      const v = f.view();
+      const end = 1110;
+      v.put("", { type: "dock", x: -60, y: LEDGE, w: end + 60 });
+      const step = kinds.length > 1 ? Math.min(180, 540 / (kinds.length - 1)) : 0;
+      kinds.forEach((k, i) => v.put(k, { type: "deco", kind: k, x: 250 + i * step, y: LEDGE }));
+      v.put("stack", { type: "deco", kind: "stack", x: 955, y: LEDGE });
+      // On the end of a ledge, where the level builder perches it.
+      v.put(`${perch}, perched`, { type: "deco", kind: perch, x: end - 16, y: LEDGE - 26 }, { labelX: end - 40 });
+      // The same bird 0.1, 0.4 and 0.8 s after take-off, as the game shows it.
+      for (const t of [0.1, 0.4, 0.8]) {
+        v.put(t === 0.8 ? "0.1, 0.4 and 0.8 s after take-off" : "", { type: "deco", kind: perch, x: end + 20 + t, y: LEDGE - 26 }, { setup: flown(t), at: [1180, 258] });
+      }
+      // And at full size, the way the zone's bird function is asked to paint
+      // it: into a 96 px box round the point it is given.
+      [[1127, 0.3], [1228, 0.42]].forEach(([cx, t], i) => {
+        v.put(i ? "" : "in flight at full size: it must stay inside its 96 px box", { type: "deco", kind: perch, x: cx + i * 0.25, y: LEDGE }, {
+          at: [1140, 62],
+          setup(e) {
+            flown(t)(e);
+            e.x = v.cam + cx - e.gx;
+            e.y = 150 + 24 - e.gy;
+          },
+          draw(e) {
+            const bx = e.x + e.gx;
+            const by = e.y - 24 + e.gy;
+            const td = theme.decos?.[e.kind];
+            if (td) td(ctx, e, g);
+            else if (scenery?.gull) scenery.gull(ctx, bx, by, 1.15, Math.sin(e.fly * 16), true);
+            ctx.strokeStyle = C.ash;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 4]);
+            ctx.strokeRect(bx - 48, by - 48, 96, 96);
+          },
+        });
+      });
+      v.hero(95, LEDGE, "stand");
+      v.headBand = true;
+    }],
+    ["the landing", (f) => {
+      const v = f.view();
+      const lx = 420; // offsets from here are the ones the level builder uses
+      v.landingX = v.cam + lx;
+      v.put("landing: sign, pole and pennant", { type: "dock", x: -60, y: LEDGE, w: 1400, landing: true }, { labelX: lx - 70 });
+      v.put(kinds[0], { type: "deco", kind: kinds[0], x: 60, y: LEDGE });
+      v.put("shed", { type: "deco", kind: "shed", x: lx + 120, y: LEDGE }, { labelX: lx + 270 });
+      v.put("stack, flipped", { type: "deco", kind: "stack", x: lx + 500, y: LEDGE, flip: true });
+      v.put(perch, { type: "deco", kind: perch, x: lx + 580, y: LEDGE });
+      v.hero(1150, LEDGE, "dance");
+      v.headBand = true;
+    }],
+    ["the Captain's vehicle", (f) => {
+      captain(f.view(0, W / 2), 20);
+      captain(f.view(W / 2, W / 2), 60);
+    }],
+    ["the Captain's vehicle, close", (f) => {
+      captain(f.view(0, W / 2), 95);
+      captain(f.view(W / 2, W / 2), 95, { toot: true, pose: "slide" });
+    }],
+  ];
+
+  // One half-frame of the chase: the left half of the screen, with the hero
+  // where the camera keeps him.
+  function captain(v, meter, { toot = false, pose = "run" } = {}) {
+    v.put("", { type: "dock", x: -300, y: LEDGE, w: 1300 });
+    v.hero(W * (CONFIG.cameraLead ?? 1 / 3), LEDGE, pose, { gait: PI * 0.5 });
+    v.meter = meter;
+    v.chase = { meter, toot };
+    v.caption.push(`meter ${meter}${toot ? ", with a toot" : ""}`);
+  }
+
+  // ---------------------------------------------------------------- lay the sheet out
+
+  const frames = [];
+  FRAMES.forEach(([title, fill], i) => {
+    const n = i + 1;
+    if (PICK.length && !PICK.includes(String(n))) return;
+    const f = { n, title, views: [], fill };
+    f.view = (left = 0, width = W) => {
+      const v = new View(600 + i * 1500 + f.views.length * 700, left, width);
+      f.views.push(v);
+      return v;
+    };
+    frames.push(f);
+  });
+  if (!frames.length) return fatal([`No frame matches &frame=${PICK.join(",")}.`, `Frames are numbered 1 to ${FRAMES.length}.`]);
+
+  const rows = frames.length * (DARK ? 2 : 1);
+  resize(rows * H);
+  const size = `${W} x ${FRAMES.length * H * (DARK ? 2 : 1)}`;
+
+  for (const f of frames) {
+    const made = attempt(`frame ${f.n}`, () => {
+      f.fill(f);
+      for (const v of f.views) {
+        v.build();
+        enter(v);
+        v.setup();
+        if (v.chase) {
+          try {
+            v.boat = chaserAt(v.chase.meter, v.chase.toot);
+          } catch (e) {
+            v.boatProblem = String(e?.message || e);
+            console.error(`zone-sheet: the Captain's vehicle "${theme.chaser}": ${e?.stack || e}`);
+          }
+        }
+      }
+    });
+    if (made) f.problem = made;
+  }
+
+  // ---------------------------------------------------------------- drawing
+
+  // A small serif label on a paper tag (ink on paper reads on any backdrop).
+  // `alert` turns it into a loud one for errors; `within` is the width of
+  // the view it must stay inside.
+  function tag(x, y, text, { align = "center", alert = false, measure = false, within = 0 } = {}) {
+    ctx.font = `${alert ? "bold " : ""}12px ${SERIF}`;
+    const w = Math.ceil(ctx.measureText(text).width) + 12;
+    const h = 18;
+    let x0 = align === "center" ? x - w / 2 : align === "right" ? x - w : x;
+    if (within) x0 = Math.max(6, Math.min(within - w - 6, x0));
+    if (measure) return [x0, w];
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.roundRect(Math.round(x0) + 0.5, Math.round(y) + 0.5, w, h, 4);
+    ctx.globalAlpha = alert ? 1 : 0.9;
+    ctx.fillStyle = alert ? C.ink : C.paper;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = alert ? 2 : 1;
+    ctx.strokeStyle = alert ? C.paper : C.slate;
+    ctx.stroke();
+    ctx.fillStyle = alert ? C.paper : C.ink;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, Math.round(x0) + 6, Math.round(y) + h / 2 + 1);
+    ctx.restore();
+    return [x0, w];
+  }
+
+  const short = (s, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+  // Where an entity is, in view coordinates: [centre x, top y].
+  function whereIs(view, it) {
+    const e = it.e ?? it.o;
+    const x = (e.x ?? it.o.x) + (it.o.type === "deco" ? 0 : (e.w ?? it.o.w ?? 0) / 2) - view.cam;
+    const y = it.o.type === "bar" ? e.y - 30 : it.o.type === "deco" ? (e.y ?? LEDGE) - 60 : e.cy ?? e.y ?? LEDGE;
+    return [x, y];
+  }
+
+  function source(it) {
+    const o = it.o;
+    if (o.type === "deco") return theme.decos?.[o.kind] ? "theme" : "default";
+    const slot = SLOT[o.type];
+    if (!slot) return "";
+    if (theme.skins?.[slot]) return "skin";
+    return typeof it.e?.draw === "function" ? "default" : "no skin yet";
+  }
+
+  function drawItem(view, it, cells) {
+    const e = it.e;
+    const what = `${it.label || it.o.type} (${source(it) || it.o.type})`;
+    let missing = false;
+    const before = g.hero;
+    if (it.hero) g.hero = Object.assign(createHero(0, LEDGE), before, it.hero());
+    const problem = attempt(what, () => {
+      if (it.draw) it.draw(e);
+      else if (typeof e.draw === "function") e.draw(ctx, g);
+      else {
+        const sk = theme.skins?.[SLOT[e.type]];
+        if (sk) sk(ctx, e, g);
+        else missing = true;
+      }
+    });
+    g.hero = before;
+    const [cx, cy] = whereIs(view, it);
+    if (missing) {
+      // Its box, as the level describes it, so the gap can be judged.
+      const box = e.type === "bar" ? [e.x, -20, e.w, e.y + 20] : [e.x, e.y, e.w, e.h ?? 18];
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = C.ink;
+      ctx.strokeRect(...box);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = C.paper;
+      ctx.strokeRect(...box);
+      ctx.restore();
+      if (!it.at) cells.push({ x: cx, y: cy - 9, text: "no skin yet" });
+    }
+    if (problem) cells.push({ x: cx, y: cy - 30, text: short(`${it.label || it.o.type}: ${problem}`), alert: true });
+  }
+
+  function drawView(f, view, dark) {
+    const cells = []; // tags drawn where an item is (or should be)
+    const alerts = []; // problems of the view as a whole
+    enter(view);
+    if (dark) {
+      ctx.fillStyle = C.charcoal;
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      const p = attempt("drawBackground", () => theme.drawBackground(ctx, view.cam, g));
+      if (p) alerts.push(`drawBackground: ${p}`);
+    }
+
+    // The world, in Game.draw's order.
+    const level = view.level;
+    const names = Object.keys(level).filter((k) => Array.isArray(level[k]) && k !== "hints");
+    const order = [...ORDER.filter((k) => names.includes(k))];
+    for (const k of names) if (!order.includes(k)) order.splice(order.indexOf("platforms") + 1, 0, k);
+    ctx.save();
+    ctx.translate(-view.cam, 0);
+    for (const k of order) {
+      for (const e of level[k]) {
+        const it = e.sheetItem ?? { label: "", o: { type: e.type, x: e.x }, e };
+        drawItem(view, it, cells);
+      }
+      if (k === "platforms") for (const e of view.loose) drawItem(view, e.sheetItem, cells);
+    }
+    ctx.restore();
+    for (const it of view.items) {
+      if (it.e || !it.problem) continue;
+      const [cx, cy] = whereIs(view, it);
+      cells.push({ x: cx, y: cy - 30, text: short(`${it.label || it.o.type}: ${it.problem}`), alert: true });
+    }
+
+    if (view.boat) {
+      const p = attempt(`the Captain's vehicle "${theme.chaser}"`, () => view.boat.draw(ctx, g));
+      if (p) alerts.push(`vehicle ${theme.chaser}: ${p}`);
+    } else if (view.boatProblem) alerts.push(`vehicle ${theme.chaser}: ${view.boatProblem}`);
+
+    ctx.save();
+    ctx.translate(-view.cam, 0);
+    for (const h of view.heroes) {
+      const air = h.pose === "swing" || h.pose === "jump" || h.pose === "fall" || h.pose === "dive";
+      const p = attempt("hero", () => drawHero(ctx, { t: T, gait: PI * 0.5, squash: 1, whistle: 0, scale: HERO, beat: g.beat, shadow: !air, ...h }));
+      if (p) alerts.push(`hero: ${p}`);
+    }
+    ctx.restore();
+
+    if (!dark) {
+      const p = attempt("drawForeground", () => theme.drawForeground(ctx, view.cam, g));
+      if (p) alerts.push(`drawForeground: ${p}`);
+    }
+
+    // Guides for shelves and bars: a tick on each side at the lines a skin
+    // has to meet. A shelf's top surface is its y and it is h thick; the
+    // heavy part of a bar ends exactly on its y.
+    if (GUIDES) {
+      const boxes = view.items.filter((it) => it.e && (it.o.type === "shelf" || it.o.type === "bar")).map((it) => it.e);
+      ctx.save();
+      ctx.translate(-view.cam, 0);
+      ctx.lineCap = "butt";
+      for (const e of boxes) {
+        const lines = e.type === "bar" ? [e.y] : [e.y, e.y + (e.h ?? 18)];
+        for (const side of [-1, 1]) {
+          const edge = side < 0 ? e.x : e.x + e.w;
+          // No tick where the next piece starts.
+          if (boxes.some((o) => o !== e && o.type === e.type && Math.abs((side < 0 ? o.x + o.w : o.x) - edge) < 1)) continue;
+          for (const [lw, color] of [[3, C.ink], [1, C.paper]]) {
+            ctx.lineWidth = lw;
+            ctx.strokeStyle = color;
+            ctx.beginPath();
+            for (const y of lines) {
+              ctx.moveTo(edge + side * 4, y);
+              ctx.lineTo(edge + side * 13, y);
+            }
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // Guide for the vehicle: over the last 30 px before its front, nothing
+    // of it may rise above the ledge top, or it hides the hero's footing.
+    if (view.boat && GUIDES && Number.isFinite(view.boat.bow)) {
+      const bx = view.boat.bow;
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.lineCap = "butt";
+      for (const [lw, color] of [[4, C.ink], [2, C.paper]]) {
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(bx - 30, LEDGE - 1);
+        ctx.lineTo(bx - 30, LEDGE - 64);
+        ctx.lineTo(bx, LEDGE - 64);
+        ctx.lineTo(bx, LEDGE - 1);
+        ctx.stroke();
+      }
+      ctx.restore();
+      view.caption.push(`front at x ${Math.round(bx)}; keep the bracket (ledge top, last 30 px) empty`);
+    }
+
+    // Guide for dressing: the band the hero's head and cap travel through
+    // as he runs along a ledge. Dark shapes there fuse with him.
+    if (view.headBand && GUIDES) {
+      ctx.save();
+      ctx.lineCap = "butt";
+      for (const [lw, color] of [[4, C.ink], [2, C.paper]]) {
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(14, LEDGE - 100);
+        ctx.lineTo(4, LEDGE - 100);
+        ctx.lineTo(4, LEDGE - 200);
+        ctx.lineTo(14, LEDGE - 200);
+        ctx.stroke();
+      }
+      ctx.restore();
+      tag(4, LEDGE - 226, "head and cap band: keep dark shapes out of it", { align: "left" });
+    }
+
+    // Labels: a tag at each item that needs one, then the names in rows
+    // along the bottom, under their items.
+    for (const c of cells) tag(c.x, c.y, c.text, { alert: c.alert, within: view.width });
+    const labels = [];
+    for (const it of view.items) {
+      if (!it.label) continue;
+      const src = source(it);
+      const text = `${it.label}${src ? ` · ${src}` : ""}${it.problem || !it.e ? " · ERROR" : ""}`;
+      if (it.at) tag(it.at[0], it.at[1], text, { within: view.width });
+      else labels.push({ x: it.labelX ?? whereIs(view, it)[0], text });
+    }
+    labels.sort((a, b) => a.x - b.x);
+    const rowsUsed = [[], [], []];
+    for (const l of labels) {
+      const [x0, w] = tag(l.x, 0, l.text, { measure: true, within: view.width });
+      let r = rowsUsed.findIndex((row) => row.every(([a, b]) => x0 > b + 6 || x0 + w < a - 6));
+      if (r < 0) r = rowsUsed.length - 1;
+      rowsUsed[r].push([x0, x0 + w]);
+      tag(x0, 646 + r * 23, l.text, { align: "left" });
+    }
+    return alerts;
+  }
+
+  let row = 0;
+  for (const f of frames) {
+    for (const dark of DARK ? [false, true] : [false]) {
+      const top = row++ * H;
+      ctx.save();
+      ctx.translate(0, top);
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.clip();
+      ctx.fillStyle = dark ? C.charcoal : C.silver;
+      ctx.fillRect(0, 0, W, H);
+      const alerts = f.problem ? [`frame ${f.n}: ${f.problem}`] : [];
+      for (const view of f.views) {
+        if (!view.level) continue;
+        ctx.save();
+        ctx.translate(view.left, 0);
+        ctx.beginPath();
+        ctx.rect(0, 0, view.width, H);
+        ctx.clip();
+        const p = attempt(`frame ${f.n}`, () => alerts.push(...drawView(f, view, dark)));
+        if (p) alerts.push(`frame ${f.n}: ${p}`);
+        if (view.caption.length) tag(view.width / 2, 692, view.caption.join(" · "));
+        ctx.restore();
+        if (view.left > 0) {
+          ctx.fillStyle = C.ink;
+          ctx.fillRect(view.left - 1.5, 0, 3, H);
+        }
+      }
+      // Caption, and anything that went wrong.
+      let y = 8;
+      tag(8, y, `${ZONE} · ${f.n} of ${FRAMES.length} · ${f.title}${dark ? " · on charcoal" : ""} · t ${T}, beat ${g.beat.toFixed(2)}, hero × ${HERO}`, { align: "left" });
+      if (row === 1) {
+        y += 22;
+        tag(8, y, `whole sheet ${size} (shoot with --size=${size.replace(/ /g, "")}) · one frame: &frame=1..${FRAMES.length} · also &dark=1 &t= &beat= &hero= &zoom= &guides=0`, { align: "left" });
+      }
+      for (const a of alerts) {
+        y += 22;
+        tag(8, y, short(a, 150), { align: "left", alert: true });
+      }
+      ctx.restore();
+    }
+  }
+
+  window.sheet = { zone: ZONE, frames: frames.map((f) => f.n), width: W * ZOOM, height: rows * H * ZOOM };
+}
+
+try {
+  await main();
+} catch (e) {
+  try {
+    fatal(["The sheet failed:", e?.message || e, ...(e?.stack?.split("\n").slice(1, 5) || [])]);
+  } catch (err) {
+    console.error(`zone-sheet: ${e?.stack || e}`);
+  }
+}
+window.done = true;
+</script>

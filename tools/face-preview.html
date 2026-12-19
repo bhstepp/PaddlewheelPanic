@@ -1,10 +1,60 @@
-<!doctype html><meta charset="utf-8"><body style="margin:0;background:#cfcbc3">
-<canvas id="c" width="1600" height="700"></canvas>
+<!doctype html><meta charset="utf-8"><title>Hero faces</title><body style="margin:0">
+<canvas id="c"></canvas>
 <script type="module">
-// Face close-ups for review: open grin, closed smile, whistle, hurt.
+// Head close-ups for art review: every expression and every head angle the
+// poses use, on a light (silver) and a dark (charcoal) backdrop.
+//   ?halo=0   without the paper rim
+//   ?scale=2.5  size of the heads
 import { drawHero } from "../www/src/art/hero.js";
-const ctx = document.getElementById("c").getContext("2d");
-ctx.fillStyle = "#cfcbc3"; ctx.fillRect(0, 0, 1600, 700);
-const poses = [["jump", 0], ["stand", 0], ["run", 1], ["hurt", 0]];
-poses.forEach(([pose, w], i) => drawHero(ctx, { x: 230 + i * 390, y: 1060, pose, t: 0.4, scale: 5, whistle: w, shadow: false }));
+import { PALETTE as C } from "../www/src/art/palette.js";
+const q = new URLSearchParams(location.search);
+document.body.style.background = C.silver;
+const W = 1600, H = 1360, BAND = H / 2;
+const canvas = document.getElementById("c");
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+canvas.width = W * dpr; canvas.height = H * dpr;
+canvas.style.cssText = `display:block;width:${W}px;height:${H}px`;
+const ctx = canvas.getContext("2d");
+ctx.scale(dpr, dpr);
+
+const scale = +(q.get("scale") || 2.5);
+const halo = q.get("halo") === "0" ? false : undefined;
+const PI = Math.PI;
+// [label, state, where the middle of the head is, in hero units from the feet]
+const FACES = [
+  ["grin (run)", { pose: "run", gait: PI * 0.5 }, [36, -128]],
+  ["smile (stand)", { pose: "stand" }, [20, -130]],
+  ["blink", { pose: "stand", t: 2.63 }, [20, -130]],
+  ["whistle", { pose: "run", gait: PI * 1.6, whistle: 1 }, [36, -128]],
+  ["shock (hurt)", { pose: "hurt" }, [-22, -128]],
+  ["shock (caught)", { pose: "caught" }, [10, -134]],
+  ["dive", { pose: "dive" }, [10, -156]],
+  ["slide", { pose: "slide" }, [-74, -26]],
+];
+
+const COLS = 4, CW = W / COLS, CH = BAND / 2;
+[[C.silver, C.ink], [C.charcoal, C.silver]].forEach(([bg, text], b) => {
+  const top = b * BAND;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, top, W, BAND);
+  FACES.forEach(([label, state, [hx, hy]], i) => {
+    const left = (i % COLS) * CW;
+    const cellTop = top + Math.floor(i / COLS) * CH;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, cellTop, CW, CH);
+    ctx.clip();
+    drawHero(ctx, {
+      x: left + CW / 2 - hx * scale,
+      y: cellTop + CH / 2 + 10 - hy * scale,
+      t: 0.4, scale, halo, shadow: false, ...state,
+    });
+    ctx.restore();
+    ctx.fillStyle = text;
+    ctx.font = "15px Georgia, serif";
+    ctx.textAlign = "left";
+    ctx.fillText(label, left + 14, cellTop + 24);
+  });
+});
+window.done = true;
 </script>

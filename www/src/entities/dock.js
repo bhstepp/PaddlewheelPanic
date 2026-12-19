@@ -1,9 +1,14 @@
 // Docks: long, solid, safe. The landing dock carries the flag post.
+//
+// The River's platform look, which the other zones' ledge skins follow: a
+// thick slab with a PAPER top (the lit surface you stand on) over a silver
+// face, one 4 px ink outline around it, a flat dark shadow right under it,
+// and a few fat, simple supports. Paper on top always means "land here".
 import { PALETTE as C, SERIF } from "../art/palette.js";
-import { roundRect, fillStroke } from "../art/draw.js";
 import { CONFIG } from "../config.js";
-import { rng, cached, plank, piling, rope, roughStroke } from "../art/ink.js";
+import { LINE, rng, cached, shape, cel, shapeCel, ink, piling } from "../art/ink.js";
 
+const TAU = Math.PI * 2;
 
 export class Dock {
   constructor(o) {
@@ -31,7 +36,7 @@ export class Dock {
     const { x, y, w } = this;
     const water = CONFIG.waterY;
     const sh = water + 60 - y + 6;
-    const spr = cached(`dock:${x}:${w}`, w + 12, sh, (c) => paintDock(c, w, water - y, x));
+    const spr = cached(`dock:${x}:${y}:${w}`, w + 12, sh, (c) => paintDock(c, w, water - y, x));
     ctx.drawImage(spr.canvas, x - 6, y - 6, spr.w, spr.h);
     // Mooring bollards at each end bounce on the beat.
     const bol = cached("dock:bollard", 40, 48, paintBollard);
@@ -46,153 +51,255 @@ export class Dock {
     if (this.landing) this.drawFlag(ctx, g);
   }
 
+  // The finish: a name board, a striped pole and a waving pennant. Shared by
+  // every zone (the board shows the theme's landingSign).
   drawFlag(ctx, g) {
     const fx = g.level.landing.x;
     const top = this.y - 230;
-    // Sign board.
+    const t = g.time;
+
+    const text = g.theme?.landingSign ?? "THE LANDING";
+    const sign = cached(`dock:sign:${text}`, SIGN_W, SIGN_H, (c) => paintSign(c, text));
     ctx.save();
     ctx.translate(fx - 150, this.y - 98);
     ctx.rotate(-0.03);
-    roundRect(ctx, -6, 30, 12, 70, 3);
-    fillStroke(ctx, C.charcoal, 3);
-    roundRect(ctx, -92, -16, 184, 54, 10);
-    fillStroke(ctx, C.paper, 5);
-    roundRect(ctx, -84, -9, 168, 40, 6);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = C.ink;
-    ctx.stroke();
-    ctx.fillStyle = C.ink;
-    ctx.font = `bold 21px ${SERIF}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(g.theme?.landingSign ?? "THE LANDING", 0, 12);
+    ctx.drawImage(sign.canvas, -SIGN_W / 2, -SIGN_TOP, SIGN_W, SIGN_H);
     ctx.restore();
-    // Pole.
-    roundRect(ctx, fx - 6, top, 12, this.y - top + 2, 5);
-    fillStroke(ctx, C.charcoal, 4);
-    ctx.beginPath();
-    ctx.arc(fx, top - 4, 10, 0, Math.PI * 2);
-    fillStroke(ctx, C.paper, 4);
-    // Waving pennant.
-    const t = g.time;
-    ctx.beginPath();
-    ctx.moveTo(fx + 6, top + 8);
-    for (let i = 0; i <= 10; i++) {
-      const u = i / 10;
-      ctx.lineTo(fx + 6 + u * 110, top + 8 + u * 30 + Math.sin(t * 6 - u * 5) * 8 * u);
-    }
-    for (let i = 10; i >= 0; i--) {
-      const u = i / 10;
-      ctx.lineTo(fx + 6 + u * 110, top + 68 - u * 30 + Math.sin(t * 6 - u * 5) * 8 * u);
-    }
-    ctx.closePath();
-    fillStroke(ctx, C.paper, 4);
-    ctx.fillStyle = C.ink;
-    ctx.beginPath();
-    ctx.arc(fx + 40, top + 38 + Math.sin(t * 6 - 1.8) * 3, 9, 0, Math.PI * 2);
+
+    const pole = cached("dock:pole", 44, POLE_H, paintPole);
+    ctx.drawImage(pole.canvas, fx - 22, top - 20, 44, POLE_H);
+
+    // The pennant: a paper streamer with one shadow fold along its lower
+    // edge and a star. It ripples from the hoist outward.
+    const hx = fx + 7;
+    const wave = (u) => Math.sin(t * 6 - u * 5) * 8 * u;
+    const upper = (u) => top + 8 + u * 30 + wave(u);
+    const lower = (u) => top + 68 - u * 30 + wave(u);
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(hx, upper(0));
+      for (let i = 1; i <= 10; i++) ctx.lineTo(hx + i * 11, upper(i / 10));
+      for (let i = 9; i >= 0; i--) ctx.lineTo(hx + i * 11, lower(i / 10));
+      ctx.closePath();
+    };
+    ctx.save();
+    ctx.lineJoin = "round";
+    trace();
+    ctx.fillStyle = C.paper;
     ctx.fill();
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = C.silver;
+    ctx.beginPath();
+    ctx.moveTo(hx, lower(0) - 9);
+    for (let i = 1; i <= 10; i++) ctx.lineTo(hx + i * 11, lower(i / 10) - 9 * (1 - i / 10) - 2);
+    ctx.lineTo(hx + 110, lower(1) + 20);
+    ctx.lineTo(hx, lower(0) + 20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    starPath(ctx, hx + 33, top + 38 + wave(0.3), 12.5);
+    ctx.fillStyle = C.ink;
+    ctx.fill();
+    trace();
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = LINE.prop;
+    ctx.stroke();
+    ctx.restore();
   }
 }
 
-// Paint a dock once: pilings, bracing, a shadowed underside, and a deck of
-// weathered boards. Local coordinates: deck top at y = 6, x offset 6.
+function starPath(ctx, x, y, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const rr = i % 2 ? r * 0.5 : r;
+    ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  ctx.closePath();
+}
+
+const dot = (ctx, x, y, r) => {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
+};
+
+// ---------------------------------------------------------------- the dock
+
+const SLAB = 24; // deck slab thickness
+const TREAD = 9; // the paper strip on top: the surface you walk on
+const SHADOW = 13; // the flat dark band right under the slab
+
+// Paint a dock once. Local coordinates: deck top at y = 6, x offset 6.
 function paintDock(ctx, w, waterDepth, seed) {
   const r = rng(seed + 17);
   const ox = 6;
   const top = 6;
   const water = top + waterDepth;
   const bottom = water + 54;
-  const n = Math.max(2, Math.round(w / 110) + 1);
+  const under = top + SLAB;
+
+  const inset = Math.min(22, w * 0.25);
+  const n = Math.max(2, Math.round(w / 150) + 1);
   const posts = [];
-  for (let i = 0; i < n; i++) posts.push(ox + 14 + ((w - 28) * i) / (n - 1));
+  for (let i = 0; i < n; i++) posts.push(ox + inset + ((w - inset * 2) * i) / (n - 1));
 
-  // Deep shadow under the deck.
-  const sh = ctx.createLinearGradient(0, top + 20, 0, water + 10);
-  sh.addColorStop(0, "rgba(23,22,20,0.75)");
-  sh.addColorStop(0.5, "rgba(23,22,20,0.35)");
-  sh.addColorStop(1, "rgba(23,22,20,0.1)");
-  ctx.fillStyle = sh;
-  ctx.fillRect(ox + 2, top + 20, w - 4, water - top - 10);
-
-  // Back row of pilings, smaller and darker for depth.
-  for (let i = 0; i < posts.length - 1; i++) {
-    const cx = (posts[i] + posts[i + 1]) / 2;
-    ctx.globalAlpha = 0.85;
-    ctx.fillStyle = C.charcoal;
-    ctx.fillRect(cx - 7, top + 22, 14, water - top - 18);
-    ctx.globalAlpha = 1;
-  }
-  // Cross-bracing boards between the front pilings.
-  for (let i = 0; i < posts.length - 1; i++) {
-    const a = posts[i];
-    const b = posts[i + 1];
-    for (const [x0, y0, x1, y1] of [[a, top + 28, b, top + 66], [a, top + 66, b, top + 28]]) {
-      const len = Math.hypot(x1 - x0, y1 - y0);
+  // One slanting brace per bay, leaning alternate ways.
+  const hi = under + SHADOW + 6;
+  const lo = water - 10;
+  if (lo - hi > 16) {
+    for (let i = 0; i < n - 1; i++) {
+      const [y0, y1] = i % 2 ? [lo, hi] : [hi, lo];
+      const x0 = posts[i];
+      const x1 = posts[i + 1];
       ctx.save();
       ctx.translate(x0, y0);
       ctx.rotate(Math.atan2(y1 - y0, x1 - x0));
-      plank(ctx, 0, -4, len, 8, r, { fill: C.ash, nails: false, line: 1.6 });
+      shapeCel(ctx, shape.rect(0, -4.5, Math.hypot(x1 - x0, y1 - y0), 9), { fill: C.ash, line: LINE.small });
       ctx.restore();
     }
   }
-  // Front pilings: round logs with rope, barnacles and a foam ring.
+
+  // Fat pilings with one shadow band, and a paper foam ring where each
+  // meets the water.
   for (const px of posts) {
-    piling(ctx, px, top + 18, bottom, 22, r, { cap: false });
-    if (r() < 0.55) {
-      for (let k = 0; k < 3; k++) {
-        const ry = top + 36 + k * 6;
-        rope(ctx, [[px - 12, ry], [px, ry + 3], [px + 12, ry]], 4);
-      }
-    }
-    ctx.fillStyle = C.ash;
-    for (let k = 0; k < 9; k++) {
-      ctx.beginPath();
-      ctx.arc(px + r.range(-9, 9), water - r.range(-2, 14), r.range(1, 2.6), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = C.charcoal;
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
-    }
-    // Dark waterline stain.
-    ctx.fillStyle = "rgba(23,22,20,0.45)";
-    ctx.fillRect(px - 11, water - 18, 22, 18);
+    piling(ctx, px, under - 2, bottom, 24, r, { cap: false });
     ctx.strokeStyle = C.paper;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.ellipse(px, water + 4, 18, 4, 0, 0.15, Math.PI - 0.15);
+    ctx.ellipse(px, water + 1, 19, 5, 0, 0.2, Math.PI - 0.2);
     ctx.stroke();
   }
 
-  // Stringer beam under the deck.
-  plank(ctx, ox + 2, top + 22, w - 4, 8, r, { fill: C.slate, nails: false, line: 1.8 });
+  // The deck's shadow: one flat dark band across everything under the slab.
+  ctx.fillStyle = C.charcoal;
+  ctx.fillRect(ox + 7, under - 2, w - 14, SHADOW + 2);
 
-  // Deck top: board ends seen in slight perspective.
-  ctx.fillStyle = C.silver;
-  ctx.fillRect(ox, top, w, 6);
-  ctx.strokeStyle = C.ash;
-  ctx.lineWidth = 1;
+  // The deck slab.
+  const slab = shape.round(ox, top, w, SLAB, 6);
+  cel(ctx, slab, { fill: C.silver, shade: C.ash, depth: 5 });
+  ctx.save();
+  ctx.clip(slab);
+  ctx.fillStyle = C.paper;
+  ctx.fillRect(ox, top, w, TREAD);
+  ctx.restore();
+  // The tread's front edge, and a few board seams on the face.
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.detail;
+  ctx.lineCap = "round";
   ctx.beginPath();
-  for (let bx = ox + r.range(8, 16); bx < ox + w - 4; bx += r.range(14, 22)) {
-    ctx.moveTo(bx, top + 0.5);
-    ctx.lineTo(bx - 1.5, top + 5.5);
+  ctx.moveTo(ox + 1, top + TREAD);
+  ctx.lineTo(ox + w - 1, top + TREAD);
+  for (let sx = ox + r.range(70, 130); sx < ox + w - 50; sx += r.range(120, 190)) {
+    ctx.moveTo(sx, top + TREAD);
+    ctx.lineTo(sx, top + SLAB);
   }
   ctx.stroke();
-  // Front fascia: two rows of boards with staggered joints.
-  for (const [y, hgt, fill] of [[top + 5, 9, C.ash], [top + 13, 10, C.slate]]) {
-    let x = ox;
-    while (x < ox + w - 1) {
-      const bw = Math.min(ox + w - x, r.range(70, 190));
-      plank(ctx, x, y, bw, hgt, r, { fill, line: 1.6 });
-      x += bw;
-    }
-  }
-  const outline = new Path2D();
-  outline.rect(ox, top, w, 23);
-  roughStroke(ctx, outline, 3.2);
+  ink(ctx, slab);
 }
 
+// A stubby mooring post with a mushroom cap and one fat turn of rope.
+// Painted in a 40 x 48 box, standing on y = 44.
 function paintBollard(ctx) {
-  const r = rng(5);
-  piling(ctx, 20, 8, 44, 20, r);
-  for (let k = 0; k < 3; k++) rope(ctx, [[9, 20 + k * 5], [20, 23 + k * 5], [31, 20 + k * 5]], 3.5);
+  shapeCel(ctx, shape.rect(11, 19, 18, 25), { fill: C.silver, shade: C.ash, depth: 6 });
+  const turn = shape.round(6.5, 28, 27, 11, 5.5);
+  cel(ctx, turn, { fill: C.paper, shade: C.silver, depth: 3.5 });
+  ctx.save();
+  ctx.clip(turn);
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.thin;
+  ctx.beginPath();
+  for (const tx of [15, 25]) {
+    ctx.moveTo(tx - 3, 40);
+    ctx.lineTo(tx + 3, 27);
+  }
+  ctx.stroke();
+  ctx.restore();
+  ink(ctx, turn, LINE.small);
+  shapeCel(ctx, shape.round(6, 11, 28, 10, 5), { fill: C.paper, shade: C.silver, depth: 3.5 });
+}
+
+// ---------------------------------------------------------------- the landing
+
+// The sign sprite: the board near the top, the post below it. drawFlag puts
+// sprite row SIGN_TOP at 98 px above the deck, so the post (which ends at
+// row SIGN_TOP + 102) stands on the tread.
+const SIGN_W = 264;
+const SIGN_H = 144;
+const SIGN_TOP = 34;
+const BOARD = { y: 6, h: 64, min: 184, max: 236 }; // the board is as wide as the name needs
+const POLE_H = 262;
+
+// The name board on its post. A sign that starts with "THE" gets the classic
+// two-line layout: a small THE between two rules over the name in big type.
+// The board grows with the name; past its widest, the type shrinks to fit.
+function paintSign(ctx, text) {
+  const cx = SIGN_W / 2;
+  const words = text.split(" ");
+  const twoLine = words.length > 1 && words[0] === "THE";
+  const name = twoLine ? words.slice(1).join(" ") : text;
+  let size = twoLine ? 27 : 24;
+  ctx.font = `bold ${size}px ${SERIF}`;
+  const tw = ctx.measureText(name).width;
+  const bw = Math.min(BOARD.max, Math.max(BOARD.min, Math.ceil(tw) + 56));
+  if (tw > bw - 52) size = Math.floor((size * (bw - 52)) / tw);
+  const bx = cx - bw / 2;
+
+  // Post.
+  const postTop = BOARD.y + BOARD.h - 8;
+  shapeCel(ctx, shape.rect(cx - 7, postTop, 14, SIGN_TOP + 102 - postTop), { fill: C.silver, shade: C.ash, depth: 5 });
+  // Board, with a nail at each end.
+  shapeCel(ctx, shape.round(bx, BOARD.y, bw, BOARD.h, 12), { fill: C.paper, shade: C.silver, depth: 7 });
+  ctx.fillStyle = C.ink;
+  dot(ctx, bx + 13, BOARD.y + BOARD.h / 2, 2.6);
+  dot(ctx, bx + bw - 13, BOARD.y + BOARD.h / 2, 2.6);
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (twoLine) {
+    ctx.font = `bold 12px ${SERIF}`;
+    const tw3 = ctx.measureText("T H E").width;
+    ctx.fillText("T H E", cx, BOARD.y + 17);
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = LINE.thin;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (const k of [-1, 1]) {
+      ctx.moveTo(cx + k * (tw3 / 2 + 8), BOARD.y + 16.5);
+      ctx.lineTo(cx + k * (tw3 / 2 + 30), BOARD.y + 16.5);
+    }
+    ctx.stroke();
+  }
+  ctx.font = `bold ${size}px ${SERIF}`;
+  ctx.fillText(name, cx, twoLine ? BOARD.y + 41 : BOARD.y + BOARD.h / 2 + 1);
+}
+
+// The finish pole: paper with bold slanting stripes, a ball on top and a
+// collar where it meets the deck. Painted in a 44-wide box, pole top at
+// y = 20, deck at y = 252.
+function paintPole(ctx) {
+  const cx = 22;
+  const top = 20;
+  const deck = 252;
+  const pole = shape.round(cx - 8, top, 16, deck - top, 4);
+  ctx.fillStyle = C.paper;
+  ctx.fill(pole);
+  ctx.save();
+  ctx.clip(pole);
+  ctx.fillStyle = C.ink;
+  for (let y = top + 34; y < deck; y += 40) {
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, y + 8);
+    ctx.lineTo(cx + 10, y - 8);
+    ctx.lineTo(cx + 10, y + 8);
+    ctx.lineTo(cx - 10, y + 24);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  ink(ctx, pole);
+  shapeCel(ctx, shape.round(cx - 14, deck - 8, 28, 12, 4), { fill: C.silver, shade: C.ash, depth: 4 });
+  shapeCel(ctx, shape.oval(cx, top - 3, 11), { fill: C.paper, shade: C.silver, depth: 5 });
 }

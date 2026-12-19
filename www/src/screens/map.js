@@ -4,7 +4,8 @@
 //
 // Layout grid: 56 px page margins; the header (totals, title) and the footer
 // (buttons) sit on those margins. Medallions alternate above and below the
-// river; each zone's three stops hug its medallion on the river side.
+// river; each zone's three stops hug its medallion on the river side, and
+// the river meanders between the two rows of stops.
 import { PALETTE as C, SERIF } from "../art/palette.js";
 import { TAU, makeLayer, layerRes, LINE, shape, cel, shapeCel, ink, inkBehind, tone, alpha } from "../art/ink.js";
 import { spacedText } from "../art/draw.js";
@@ -12,14 +13,14 @@ import { CONFIG } from "../config.js";
 import { ZONES } from "../zones/index.js";
 import { levelDef } from "../levels/index.js";
 import { levelRecord, isDone, totalStars, totalReels } from "../storage.js";
-import { button, inside, starRow, reelIcon } from "./common.js";
+import { button, inside, starRow, reelIcon, TAP_PAD } from "./common.js";
 
 const W = CONFIG.width;
 const H = CONFIG.height;
 
 const MARGIN = 56;
-const TITLE_Y = 52;
-const FOOT_Y = 634;
+const TITLE_Y = 59;
+const FOOT_Y = 627;
 const FOOT_H = 46;
 
 export const ZONE_POS = [
@@ -31,12 +32,18 @@ export const ZONE_POS = [
 ];
 const MED_R = 60; // medallion
 const PIC_R = 51; // the picture inside its frame (pictures are drawn for 47)
-const STOP_R = 24; // a level stop (48 px across; its tap target is 60)
+const STOP_R = 24; // a level stop (48 px across)
 const STOP_ARC = [
-  [-70, 104],
+  [-86, 104],
   [0, 114],
-  [70, 104],
+  [86, 104],
 ];
+// A stop's tap target, relative to its centre: the token and its star row.
+const STOP_HIT = { x: -35, y: -32, w: 70, h: 82 };
+const LIP = 4; // the ink edge an open stop stands on
+// Where a found reel's badge sits on its stop: on the rim at the lower
+// right, clear of the label and of the star row.
+const BADGE = [23, 17];
 
 export function nodePos(zi, li) {
   const [zx, zy] = ZONE_POS[zi];
@@ -57,9 +64,19 @@ export function isUnlocked(id) {
 // ---------------------------------------------------------------- the page
 
 let bg = null;
+const banners = []; // each zone's name ribbon, { x, y, w, h }, as last painted
 
+// The river's middle line. It bends down under the upper zones and up over
+// the lower ones (one bend every 225 px), so it keeps clear of both rows of
+// stops, with a small wobble so the bends are not all alike.
+const BEND = TAU / 450;
 function riverY(x) {
-  return 364 + 8 * Math.sin(x * 0.0096 + 0.5) + 3 * Math.sin(x * 0.027 + 1.3);
+  return 364 + 12 * Math.cos((x - 190) * BEND) + 2 * Math.sin(x * 0.023 + 0.9);
+}
+
+// Its half-width: fullest in the bends, narrowest where the trail fords it.
+function riverHalf(x) {
+  return 21.5 + 3.4 * Math.cos((x - 190) * BEND * 2) + 1.2 * Math.sin(x * 0.013 + 2);
 }
 
 function paintMap() {
@@ -72,12 +89,18 @@ function paintMap() {
   g.addColorStop(1, C.silver);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
+  // The river ends under the border's double rule.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(17, 17, W - 34, H - 34);
+  ctx.clip();
   paintRiver(ctx);
+  ctx.restore();
   // Names ride on the side away from the river.
   ZONES.forEach((z, i) => {
     const [x, y] = ZONE_POS[i];
     medallion(ctx, i, x, y);
-    banner(ctx, z.name, x, y > 400 ? y + MED_R + 2 : y - MED_R - 2);
+    banners[i] = banner(ctx, z.name, x, y > 400 ? y + MED_R + 2 : y - MED_R - 2);
   });
   compass(ctx, 150, 512, 40);
   helm(ctx, W - 150, 512, 40);
@@ -149,55 +172,147 @@ function helm(ctx, x, y, r) {
   ctx.restore();
 }
 
-// A bold ink double rule with square corner blocks.
-function paintBorder(ctx) {
+// The page's ink double rule, held at each corner by a round boss.
+export function pageBorder(ctx, color = C.ink) {
   ctx.save();
-  ctx.strokeStyle = C.ink;
+  ctx.strokeStyle = color;
   ctx.lineWidth = 6;
   ctx.strokeRect(17, 17, W - 34, H - 34);
   ctx.lineWidth = 2.5;
   ctx.strokeRect(27.5, 27.5, W - 55, H - 55);
-  ctx.fillStyle = C.ink;
-  for (const [x, y] of [[14, 14], [W - 30, 14], [14, H - 30], [W - 30, H - 30]]) ctx.fillRect(x, y, 16, 16);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (const [x, y] of [[22, 22], [W - 22, 22], [22, H - 22], [W - 22, H - 22]]) {
+    ctx.moveTo(x + 10, y);
+    ctx.arc(x, y, 10, 0, TAU);
+  }
+  ctx.fill();
   ctx.restore();
 }
 
-// The river: one clean ribbon, its lower bank a shade darker, a few short
-// paper ripples. It runs off both sides of the page under the border.
+function paintBorder(ctx) {
+  pageBorder(ctx, C.ink);
+}
+
+// One wave mark: a short arch, thick in the middle and tapering to both
+// tips (the River zone's wave dash).
+function wave(ctx, x, y, len, lw) {
+  const rise = len * 0.09;
+  ctx.beginPath();
+  ctx.moveTo(x - len / 2, y);
+  ctx.quadraticCurveTo(x, y - rise * 2 - lw * 0.6, x + len / 2, y);
+  ctx.quadraticCurveTo(x, y - rise * 2 + lw * 0.6, x - len / 2, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+// The river: one clean ribbon that swells in its bends and narrows at the
+// fords, its lower bank a shade darker, and a few paper wave marks in the
+// bends, clear of where the trail crosses.
 function paintRiver(ctx) {
   const top = [];
   const mid = [];
   const bot = [];
-  for (let x = -12; x <= W + 12; x += 6) {
+  for (let x = -12; x <= W + 12; x += 4) {
     const y = riverY(x);
+    const hw = riverHalf(x);
     const s = (riverY(x + 1) - riverY(x - 1)) / 2;
     const n = Math.hypot(1, s);
     const nx = -s / n;
     const ny = 1 / n;
-    top.push([x - nx * 21, y - ny * 21]);
-    mid.push([x + nx * 9, y + ny * 9]);
-    bot.push([x + nx * 21, y + ny * 21]);
+    top.push([x - nx * hw, y - ny * hw]);
+    mid.push([x + nx * hw * 0.42, y + ny * hw * 0.42]);
+    bot.push([x + nx * hw, y + ny * hw]);
   }
   ctx.fillStyle = tone(3.85);
   ctx.fill(shape.poly([...top, ...bot.slice().reverse()]));
   ctx.fillStyle = tone(3.35);
   ctx.fill(shape.poly([...mid, ...bot.slice().reverse()]));
   ctx.save();
+  ctx.fillStyle = C.paper;
   ctx.strokeStyle = C.paper;
-  ctx.lineWidth = 3;
-  ctx.lineCap = "round";
-  // Ripples sit under the zones, clear of where the trail crosses.
-  for (const x of [70, 190, 415, 640, 865, 1090, 1210]) {
-    const y = riverY(x) - 6;
-    ctx.beginPath();
-    ctx.moveTo(x - 9, y);
-    ctx.lineTo(x + 9, riverY(x + 18) - 6);
-    ctx.stroke();
+  ctx.lineWidth = 1.2;
+  ctx.lineJoin = "round";
+  // [x, offset from the middle line (in half-widths), length]
+  for (const [x, o, len] of [
+    [62, -0.35, 20], [120, 0.22, 14],
+    [166, -0.42, 22], [226, 0.14, 15],
+    [392, -0.32, 21], [448, 0.2, 14],
+    [616, -0.4, 22], [676, 0.16, 15],
+    [842, -0.34, 21], [898, 0.18, 14],
+    [1066, -0.4, 22], [1126, 0.14, 15],
+    [1196, -0.32, 18],
+  ]) {
+    wave(ctx, x, riverY(x) + o * riverHalf(x), len, 2.8);
   }
   ctx.restore();
 }
 
+// A little sidewheeler chugging down the river from left to right: a flat
+// two-tone silhouette with no outline and one puff of smoke, drawn every
+// frame over the page and under the trail. Built facing right, its
+// waterline at y = 0.
+let boat = null;
+function boatShapes() {
+  if (boat) return boat;
+  const hull = new Path2D();
+  hull.moveTo(-23, -6);
+  hull.lineTo(18, -6);
+  hull.quadraticCurveTo(23, -6.5, 27, -10);
+  hull.quadraticCurveTo(25, 0.5, 15, 3.5);
+  hull.lineTo(-18, 3.5);
+  hull.quadraticCurveTo(-23, 3, -23, -6);
+  hull.closePath();
+  const house = [shape.round(-18, -14, 28, 9, 2.5), shape.round(-3, -20.5, 9, 8, 2)];
+  const stack = shape.poly([[-13, -13], [-13, -28], [-15.5, -31.5], [-6.5, -31.5], [-9, -28], [-9, -13]]);
+  const box = new Path2D();
+  box.arc(3, -5, 9, Math.PI, TAU);
+  box.closePath();
+  return (boat = { hull, house, stack, box });
+}
+
+function steamer(ctx, t) {
+  const { hull, house, stack, box } = boatShapes();
+  const span = W + 160;
+  const x = ((t * 21 + 480) % span) - 80;
+  const y = riverY(x) + 4 + Math.sin(t * 2.4) * 0.8;
+  const slope = Math.atan2(riverY(x + 12) - riverY(x - 12), 24);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(29, 29, W - 58, H - 58);
+  ctx.clip();
+  ctx.translate(x, y);
+  ctx.rotate(slope + Math.sin(t * 2.4 + 1.2) * 0.025);
+  ctx.scale(0.9, 0.9);
+  // Its wake: two paper wave marks trailing off the stern.
+  ctx.fillStyle = C.paper;
+  ctx.strokeStyle = C.paper;
+  ctx.lineWidth = 1.2;
+  ctx.lineJoin = "round";
+  const w = Math.sin(t * 5) * 1.5;
+  wave(ctx, -31 + w, 2.5, 11, 3.4);
+  wave(ctx, -44 - w, 3.5, 7, 2.8);
+  // One puff at a time: out of the stack, drifting back and up, then gone.
+  const p = (t / 1.6) % 1;
+  const pr = (2.5 + 4 * p) * Math.min(1, (1 - p) / 0.3);
+  ctx.fillStyle = tone(3.3);
+  ctx.beginPath();
+  ctx.arc(-12 - 11 * p, -33 - 5 * p, pr, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = C.charcoal;
+  ctx.fill(stack);
+  ctx.fillStyle = C.slate;
+  for (const part of house) ctx.fill(part);
+  ctx.fillStyle = C.charcoal;
+  ctx.fill(hull);
+  ctx.fillStyle = C.ash;
+  ctx.fill(box);
+  ctx.restore();
+}
+
 // A zone name on a swallow-tailed ribbon across the foot of its medallion.
+// Returns the ribbon's box.
 function banner(ctx, name, x, y) {
   ctx.font = `italic bold 20px ${SERIF}`;
   const hw = ctx.measureText(name).width / 2 + 26;
@@ -216,11 +331,12 @@ function banner(ctx, name, x, y) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(name, x, y + 1);
+  return { x: x - hw, y: y - hh, w: hw * 2, h: hh * 2 };
 }
 
 // ---------------------------------------------------------------- medallions
 //
-// Each picture is drawn around (0, 0) inside a circle of radius PIC_R (43),
+// Each picture is drawn around (0, 0) inside a circle of radius PIC_R (51),
 // clipped by the frame: two or three bold, cel-shaded shapes that say what
 // the zone is. Outlines are LINE.small (3 px), details LINE.detail.
 
@@ -456,8 +572,9 @@ function medallion(ctx, zi, x, y, s = 1) {
   ctx.restore();
 }
 
-// A bold padlock: ink shackle, silver body, ink keyhole.
-function padlock(ctx, x, y, s = 1) {
+// A quiet padlock over a locked zone: silver, drawn in slate (a locked
+// zone is not something to tap, so it stays below the open stops).
+function padlock(ctx, x, y, s = 0.8) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
@@ -466,15 +583,28 @@ function padlock(ctx, x, y, s = 1) {
   sh.lineTo(-9, -9);
   sh.arc(0, -9, 9, Math.PI, TAU);
   sh.lineTo(9, 0);
-  ink(ctx, sh, 9.5);
-  ink(ctx, sh, 3.5, C.silver);
-  shapeCel(ctx, shape.round(-16, -3, 32, 26, 6), { fill: C.silver, shade: C.ash, line: LINE.prop });
-  ctx.fillStyle = C.ink;
+  ink(ctx, sh, 8.5, C.slate);
+  ink(ctx, sh, 3, C.silver);
+  shapeCel(ctx, shape.round(-16, -3, 32, 26, 6), { fill: C.silver, shade: C.ash, line: LINE.small / s, outline: C.slate });
+  ctx.fillStyle = C.slate;
   ctx.beginPath();
   ctx.arc(0, 7, 4, 0, TAU);
   ctx.fill();
   ctx.fillRect(-1.8, 8, 3.6, 8);
   ctx.restore();
+}
+
+// A locked zone recedes: its medallion and its ribbon under a paper wash
+// (one path, so the overlap is not washed twice), then the quiet padlock.
+function lockedZone(ctx, zi) {
+  const [x, y] = ZONE_POS[zi];
+  const p = new Path2D();
+  p.arc(x, y, MED_R + 3, 0, TAU);
+  const b = banners[zi];
+  if (b) p.rect(b.x - 3, b.y - 3, b.w + 6, b.h + 6);
+  ctx.fillStyle = alpha(C.paper, 0.5);
+  ctx.fill(p);
+  padlock(ctx, x, y - 2);
 }
 
 // ---------------------------------------------------------------- trail
@@ -495,7 +625,7 @@ function trailDots() {
   const n = pts.length;
   const clear = STOP_R + 8;
   // Room kept round each stop: its token, its reel badge and its stars.
-  const keep = pts.flatMap(([px, py]) => [[px, py, clear], [px + 20, py + 15, 17], [px, py + STOP_R + 16, 33]]);
+  const keep = pts.flatMap(([px, py]) => [[px, py, clear], [px + BADGE[0], py + BADGE[1], 17], [px, py + STOP_R + 16, 33]]);
   const dots = [];
   for (let i = 0; i < n - 1; i++) {
     const p0 = pts[Math.max(0, i - 1)];
@@ -553,22 +683,28 @@ function reelBadge(ctx, x, y, r) {
   reelIcon(ctx, x, y, r, { rim: C.paper });
 }
 
+// An open stop is a paper token standing on a 4 px ink lip, asking to be
+// pressed; a beaten one is an ink token pressed down onto its lip, with a
+// paper keyline. The star row and the reel badge stay put.
+
 function stop(ctx, x, y, id, rec) {
   const done = !!rec?.done;
+  const fy = done ? y + LIP : y;
   ctx.save();
-  ctx.lineWidth = LINE.prop;
-  ctx.strokeStyle = C.ink;
-  // The token stands on a 4 px ink lip.
-  ctx.beginPath();
-  ctx.arc(x, y + 4, STOP_R, 0, TAU);
-  ctx.fillStyle = C.ink;
-  ctx.fill();
-  ctx.stroke();
-  const face = shape.oval(x, y, STOP_R);
+  if (!done) {
+    ctx.beginPath();
+    ctx.arc(x, y + LIP, STOP_R, 0, TAU);
+    ctx.fillStyle = C.ink;
+    ctx.fill();
+    ctx.lineWidth = LINE.prop;
+    ctx.strokeStyle = C.ink;
+    ctx.stroke();
+  }
+  const face = shape.oval(x, fy, STOP_R);
   if (done) {
     ctx.fillStyle = C.ink;
     ctx.fill(face);
-    ink(ctx, shape.oval(x, y, STOP_R - 6), 2, C.paper);
+    ink(ctx, shape.oval(x, fy, STOP_R - 6), 2, C.paper);
   } else {
     cel(ctx, face, { fill: C.paper, shade: C.silver, depth: 5 });
   }
@@ -577,10 +713,10 @@ function stop(ctx, x, y, id, rec) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = done ? C.paper : C.ink;
-  ctx.fillText(id, x, y + 1);
+  ctx.fillText(id, x, fy + 1);
   ctx.restore();
   starRow(ctx, x, y + STOP_R + 16, rec?.stars ?? 0, 7, true);
-  if (rec?.reel) reelBadge(ctx, x + 20, y + 15, 8.5);
+  if (rec?.reel) reelBadge(ctx, x + BADGE[0], y + BADGE[1], 8.5);
 }
 
 function lockedStop(ctx, x, y) {
@@ -595,48 +731,59 @@ function lockedStop(ctx, x, y) {
   ctx.restore();
 }
 
-// The hero's tall white cap (white crown, black band, white visor, worn
-// tipped back), perched on the stop he is at and hopping, with a pulse
-// ring round the stop.
+// The hero's pilot's cap, after hero.js: the same flat-topped crown that
+// widens a little toward the top and the same slim visor (root and length),
+// in cap space with the origin in the middle of its base. On its own, away
+// from his black head, the band is drawn as a plain hat band: the dome he
+// wears it with reads as a blot without the head behind it.
 let capParts = null;
 function capShapes() {
   if (capParts) return capParts;
   const crown = new Path2D();
-  crown.moveTo(-9.5, 2);
-  crown.bezierCurveTo(-10.3, -9, -11.4, -20, -12, -27.5);
-  crown.bezierCurveTo(-12.8, -35, -8, -38.5, 0, -38.5);
-  crown.bezierCurveTo(8, -38.5, 12.8, -35, 12, -27.5);
-  crown.bezierCurveTo(11.4, -20, 10.3, -9, 9.5, 2);
+  crown.moveTo(-10, 2);
+  crown.lineTo(-12.8, -33);
+  crown.bezierCurveTo(-13, -36, -10.5, -38.5, -7.5, -38.5);
+  crown.lineTo(7.5, -38.5);
+  crown.bezierCurveTo(10.5, -38.5, 13, -36, 12.8, -33);
+  crown.lineTo(10, 2);
   crown.closePath();
-  crown.bounds = [-12.4, -38.5, 24.8, 40.5];
-  crown.size = 24;
+  crown.bounds = [-12.8, -38.5, 25.6, 40.5];
+  crown.size = 25;
   const band = new Path2D();
-  band.moveTo(-12.8, -5.5);
-  band.bezierCurveTo(-9, -12.5, 8, -12.5, 13.5, -7);
-  band.bezierCurveTo(16.5, -4.5, 16, 1, 12, 2.5);
-  band.quadraticCurveTo(0, 6.5, -12.2, 2);
-  band.bezierCurveTo(-14, 0.5, -14, -3.5, -12.8, -5.5);
+  band.moveTo(-12.9, -8.5);
+  band.quadraticCurveTo(0, -4.5, 12.9, -8.5);
+  band.quadraticCurveTo(14.6, -3, 12.3, 2.2);
+  band.quadraticCurveTo(0, 7, -12.3, 2.2);
+  band.quadraticCurveTo(-14.6, -3, -12.9, -8.5);
   band.closePath();
-  const a = 0.42;
-  const at = ([u, v]) => [12.5 + u * Math.cos(a) - v * Math.sin(a), 1 + u * Math.sin(a) + v * Math.cos(a)];
-  const v = [[-1, -6], [5, -8.6], [12, -7.6], [16, -3.6], [18.6, -0.5], [17, 5.6], [12, 5.7], [7, 6], [2, 6], [-1, 4.5]].map(at);
+  // The visor comes out of the band's front and, as the cap is worn on the
+  // map (tipped back by CAP.tilt), points forward and a little up.
+  const a = 0.15;
+  const at = ([u, v]) => [8.1 + u * Math.cos(a) - v * Math.sin(a), -1 + u * Math.sin(a) + v * Math.cos(a)];
+  const v = [[-2, -4.2], [4, -5.1], [10.5, -5.2], [16.5, -4.4], [22, -3.2], [22.5, 5.3], [16.5, 5.1], [10.5, 5.1], [4, 5.2], [-1, 4.6]].map(at);
   const visor = new Path2D();
   visor.moveTo(...v[0]);
   visor.bezierCurveTo(...v[1], ...v[2], ...v[3]);
   visor.bezierCurveTo(...v[4], ...v[5], ...v[6]);
   visor.bezierCurveTo(...v[7], ...v[8], ...v[9]);
   visor.closePath();
-  visor.bounds = [10, -6, 21, 14];
+  visor.bounds = [6, -6, 25, 14];
   visor.size = 10;
   return (capParts = { crown, band, visor });
 }
 
+// How the cap sits on its stop: scale, tilt (tipped back), its outline and
+// the paper keyline round it (so it stands off a black token), and how far
+// below the face's top edge its base sits.
+const CAP = { s: 0.88, tilt: -0.3, line: 3.5, key: 2.5, seat: 1 };
 // The box the cap is drawn in, relative to its stop (part of the stop's
 // tap target).
-const CAP_BOX = { x: -24, y: -STOP_R - 34, w: 50, h: 36 };
+const CAP_BOX = { x: -26, y: -70, w: 60, h: 42 };
 let capStop = null; // [x, y, id] of the stop wearing the cap, as last drawn
 
-function capMarker(ctx, x, y, t) {
+// A ring pulsing out from under the stop the cap is on (drawn before the
+// stops, so it passes behind the token and its stars).
+function pulse(ctx, x, y, t) {
   const k = (t * 0.8) % 1;
   ctx.save();
   ctx.lineWidth = 4;
@@ -644,15 +791,25 @@ function capMarker(ctx, x, y, t) {
   ctx.beginPath();
   ctx.arc(x, y + 2, STOP_R + 5 + k * 18, 0, TAU);
   ctx.stroke();
-  const hop = Math.abs(Math.sin(t * 3.4)) * 5;
-  const s = 0.74;
+  ctx.restore();
+}
+
+// The cap perched upright on its stop, tipped back like the hero wears it,
+// hopping and squashing a little each time it lands.
+function capMarker(ctx, x, y, t, sunk) {
+  ctx.save();
+  const p = (t * 1.1) % 1;
+  const air = Math.sin(p * Math.PI);
+  const land = Math.max(0, 1 - Math.min(p, 1 - p) / 0.12);
   const { crown, band, visor } = capShapes();
-  ctx.translate(x - 5, y - STOP_R + 7 - hop);
-  ctx.rotate(-0.32);
-  ctx.scale(s, s);
-  const w = S / s;
-  shapeCel(ctx, visor, { fill: C.paper, shade: C.silver, line: w });
-  shapeCel(ctx, crown, { fill: C.paper, shade: C.silver, line: w });
+  const s = CAP.s;
+  ctx.translate(x, y + (sunk ? LIP : 0) - STOP_R + CAP.seat - air * 6);
+  ctx.rotate(CAP.tilt - 0.06 * air);
+  ctx.scale(s * (1 + 0.06 * land), s * (1 - 0.1 * land));
+  const w = CAP.line / s;
+  for (const part of [crown, visor, band]) inkBehind(ctx, part, (CAP.line / 2 + CAP.key) / s, C.paper);
+  shapeCel(ctx, crown, { fill: C.paper, shade: C.silver, line: w, depth: 7 });
+  shapeCel(ctx, visor, { fill: C.paper, line: w });
   ctx.fillStyle = C.ink;
   ctx.fill(band);
   ink(ctx, band, w);
@@ -702,38 +859,43 @@ function totals(ctx) {
 export function drawMap(ctx, t, muted, focus) {
   if (!bg) bg = paintMap();
   ctx.drawImage(bg.canvas, 0, 0, W, H);
+  steamer(ctx, t);
   totals(ctx);
   drawTrail(ctx);
   ZONES.forEach((z, zi) => {
-    if (isUnlocked(z.levels[0])) return;
-    const [x, y] = ZONE_POS[zi];
-    ctx.fillStyle = alpha(C.paper, 0.62);
-    ctx.beginPath();
-    ctx.arc(x, y, PIC_R, 0, TAU);
-    ctx.fill();
-    padlock(ctx, x, y - 2);
+    if (!isUnlocked(z.levels[0])) lockedZone(ctx, zi);
   });
   capStop = null;
+  ZONES.forEach((z, zi) => {
+    const li = z.levels.indexOf(focus);
+    if (li >= 0 && isUnlocked(focus)) capStop = [...nodePos(zi, li), focus];
+  });
+  if (capStop) pulse(ctx, capStop[0], capStop[1], t);
   ZONES.forEach((z, zi) => {
     z.levels.forEach((id, li) => {
       const [x, y] = nodePos(zi, li);
       if (!isUnlocked(id)) lockedStop(ctx, x, y);
-      else {
-        stop(ctx, x, y, id, levelRecord(id));
-        if (focus === id) capStop = [x, y, id];
-      }
+      else stop(ctx, x, y, id, levelRecord(id));
     });
   });
-  if (capStop) capMarker(ctx, capStop[0], capStop[1], t);
+  if (capStop) capMarker(ctx, capStop[0], capStop[1], t, isDone(capStop[2]));
   for (const b of mapButtons()) {
     const label = b.id === "sound" ? (muted ? "SOUND: OFF" : "SOUND: ON") : b.label;
     button(ctx, b, label, { style: "dark", size: 18, spacing: 3 });
   }
 }
 
+// The stop a tap on a zone's medallion or ribbon opens: its first open stop
+// not yet beaten, else its first stop. Null while the zone is locked.
+function zoneStop(zi) {
+  const open = ZONES[zi].levels.filter(isUnlocked);
+  if (!open.length) return null;
+  return open.find((id) => !isDone(id)) ?? open[0];
+}
+
 // Returns { level } or { button } or null.
 export function mapTap(x, y) {
-  for (const b of mapButtons()) if (inside(x, y, b)) return { button: b.id };
+  for (const b of mapButtons()) if (inside(x, y, b, TAP_PAD)) return { button: b.id };
   if (capStop && isUnlocked(capStop[2])) {
     const [cx, cy, id] = capStop;
     if (inside(x - cx, y - cy, CAP_BOX)) return { level: id };
@@ -742,14 +904,22 @@ export function mapTap(x, y) {
     const levels = ZONES[zi].levels;
     for (let li = 0; li < levels.length; li++) {
       const [nx, ny] = nodePos(zi, li);
-      if (Math.hypot(x - nx, y - ny) < 30 && isUnlocked(levels[li])) return { level: levels[li] };
+      if (inside(x - nx, y - ny, STOP_HIT) && isUnlocked(levels[li])) return { level: levels[li] };
+    }
+  }
+  for (let zi = 0; zi < ZONES.length; zi++) {
+    const [zx, zy] = ZONE_POS[zi];
+    const onRibbon = banners[zi] && inside(x, y, banners[zi]);
+    if (Math.hypot(x - zx, y - zy) < MED_R + 8 || onRibbon) {
+      const id = zoneStop(zi);
+      return id ? { level: id } : null;
     }
   }
   return null;
 }
 
 // A zone's medallion, for lobby cards in the booth. s scales it (1 = map size,
-// 52 px radius).
+// 60 px radius).
 export function zoneVignette(ctx, zi, x, y, s = 1) {
   medallion(ctx, zi, x, y, s);
 }

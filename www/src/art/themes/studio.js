@@ -20,7 +20,7 @@
 //   Foreground The ink flood is solid ink; what lies in it is charcoal.
 import { PALETTE as C } from "../palette.js";
 import { CONFIG } from "../../config.js";
-import { TAU, LINE, rng, makeLayer, layerRes, cached, shape, cel, shapeCel, ink, inkBehind, rimShade, rope, tone, alpha } from "../ink.js";
+import { TAU, LINE, rng, makeLayer, layerRes, cached, shape, cel, shapeCel, ink, inkBehind, tone, alpha } from "../ink.js";
 import { puff } from "../draw.js";
 import { registerChaser } from "../../entities/chasers.js";
 import { Chaser, captain } from "../../entities/chaser.js";
@@ -36,19 +36,20 @@ const DADO = tone(3.88);
 const RAIL = tone(3.7);
 const GLASS = tone(4.66);
 const GLINT = tone(4.9);
-const FRAME = tone(3.72);
-const SILL = tone(3.55);
+const FRAME = tone(3.92);
+const SILL = tone(3.84);
 const SHAFT = alpha(C.paper, 0.26);
 const SHEET = tone(4.84);
 const CAST = alpha(C.slate, 0.2); // the shadow a pinned sheet casts on the wall
 const PEG = tone(4.3);
-const PIN = tone(3.1);
+const PIN = tone(3.5);
 const DOODLE = C.slate;
-const BOARD = tone(3.7);
-const BOTTLE = [tone(3.62), tone(3.82), tone(4.06)]; // dark glass, mid, clear glass
-const DESK = tone(3.56);
-const DESK_DARK = tone(3.34); // its front edge and legs
+const BOARD = tone(3.9);
+const BOTTLE = [tone(3.76), tone(3.94), tone(4.14)]; // dark glass, mid, clear glass
+const DESK = tone(3.56); // the mid layer: a clear step darker than the wall's things
+const DESK_DARK = tone(3.34); // its legs
 const DESK_SHEET = tone(4.15);
+const JAR = tone(3.38); // the jar of brushes on a desk: one flat silhouette
 const LAMP = tone(3.08);
 const LAMP_SHADE = tone(3.3);
 const CORD = tone(3.45);
@@ -130,6 +131,13 @@ function slab(ctx, path, x, y, w, tread, depth = 5) {
   line(ctx, [[x + 2, y + tread], [x + w - 2, y + tread]]);
 }
 
+// The one cord everything in the zone hangs from: a bold ink line in a paper
+// casing (a thin two-tone rope reads as a pair of rails).
+function cord(ctx, pts) {
+  line(ctx, pts, LINE.prop + 6, C.paper);
+  line(ctx, pts, LINE.prop);
+}
+
 // A piece of dressing in the quiet finish.
 const quiet = (ctx, path, fill, shade, depth) => shapeCel(ctx, path, { fill, shade, depth, line: QUIET.line, outline: QUIET.ink });
 
@@ -157,7 +165,7 @@ function scatter(ctx, items, offset, period) {
 
 // ---------------------------------------------------------------- the backdrop, painted once
 
-const FAR_W = 2400; // the wall: parallax 0.1
+const FAR_W = 3200; // the wall: parallax 0.1
 const MID_W = 2600; // desks and ceiling lights: parallax 0.35
 const FRONT_W = 2100; // a pencil and a brush in the flood: parallax 1.35
 
@@ -170,7 +178,7 @@ function paintAll() {
     paint(lay.ctx);
     return lay;
   };
-  const light = layer(140, 90, paintCeilingLight);
+  const light = layer(140, 140, paintCeilingLight);
   L = {
     wall: paintSky(res, H, WALL, 0, (ctx) => {
       ctx.fillStyle = DADO;
@@ -178,25 +186,29 @@ function paintAll() {
       ctx.fillStyle = RAIL;
       ctx.fillRect(0, DADO_Y, W, 5);
     }),
+    // About 600 px between things on the wall, so a screen holds two of them.
     far: [
       [layer(560, 248, paintShafts), 716, 372],
       [layer(460, 350, paintWindow), 700, 34],
-      [layer(180, 220, (c) => paintSheet(c, 0, -0.035)), 200, 96],
-      [layer(300, 130, paintWallShelf), 1290, 172],
-      [layer(180, 220, (c) => paintSheet(c, 1, 0.03)), 1700, 104],
-      [layer(180, 220, (c) => paintSheet(c, 2, -0.02)), 2060, 90],
+      [layer(180, 220, (c) => paintSheet(c, 0, -0.035)), 240, 96],
+      [layer(180, 220, (c) => paintSheet(c, 1, 0.03)), 1640, 104],
+      [layer(300, 130, paintWallShelf), 2180, 172],
+      [layer(180, 220, (c) => paintSheet(c, 2, -0.02)), 2840, 90],
     ],
-    mid: [[layer(520, 400, (c) => paintDesk(c, false)), 820, 226], [layer(520, 400, (c) => paintDesk(c, true)), 2120, 226], ...[150, 800, 1450, 2100].map((x) => [light, x, 0])],
+    mid: [[layer(520, 470, (c) => paintDesk(c, false)), 820, 156], [layer(520, 470, (c) => paintDesk(c, true)), 2120, 156], ...[150, 1450].map((x) => [light, x, 0])],
     front: [[layer(480, 120, paintPencil), 240, 600], [layer(420, 120, paintBrush), 1340, 600]],
     wings: [P("M24 2L-22 -11L-9 1Z"), P("M24 2L-9 1L-15 11Z")],
   };
 }
 
-// The big window: an arched frame, six plain panes and two glints that
-// slant across the whole of it.
+// The big window: an arched frame with round lower corners, a little out of
+// true, six plain panes and two glints that slant across the whole of it.
 function paintWindow(ctx) {
-  flat(ctx, P("M14 328V62Q230 -38 446 62V328Z"), FRAME, 2);
-  inside(ctx, P("M30 316V70Q230 -18 430 70V316Z"), () => {
+  ctx.translate(230, 175);
+  ctx.rotate(0.022);
+  ctx.translate(-230, -175);
+  flat(ctx, P("M14 300V62Q230 -38 446 62V300Q446 328 418 328H42Q14 328 14 300Z"), FRAME, 2);
+  inside(ctx, P("M30 298V70Q230 -18 430 70V298Q430 316 412 316H48Q30 316 30 298Z"), () => {
     ctx.fillStyle = GLASS;
     ctx.fillRect(0, 0, 460, 350);
     flat(ctx, P("M250 0h44L64 350H20ZM316 0h16L102 350H86Z"), GLINT);
@@ -243,51 +255,59 @@ function paintSheet(ctx, kind, tilt) {
   ink(ctx, doodle, LINE.thin, DOODLE);
 }
 
-// A shelf on the wall with a row of ink bottles and jars: flat shapes.
+// A shelf on the wall with a row of ink bottles and jars: flat shapes. The
+// board sags a little in the middle under them.
+const sag = (x) => 4 * (1 - ((x - 150) / 138) ** 2);
 function paintWallShelf(ctx) {
   const [dark, mid, clear] = BOTTLE;
-  // Each stands on y = 98: [x, width, height, neck width, glass, stopper].
+  // Each stands on the board: [x, width, height, neck width, glass, stopper].
   for (const [x, w, h, neck, glass, top] of [[26, 48, 44, 18, dark, mid], [88, 34, 64, 28, clear, dark], [136, 54, 34, 16, mid, dark], [204, 28, 54, 12, dark, mid], [244, 32, 28, 26, clear, mid]]) {
+    ctx.save();
+    ctx.translate(0, sag(x + w / 2));
     flat(ctx, shape.round(x, 98 - h, w, h, Math.min(9, w * 0.3)), glass);
     flat(ctx, shape.rect(x + w / 2 - neck / 2, 86 - h, neck, 14), glass);
     flat(ctx, shape.round(x + w / 2 - neck / 2 - 3, 78 - h, neck + 6, 9, 3), top);
+    // A label on the first, and what is left in two of the jars.
+    if (x === 26) flat(ctx, P("M36 68h28v16h-28Z"), clear);
+    if (x === 88) flat(ctx, P("M88 72h34v22h-34Z"), mid);
+    if (x === 244) flat(ctx, P("M244 86h32v9h-32Z"), mid);
+    ctx.restore();
   }
-  // A label on the first, and what is left in two of the jars.
-  flat(ctx, P("M36 68h28v16h-28Z"), clear);
-  flat(ctx, P("M88 72h34v22h-34ZM244 86h32v9h-32Z"), mid);
-  flat(ctx, P("M12 98h276v11h-276ZM40 109h18l-18 16ZM242 109h18v16Z"), BOARD, 1);
+  flat(ctx, P(`M12 98Q150 106 288 98V109Q150 117 12 109ZM40 ${109 + sag(49)}h18l-18 16ZM242 ${109 + sag(251)}h18v16Z`), BOARD, 1);
 }
 
-// A drafting desk: a big slanted board on two legs with a sheet of paper on
-// it, and a lamp (or, mirrored, a stool) beside it. Its feet are at y = 400.
+// A drafting desk: a big slanted board with a bellied front edge and a sheet
+// of paper on it, on two legs that splay and widen to the foot, and a jar of
+// brushes on its far corner. The board's front edge is 80 px above the
+// ledges, clear of where the hero lands; the feet stand in the ink (y = 470;
+// the layer's top is 156 px down the screen).
 function paintDesk(ctx, mirror) {
   if (mirror) {
     ctx.translate(520, 0);
     ctx.scale(-1, 1);
   }
-  flat(ctx, P("M78 268h26l-12 132h-22ZM376 268h26l8 132h-22ZM82 330h318v12h-318Z"), DESK_DARK, 1);
-  flat(ctx, P("M72 150h326l42 112h-400Z"), DESK, 3);
-  flat(ctx, P("M40 262h400v15h-400Z"), DESK_DARK, 2);
-  flat(ctx, P("M156 170h160l20 70h-192Z"), DESK_SHEET, 1);
-  if (mirror) {
-    flat(ctx, P("M456 312h10l-6 88h-10ZM490 312h10l6 88h-10Z"), DESK_DARK, 1);
-    flat(ctx, shape.round(446, 300, 64, 13, 6), DESK_DARK);
-  } else {
-    // The lamp, clamped to the far corner: two arms, a shade and its bulb.
-    ink(ctx, P("M392 152L430 78L356 30"), 7, LAMP);
-    dot(ctx, 430, 78, 7, LAMP);
-    flat(ctx, P("M366 14L344 42L306 44L318 76L372 52Z"), LAMP, 4);
-    dot(ctx, 322, 62, 9, GLASS);
-  }
+  flat(ctx, limb(102, 262, 86, 472, 18, 30), DESK_DARK, 2);
+  flat(ctx, limb(378, 262, 394, 472, 18, 30), DESK_DARK, 2);
+  flat(ctx, P("M74 162H396L438 268Q240 288 42 268Z"), DESK, 3);
+  ctx.save();
+  ctx.translate(236, 214);
+  ctx.rotate(-0.035);
+  flat(ctx, P("M-80 -36H78L96 38H-100Z"), DESK_SHEET, 1);
+  ctx.restore();
+  // A small jar on its far corner, with three thin brushes in it.
+  ink(ctx, P("M356 128L349 80M369 128L370 72M380 128L390 84"), 4.5, JAR);
+  flat(ctx, P("M346.5 82Q345 72 347 62Q351 71 351.5 81ZM367.5 74Q367 63 370 54Q373 63 372.5 74ZM387.5 86Q389 75 393 67Q394 76 392 88Z"), JAR, 0.5);
+  flat(ctx, shape.round(344, 124, 50, 40, 10), JAR, 1);
+  flat(ctx, shape.round(340, 120, 58, 9, 4.5), JAR, 1);
 }
 
-// A ceiling light: a cord, a round shade and the glow of its bulb.
+// A ceiling light: a long cord and a round shade, hung well below the HUD.
 function paintCeilingLight(ctx) {
   ctx.fillStyle = CORD;
-  ctx.fillRect(68, 0, 4, 30);
-  dot(ctx, 70, 64, 15, C.paper);
-  flat(ctx, P("M22 62Q70 -6 118 62Z"), LAMP_SHADE, 2);
-  flat(ctx, shape.round(18, 59, 104, 7, 3.5), LAMP);
+  ctx.fillRect(68, 0, 4, 100);
+  flat(ctx, shape.round(61, 92, 18, 10, 4), LAMP);
+  flat(ctx, P("M24 132Q70 64 116 132Z"), LAMP_SHADE, 2);
+  flat(ctx, shape.round(20, 128, 100, 8, 4), LAMP);
 }
 
 // A giant pencil lying in the flood, its point up to the right. Nothing in
@@ -423,12 +443,17 @@ const SLAB = 24; // board thickness
 const TREAD = 9; // the paper strip on top: the surface you walk on
 const SHADOW = 13; // the flat dark band right under the board
 
-// A fat book lying flat, seen spine-on: one rounded slab with two bands of
-// a second tone near each end. Outline it yourself.
+// A fat book lying flat, seen from its head: a rounded slab with one band
+// across the spine end and its pages showing at the other, behind one line.
+// Outline it yourself.
 function book(ctx, p, fill, shade, trim) {
   const [x, y, w, h] = p.bounds;
-  cel(ctx, p, { fill, shade, depth: Math.min(7, h * 0.2) });
-  bands(ctx, p, trim, [x + 8, y, 6, h], [x + 18, y, 3, h], [x + w - 14, y, 6, h], [x + w - 21, y, 3, h]);
+  const depth = Math.min(7, h * 0.2);
+  cel(ctx, p, { fill, shade, depth });
+  bands(ctx, p, trim, [x + 9, y, 6, h]);
+  bands(ctx, p, C.paper, [x + w - 11, y, 11, h]);
+  bands(ctx, p, C.silver, [x + w - 11, y + h - depth, 11, depth]);
+  line(ctx, [[x + w - 11, y + 2], [x + w - 11, y + h - 2]]);
 }
 
 // Paint a ledge once: a drawing board with a paper top and a few ruler
@@ -445,10 +470,11 @@ function paintLedge(ctx, w, depth) {
   for (let i = 0; i < n; i++) {
     const cx = n > 1 ? 6 + inset + ((w - inset * 2) * i) / (n - 1) : 6 + w / 2;
     const wide = Math.min(w - 8, r.range(100, 116));
-    // From the bottom up, alternately wide and narrow.
+    // From the bottom up, alternately wide and narrow, and never quite
+    // straight: each one sits a little left or right of the one under it.
     for (let k = tops.length - 1; k >= 0; k--) {
       const bw = k % 2 ? wide : wide - r.range(14, 22);
-      const p = shape.round(cx - bw / 2 + (k ? 0 : r.range(-5, 5)), tops[k], bw, (tops[k + 1] ?? depth + 36) - tops[k], 6);
+      const p = shape.round(cx - bw / 2 + (k % 2 ? 1 : -1) * r.range(2, 4), tops[k], bw, (tops[k + 1] ?? depth + 36) - tops[k], 6);
       inkBehind(ctx, p);
       book(ctx, p, k % 2 ? tone(3.5) : C.silver, k % 2 ? tone(2.9) : C.ash, (i + k) % 2 ? C.slate : k % 2 ? C.silver : C.ash);
     }
@@ -468,11 +494,15 @@ function paintLedge(ctx, w, depth) {
 }
 
 // A giant pushpin stuck in each end of a board. Painted in a 40 x 48 box,
-// its foot on y = 44; the top (where a pigeon perches) is 26 px up.
+// its foot on y = 44; the top (where a pigeon perches) is 26 px up. One
+// 3 px outline round the whole pin, one line where the cap meets the neck.
 function paintPushpin(ctx) {
-  shapeCel(ctx, shape.rect(14, 26, 12, 14), { fill: C.silver, shade: C.ash, depth: 4 });
-  shapeCel(ctx, shape.round(6, 35, 28, 9, 4.5), { fill: C.paper, shade: C.silver, depth: 3 });
-  shapeCel(ctx, shape.round(8, 18, 24, 11, 5.5), { fill: C.paper, shade: C.silver, depth: 3.5 });
+  const parts = [shape.rect(14, 26, 12, 14), shape.round(6, 35, 28, 9, 4.5), shape.round(8, 18, 24, 11, 5.5)];
+  for (const p of parts) inkBehind(ctx, p, LINE.small);
+  cel(ctx, parts[0], { fill: C.silver, shade: C.ash, depth: 4 });
+  cel(ctx, parts[1], { fill: C.paper, shade: C.silver, depth: 3 });
+  cel(ctx, parts[2], { fill: C.paper, shade: C.silver, depth: 3.5 });
+  line(ctx, [[14, 29], [26, 29]]);
 }
 
 function ledge(ctx, d, g) {
@@ -493,17 +523,18 @@ function ledge(ctx, d, g) {
 
 // ---------------------------------------------------------------- blocks: stacked books
 
-// Two fat books: the top one paper (you land on it) and a little wider than
-// the silver one under it, so a pile of blocks is a pile of books. A
-// breakable block is the same two books come apart: askew, the dark gap
-// showing, and a bold crack from top to bottom, as on every breakable block
-// in the game.
+// Two fat books: the top one paper (you land on it), a little thinner than
+// the silver one under it and overhanging it on the right, so a pile of
+// blocks is a pile of books. A breakable block is the same two books come
+// apart: askew, the dark gap showing, and a bold crack from top to bottom,
+// as on every breakable block in the game.
 function paintBooks(ctx, w, h, breakable) {
-  ctx.translate(4, 4);
+  ctx.translate(8, 4);
   const hb = Math.round(h / 2);
   if (!breakable) {
-    const low = shape.round(5, hb - 2, w - 10, h - hb + 2, 6);
-    const high = shape.round(0, 0, w, hb, 6);
+    const top = Math.round(h * 0.46);
+    const low = shape.round(-4, top - 2, w - 2, h - top + 2, 6);
+    const high = shape.round(0, 0, w, top, 6);
     inkBehind(ctx, low);
     book(ctx, low, C.silver, C.ash, C.slate);
     inkBehind(ctx, high);
@@ -532,31 +563,40 @@ function paintBooks(ctx, w, h, breakable) {
 }
 
 function block(ctx, b) {
-  const spr = cached(`st:books:${b.w}:${b.h}:${b.breakable}`, b.w + 8, b.h + 8, (c) => paintBooks(c, b.w, b.h, b.breakable));
-  ctx.drawImage(spr.canvas, b.x - 4, b.y - 4, spr.w, spr.h);
+  const spr = cached(`st:books:${b.w}:${b.h}:${b.breakable}`, b.w + 16, b.h + 8, (c) => paintBooks(c, b.w, b.h, b.breakable));
+  ctx.drawImage(spr.canvas, b.x - 8, b.y - 4, spr.w, spr.h);
 }
 
 // ---------------------------------------------------------------- crumbling ledge: a cracked pad of paper
 
-// A thin pad of drawing paper, cracked right through and patched with tape:
-// it gives way if you linger. Drawn around (0, 0), the middle of its top.
-function crumble(ctx, c) {
-  const w = c.w;
-  const spr = cached(`st:pad:${w}`, w + 24, 44, (k) => {
-    k.translate(12, 10);
-    const pad = shape.round(0, 0, w, 22, 5);
-    slab(k, pad, 0, 0, w, 8, 4);
-    ink(k, pad);
-    flat(k, P(`M${w / 2 - 8} -1h9l-4 9h10l-8 15h-8l5 -10h-9Z`), C.ink);
-    for (const [x, turn] of [[4, -0.2], [w - 4, 0.16]]) {
-      k.save();
-      k.translate(x, 5);
-      k.rotate(turn);
-      shapeCel(k, shape.rect(-13, -8, 26, 15), { fill: tone(3.5), shade: C.ash, depth: 3, line: LINE.small });
-      k.restore();
-    }
+// A thin pad of drawing paper, cracked right through and patched with one
+// strip of tape: it gives way if you linger. Like every board it has a flat
+// dark band under it, so it reads as ground at a squint. Once stood on, the
+// crack gapes. Painted in a (w + 24) x 44 box, the pad's top left at (12, 10).
+function paintPad(k, w, gaping) {
+  k.translate(12, 10);
+  k.fillStyle = C.charcoal;
+  k.fillRect(7, 14, w - 14, 16);
+  const pad = shape.round(0, 0, w, 22, 5);
+  slab(k, pad, 0, 0, w, 8, 4);
+  // The tape lies flat across the crack, on the pad's face; the crack has
+  // split it again.
+  inside(k, pad, () => {
+    k.translate(w / 2 + 2, 15.5);
+    k.rotate(-0.3);
+    shapeCel(k, shape.rect(-16, -5, 32, 10), { fill: tone(3.75), line: LINE.small });
   });
-  ctx.drawImage(spr.canvas, -w / 2 - 12, -10, spr.w, spr.h);
+  const crack = P(`M${w / 2 - 8} -1h9l-4 9h10l-8 15h-8l5 -10h-9Z`);
+  flat(k, crack, C.ink);
+  if (gaping) ink(k, crack, LINE.small);
+  ink(k, pad);
+}
+
+// Drawn around (0, 0), the middle of its top.
+function crumble(ctx, c) {
+  const gaping = c.t >= 0;
+  const spr = cached(`st:pad:${c.w}:${gaping}`, c.w + 24, 44, (k) => paintPad(k, c.w, gaping));
+  ctx.drawImage(spr.canvas, -c.w / 2 - 12, -10, spr.w, spr.h);
 }
 
 // ---------------------------------------------------------------- hook: a hanging lamp with a pull ring
@@ -586,10 +626,8 @@ function hook(ctx, k, g) {
   const sway = hero?.swing?.hook === k ? 0 : Math.sin(g.time * 1.4 + k.x) * 3;
   const cx = k.x + sway * 0.6;
   const rx = k.x + sway;
-  const cord = [[k.x, -20], [cx, k.y - 90]];
   const link = [[cx, k.y - 26], [rx, k.y - 14]];
-  line(ctx, cord, LINE.prop + 6, C.paper);
-  line(ctx, cord, LINE.prop);
+  cord(ctx, [[k.x, -20], [cx, k.y - 90]]);
   line(ctx, link, LINE.prop + 6, C.paper);
   ctx.drawImage(cached("st:hooklamp", 120, 80, paintHookLamp).canvas, cx - 60, k.y - 102, 120, 80);
   line(ctx, link, LINE.prop);
@@ -610,6 +648,13 @@ function hook(ctx, k, g) {
 function paintPalette(ctx, w) {
   ctx.translate(6, 6);
   const body = P(`M10 0H${w - 10}Q${w} 0 ${w} 10Q${w} 19 ${w * 0.62} 22Q${w * 0.3} 27 12 25Q0 23 0 11Q0 0 10 0Z`);
+  // Its dark belly: the same shape, a little narrower and lower, as the flat
+  // band under every board.
+  ctx.save();
+  ctx.translate(w * 0.04, 8);
+  ctx.scale(0.92, 1);
+  flat(ctx, body, C.charcoal);
+  ctx.restore();
   slab(ctx, body, 0, 0, w, 8);
   ink(ctx, body);
   // The thumb hole, and three dabs of paint; the ink one runs.
@@ -619,7 +664,7 @@ function paintPalette(ctx, w) {
 }
 
 function lift(ctx, l) {
-  for (const cx of [l.x + 20, l.x + l.w - 20]) rope(ctx, [[cx, -20], [cx, l.y + 4]], 4);
+  for (const cx of [l.x + 20, l.x + l.w - 20]) cord(ctx, [[cx, -20], [cx, l.y + 4]]);
   const spr = cached(`st:palette:${l.w}`, l.w + 12, 48, (c) => paintPalette(c, l.w));
   ctx.drawImage(spr.canvas, l.x - 6, l.y - 6, spr.w, spr.h);
 }
@@ -627,21 +672,25 @@ function lift(ctx, l) {
 // ---------------------------------------------------------------- beat platform: a stroke of wet ink
 
 // The stroke's parts, w wide with the top edge on y = 0: a body with a round
-// start on the left and a dry ragged end on the right, and two fat drips.
+// start on the left and a dry ragged end on the right, a long drip that
+// thins as it runs (its drop falls on the beat, see beat()) and a short bead.
+const DRIP = 0.18; // where the long drip hangs, as a share of w; its tip is 36 px down
 const strokes = new Map();
 function strokeParts(w) {
   if (!strokes.has(w)) {
     const body = P(`M9 0H${w - 30}Q${w - 8} 0 ${w - 2} 5L${w - 15} 9L${w - 3} 13L${w - 19} 17L${w - 9} 22H12Q0 22 0 11Q0 0 9 0Z`);
-    strokes.set(w, [body, drip(w * 0.27, 16, 19, 5.5), drip(w * 0.61, 16, 13, 5.5)]);
+    const x = w * DRIP;
+    const run = P(`M${x - 8} 16Q${x - 4} 20 ${x - 4} 25L${x - 2.5} 33A2.5 2.5 0 0 0 ${x + 2.5} 33L${x + 4} 25Q${x + 4} 20 ${x + 8} 16Z`);
+    strokes.set(w, [body, run, drip(w * 0.7, 16, 7, 4)]);
   }
   return strokes.get(w);
 }
 
 // The stroke, painted in a (w + 16) x 60 box at (8, 8). Wet: solid ink with
-// a paper rim and a shine along its top. Flash: the same shape in paper
+// a paper rim and a shine along its top. Flash: the body alone in paper
 // with an ink outline, for the blink before it goes.
 function paintStroke(ctx, w, flash) {
-  const parts = strokeParts(w);
+  const parts = flash ? strokeParts(w).slice(0, 1) : strokeParts(w);
   ctx.translate(8, 8);
   for (const p of parts) inkBehind(ctx, p, flash ? LINE.prop : 3, flash ? C.ink : C.paper);
   for (const p of parts) flat(ctx, p, flash ? C.paper : C.ink);
@@ -677,6 +726,54 @@ function beat(ctx, b, g) {
   ctx.clip();
   ctx.drawImage(spr.canvas, x - 8, y - 8, spr.w, spr.h);
   ctx.restore();
+  if (flash || b.vis < 0.98) return;
+  // A drop swells at the tip of the long drip, lets go on the beat and
+  // falls away.
+  const p = g.beatPhase ?? 0;
+  const fall = p < 0.35 ? p / 0.35 : 0;
+  const r = p < 0.35 ? 4.2 * (1 - fall * 0.5) : 4.2 * ((p - 0.35) / 0.65) ** 0.7;
+  if (r < 1) return;
+  const dx = x + w * DRIP;
+  const dy = y + 33 + r * 0.7 + fall * (5 + fall * 26);
+  dot(ctx, dx, dy, r + 3, C.paper);
+  ctx.save();
+  ctx.translate(x, y);
+  flat(ctx, strokeParts(w)[1], C.ink); // the drip over the drop's rim
+  ctx.restore();
+  dot(ctx, dx, dy, r);
+}
+
+// ---------------------------------------------------------------- spring: an eraser on a coil
+
+// An eraser with slanted ends: a paper top, a silver face shaded on the
+// lower right and a dark sleeve round its middle. Painted in an 82 x 22
+// box, its top left at (6, 4).
+function paintEraser(ctx) {
+  ctx.translate(6, 4);
+  const body = P("M8 0H66Q71 0 69 4L66 9Q64.5 12 61 12H4Q-1 12 0.5 8L4 2Q5.5 0 8 0Z");
+  cel(ctx, body, { fill: C.silver, shade: C.ash, depth: 3 });
+  bands(ctx, body, C.paper, [0, 0, 72, 5]);
+  bands(ctx, body, C.slate, [28, 0, 15, 12]);
+  line(ctx, [[2, 5], [69, 5]]);
+  ink(ctx, body);
+}
+
+// The springboard: the eraser rides on a short bold coil over a dark foot
+// plate. Its top is the spring's top; it presses down 12 px when it fires
+// and squashes a little on the beat.
+function spring(ctx, s, g) {
+  const top = s.y + s.squish * 12 + (g?.beat ?? 0) * 2;
+  const base = s.base;
+  shapeCel(ctx, shape.round(s.x + 8, base - 5, s.w - 16, 7, 3), { fill: C.charcoal, line: LINE.small });
+  const low = base - 6;
+  const high = top + 11;
+  if (low - high > 1) {
+    const pts = [];
+    for (let i = 0; i <= 3; i++) pts.push([s.x + s.w / 2 + (i % 2 ? 13 : -13), low - ((low - high) * i) / 3]);
+    line(ctx, pts, LINE.small + 4, C.paper);
+    line(ctx, pts, LINE.small);
+  }
+  ctx.drawImage(cached("st:eraser", 82, 22, paintEraser).canvas, s.x - 3 - 6, top - 4, 82, 22);
 }
 
 // ---------------------------------------------------------------- ghost: a living ink blot
@@ -744,7 +841,7 @@ function paintRuler(ctx, w) {
 }
 
 function shelf(ctx, s) {
-  for (const cx of [s.x + 16, s.x + s.w - 16]) rope(ctx, [[cx, -20], [cx, s.y - 17]], 3);
+  for (const cx of [s.x + 16, s.x + s.w - 16]) cord(ctx, [[cx, -20], [cx, s.y - 17]]);
   const spr = cached(`st:ruler:${s.w}`, s.w + 12, 50, (c) => paintRuler(c, s.w));
   ctx.drawImage(spr.canvas, s.x - 6, s.y - 24, spr.w, spr.h);
 }
@@ -856,32 +953,33 @@ const decoLamp = still("st:desklamp", 140, 280, 40, 276, (ctx) => {
   quiet(ctx, P("M36 -252Q44 -272 62 -270Q84 -258 96 -228L52 -216Q48 -236 36 -252Z"), QUIET.dark);
 });
 
-// A heap of crumpled drawings beside a rolled one: all round shapes, so it
-// is never mistaken for a block to jump on.
+// A heap of crumpled drawings beside a rolled one, in the quiet finish: soft
+// lumps with one fold each, low and pale, so it is never mistaken for a
+// block or a rock in the hero's path. About 60 px tall.
 const scrap = [false, true].map((flip) =>
   still(`st:scrap:${flip}`, 150, 130, 75, 124, (ctx) => {
     if (flip) {
       ctx.translate(150, 0);
       ctx.scale(-1, 1);
     }
-    // The roll, lying behind: a tube with a curl showing at its end.
-    shapeCel(ctx, shape.round(6, 100, 124, 24, 12), { fill: C.silver, shade: C.ash, depth: 6 });
-    shapeCel(ctx, shape.oval(130, 112, 7, 11.5), { fill: C.paper, line: LINE.small });
-    dot(ctx, 130, 112, 2.4);
-    // Three balls of paper with two creases each: [x, y, radius, fill, shade].
+    // The roll, lying behind: a tube with its curl showing at the end.
+    quiet(ctx, shape.round(10, 103, 116, 21, 10.5), QUIET.wood, QUIET.woodShade, 5);
+    quiet(ctx, shape.oval(126, 113.5, 6, 9.5), QUIET.trim);
+    line(ctx, [[126, 110], [128.5, 114], [125, 117]], LINE.thin, QUIET.trimShade);
+    // Three balls of paper, back to front: [x, y, radius, fill].
     const r = rng(71);
-    for (const [x, y, rad, fill, shade] of [[48, 98, 26, C.silver, C.ash], [96, 102, 22, C.silver, C.ash], [70, 62, 24, C.paper, C.silver]]) {
+    for (const [x, y, rad, fill] of [[42, 103, 21, QUIET.trim], [96, 106, 18, tone(4.3)], [66, 84, 20, tone(4.3)]]) {
       const pts = [];
-      for (let i = 0; i < 9; i++) {
-        const a = (i / 9) * TAU + r.range(-0.12, 0.12);
-        const k = rad * r.range(0.92, 1.14);
-        pts.push([x + Math.cos(a) * k, y + Math.sin(a) * k]);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU + r.range(-0.15, 0.15);
+        const k = rad * r.range(0.9, 1.08);
+        pts.push([x + Math.cos(a) * k, y + Math.sin(a) * k * 0.94]);
       }
-      const ball = shape.poly(pts);
-      cel(ctx, ball, { fill, shade, depth: rad * 0.3 });
-      line(ctx, [[x - rad * 0.5, y - rad * 0.2], [x - rad * 0.05, y + rad * 0.1], [x + rad * 0.1, y - rad * 0.45]], LINE.thin);
-      line(ctx, [[x - rad * 0.05, y + rad * 0.1], [x + rad * 0.4, y + rad * 0.35]], LINE.thin);
-      ink(ctx, ball);
+      const ball = shape.smooth(pts);
+      cel(ctx, ball, { fill, shade: QUIET.trimShade, depth: rad * 0.28 });
+      // One fold, running in from the rim and bending down.
+      line(ctx, [[x - rad * 0.8, y - rad * 0.32], [x - rad * 0.22, y - rad * 0.08], [x + rad * 0.02, y + rad * 0.38]], LINE.detail, QUIET.trimShade);
+      ink(ctx, ball, QUIET.line, QUIET.ink);
     }
   }),
 );
@@ -892,18 +990,20 @@ const decoScreening = still("st:screening", 320, 300, 10, 296, (ctx) => {
   ctx.translate(10, 296);
   const metal = { fill: C.silver, shade: C.ash, depth: 5 };
   const card = { fill: C.paper, shade: C.silver, depth: 5 };
-  // The camera stand: a column, a table, and the camera looking down at it.
-  shapeCel(ctx, shape.rect(50, -236, 14, 236), metal);
-  shapeCel(ctx, shape.round(4, -56, 112, 14, 5), metal);
-  shapeCel(ctx, shape.rect(38, -150, 30, 22), metal);
+  // The camera stand: a column on a low tripod foot, and on top the camera
+  // looking down: two film reels, a silver body and a small dark lens hood.
+  const stand = [shape.rect(51, -200, 12, 189), limb(57, -11, 26, 0, 8, 7), limb(57, -11, 88, 0, 8, 7), shape.oval(57, -11, 13, 8)];
+  for (const p of stand) inkBehind(ctx, p);
+  for (const p of stand) cel(ctx, p, metal);
   for (const [x, y, rad] of [[40, -250, 21], [80, -245, 16]]) {
-    shapeCel(ctx, shape.oval(x, y, rad), metal);
-    dot(ctx, x, y, rad * 0.3);
+    const reel = shape.oval(x, y, rad);
+    cel(ctx, reel, metal);
+    for (let a = -1.57; a < 4.7; a += TAU / 5) dot(ctx, x + Math.cos(a) * rad * 0.55, y + Math.sin(a) * rad * 0.55, rad * 0.21);
+    dot(ctx, x, y, rad * 0.13);
+    ink(ctx, reel);
   }
-  const body = shape.round(22, -232, 70, 62, 9);
-  cel(ctx, body, { fill: C.charcoal, light: C.slate, depth: 10, gap: 5 });
-  ink(ctx, body);
-  shapeCel(ctx, shape.round(42, -174, 30, 12, 4), card);
+  shapeCel(ctx, shape.round(22, -232, 70, 56, 9), metal);
+  shapeCel(ctx, P("M47 -176H67L73 -162H41Z"), { fill: C.charcoal, line: LINE.small });
   // The wall, and the door with its round pane.
   const wall = P("M128 0L134 -232H286L292 0Z");
   flat(ctx, wall, C.silver);
@@ -962,11 +1062,12 @@ function decoPigeon(ctx, d, g) {
 // ---------------------------------------------------------------- the Captain's paint roller
 
 // Vehicle coordinates: x = 0 at its front, y = 0 on the ink; the ledges the
-// hero runs on are at y = -80. The huge drum leads. Its front stops 30 px
-// short of x = 0, and all that reaches further is the low wave of ink it
-// pushes along, so it never covers the hero's footing. The Captain rides in
-// a cab on the frame above the drum; the boiler, stack and rear wheel follow.
-const DRUM = { x: -122, y: -90, r: 90, band: 24 };
+// hero runs on are at y = -80. The huge roller leads, wading in the ink: its
+// front point is 8 px below the ledge line and 30 px short of x = 0, and all
+// that reaches further is the low wave of ink it pushes along, so it never
+// covers the hero's footing. The Captain rides in a cab on the roller's
+// frame; the boiler, stack and rear wheel follow.
+const DRUM = { x: -126, y: -72, r: 90, band: 36 };
 const REAR = { x: -392, y: -48, r: 48, band: 12 };
 const CABIN = { x: -134, y: -192 }; // the middle of the cab's floor
 const PANE = { x: -48, y: -106, w: 96, h: 56 }; // its window, from there
@@ -979,14 +1080,17 @@ class PaintRoller extends Chaser {
   paint(ctx, g) {
     const t = g.time;
     const beat = g.beat ?? 0;
-    // The rear wheel, and the drum: a wet band of ink round a turning wheel.
+    // The rear wheel, and the roller: a fat band of wet ink round a plain
+    // end cap, with a paper keyline so a black head or hand in front of it
+    // never merges with it, and a wet shine that stays put while it turns.
     wheel(ctx, REAR, this.wheel);
+    inkBehind(ctx, shape.oval(DRUM.x, DRUM.y, DRUM.r + LINE.big / 2), 3, C.paper);
     wheel(ctx, DRUM, this.wheel * 0.5);
-    for (const [a0, a1] of [[1.08, 1.36], [1.42, 1.46]]) {
+    for (const [a0, a1] of [[1.1, 1.34], [1.4, 1.44]]) {
       ctx.beginPath();
-      ctx.arc(DRUM.x, DRUM.y, DRUM.r - 9, Math.PI * a0, Math.PI * a1);
+      ctx.arc(DRUM.x, DRUM.y, DRUM.r - 8, Math.PI * a0, Math.PI * a1);
       ctx.strokeStyle = C.paper;
-      ctx.lineWidth = 6;
+      ctx.lineWidth = 5;
       ctx.lineCap = "round";
       ctx.stroke();
     }
@@ -1028,23 +1132,23 @@ class PaintRoller extends Chaser {
   }
 }
 
-// A wheel with a fat ink tyre: a silver disc with four paper quarters that
-// turn, one shadow that does not, and a paper hub.
+// A wheel or roller seen end-on: a fat ink band round a plain silver cap
+// shaded on the lower right, two short paper ticks on the band that turn
+// with it, and a paper hub.
 function wheel(ctx, { x, y, r, band }, turn) {
   dot(ctx, x, y, r + LINE.big / 2);
   const ri = r - band;
-  const disc = shape.oval(x, y, ri);
-  flat(ctx, disc, C.silver);
-  ctx.fillStyle = C.paper;
-  for (let a = turn; a < turn + TAU - 0.1; a += TAU / 4) {
+  cel(ctx, shape.oval(x, y, ri), { fill: C.silver, shade: C.ash, depth: ri * 0.16 });
+  ctx.strokeStyle = C.paper;
+  ctx.lineWidth = Math.max(3, band * 0.17);
+  ctx.lineCap = "round";
+  for (const a of [turn, turn + Math.PI]) {
     ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.arc(x, y, ri, a, a + TAU / 8);
-    ctx.fill();
+    ctx.arc(x, y, r - band * 0.5, a, a + 0.3);
+    ctx.stroke();
   }
-  rimShade(ctx, disc, alpha(C.ink, 0.22), ri * 0.12, ri * 0.16);
-  shapeCel(ctx, shape.oval(x, y, ri * 0.32), { fill: C.paper, line: LINE.big });
-  dot(ctx, x, y, ri * 0.11);
+  shapeCel(ctx, shape.oval(x, y, Math.min(19, ri * 0.32)), { fill: C.paper, line: LINE.big });
+  dot(ctx, x, y, Math.min(6.5, ri * 0.11));
 }
 
 // Everything that does not turn, but the cab: the frame from the boiler up
@@ -1097,6 +1201,6 @@ export default {
   chaser: "roller",
   drawBackground,
   drawForeground,
-  skins: { ledge, block, crumble, hook, lift, ghost, beat, shelf, bar },
+  skins: { ledge, block, crumble, hook, lift, ghost, beat, spring, shelf, bar },
   decos: { easel: decoEasel, inkwell: decoInkwell, jar: decoJar, lamp: decoLamp, stack: (ctx, d) => scrap[d.flip ? 1 : 0](ctx, d), shed: decoScreening, pigeon: decoPigeon },
 };

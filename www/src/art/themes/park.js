@@ -16,7 +16,7 @@
 //   Dressing   Quieter than anything you can touch: see QUIET.
 import { PALETTE as C } from "../palette.js";
 import { CONFIG } from "../../config.js";
-import { TAU, LINE, rng, makeLayer, layerRes, cached, shape, cel, shapeCel, ink, rope, piling, tone } from "../ink.js";
+import { TAU, LINE, rng, makeLayer, layerRes, cached, shape, cel, shapeCel, ink, inkBehind, rope, piling, tone } from "../ink.js";
 import { star } from "../draw.js";
 import { registerChaser } from "../../entities/chasers.js";
 import { Chaser, captain } from "../../entities/chaser.js";
@@ -29,15 +29,21 @@ const SHORE = 462; // top of the quay the fair stands on
 const SKY = [[0, tone(4.3)], [0.32, tone(4.62)], [0.64, C.paper], [1, C.paper]];
 const SUN = { x: 1040, y: 142, r: 66 };
 const CLOUD_BELLY = tone(4.3);
-const WHEEL = { x: 640, y: 262, r: 186, span: 2600, parallax: 0.04, fill: tone(4.1), floor: tone(3.9) };
+// The wheel is the farthest thing and so the palest: a ghost of a wheel.
+const WHEEL = { x: 640, y: 210, r: 160, span: 2600, parallax: 0.04, fill: tone(4.42), floor: tone(4.28) };
 const FAR = { w: 3000, top: 200, parallax: 0.12 };
-const HILL = { fill: tone(4.05), trestle: tone(3.92), track: tone(3.8) }; // the coaster
-const TENT = { stripes: [tone(4.6), tone(4.2)], trim: tone(3.8) };
-const MID = { w: 3200, top: 170, parallax: 0.3 };
-const STALL = { wall: tone(4.35), inside: tone(3.9), counter: tone(4.55), awning: [tone(3.6), tone(4.45)] };
+const HILL = { fill: tone(4.12), trestle: tone(4.0), track: tone(3.95) }; // the coaster
+const TENT = { stripes: [tone(4.62), tone(4.28)], trim: tone(3.98) };
+// The midway: four pieces in a long strip, bunched so that a good stretch
+// of every lap is bare quay under open sky.
+const MID = { w: 4400, top: 170, parallax: 0.3 };
+// Three tones a stall: a pale wall, a dark stripe (the awning's, and the
+// shade inside the booth) and a light stripe.
+const STALL = { wall: tone(4.45), dark: tone(3.9), light: tone(4.58) };
+const HELTER = tone(4.1); // the slide winding round the helter-skelter
 const QUAY = tone(3.3);
 const MIRROR = tone(3.5); // the quay mirrored in the water
-const FLAGS = [C.silver, C.ash]; // the bunting
+const FLAGS = [C.silver, tone(3.6)]; // the bunting
 const SEA_W = 1600;
 const SEA = [
   // top, bottom, parallax; fill; swell: height of the rolling top edge;
@@ -177,7 +183,7 @@ function paintBunting(res) {
     const at = (u) => [(s + u) * span, -6 + 4 * u * (1 - u) * (52 + s * 10)];
     const string = [];
     for (let i = 0; i <= 24; i++) string.push(at(i / 24));
-    stroke(ctx, string, 3, FLAGS[1]);
+    stroke(ctx, string, 2.5, FLAGS[1]);
     for (let k = 0; k < 8; k++) {
       const u = (k + 0.5) / 8;
       const [xa, ya] = at(u - 0.034);
@@ -195,25 +201,25 @@ function paintWheel(ctx) {
   const { r } = WHEEL;
   for (let k = 0; k < 4; k++) {
     const a = (k / 8) * TAU;
-    stroke(ctx, [[-Math.cos(a) * r, -Math.sin(a) * r], [Math.cos(a) * r, Math.sin(a) * r]], 5, WHEEL.fill);
+    stroke(ctx, [[-Math.cos(a) * r, -Math.sin(a) * r], [Math.cos(a) * r, Math.sin(a) * r]], 4, WHEEL.fill);
   }
-  ctx.lineWidth = 9;
+  ctx.lineWidth = 7;
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, TAU);
   ctx.stroke();
-  dot(ctx, 0, 0, 22, WHEEL.fill);
+  dot(ctx, 0, 0, 16, WHEEL.fill);
 }
 
 // A round cabin, hung from the point it is drawn at.
 function paintCabin(ctx) {
   ctx.fillStyle = WHEEL.floor;
-  ctx.fillRect(-1.5, 0, 3, 12);
-  const ball = shape.oval(0, 26, 16);
+  ctx.fillRect(-1.5, 0, 3, 10);
+  const ball = shape.oval(0, 22, 13.5);
   ctx.fillStyle = WHEEL.fill;
   ctx.fill(ball);
   ctx.clip(ball);
   ctx.fillStyle = WHEEL.floor;
-  ctx.fillRect(-20, 28, 40, 20);
+  ctx.fillRect(-18, 24, 36, 16);
 }
 
 function drawWheel(ctx, camX, g) {
@@ -222,16 +228,16 @@ function drawWheel(ctx, camX, g) {
   const cx = ((((WHEEL.x - camX * WHEEL.parallax + 400) % span) + span) % span) - 400;
   if (cx < -r - 30 || cx > W + r + 30) return;
   // Two legs down to the ground.
-  stroke(ctx, [[cx - 108, SHORE + 8], [cx, cy], [cx + 108, SHORE + 8]], 10, WHEEL.fill);
+  stroke(ctx, [[cx - 96, SHORE + 8], [cx, cy], [cx + 96, SHORE + 8]], 8, WHEEL.fill);
   const spin = g.time * 0.12;
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(spin);
-  stamp(ctx, "pk:wheel", r * 2 + 24, r * 2 + 24, r + 12, r + 12, 0, 0, paintWheel);
+  stamp(ctx, `pk:wheel:${r}`, r * 2 + 24, r * 2 + 24, r + 12, r + 12, 0, 0, paintWheel);
   ctx.restore();
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * TAU + spin;
-    stamp(ctx, "pk:cabin", 40, 48, 20, 2, cx + Math.cos(a) * r, cy + Math.sin(a) * r, paintCabin);
+    stamp(ctx, "pk:cabin:2", 36, 40, 18, 2, cx + Math.cos(a) * r, cy + Math.sin(a) * r, paintCabin);
   }
 }
 
@@ -298,41 +304,40 @@ function paintMidway(res) {
   const lay = makeLayer(MID.w, SHORE + 14 - MID.top, res);
   const { ctx } = lay;
   ctx.translate(0, -MID.top);
-  // At most two stalls on screen at a time, and plenty of empty quay.
-  stall(ctx, 120, 216, 5);
-  stall(ctx, 980, 186, 4);
-  helter(ctx, 1790);
-  stall(ctx, 2520, 216, 5);
+  // Four pieces with long stretches of bare quay between them: never more
+  // than two on screen, none behind the hero two thirds of the time, and a
+  // stretch of open sky early in every level. The helter-skelter is placed
+  // so that, over a level's length, it never passes in front of a big top
+  // (the two tall striped cones would stack up behind the hero).
+  stall(ctx, 140, 216, 5);
+  stall(ctx, 760, 186, 4);
+  helter(ctx, 3000);
+  stall(ctx, 3700, 216, 5);
   ctx.fillStyle = QUAY;
   ctx.fillRect(0, SHORE, MID.w, 14);
   return lay;
 }
 
-// A stall: a wall with the shade of the booth inside it, a pale counter, an
-// awning of `n` wide stripes ending in scallops, and a plain sign.
+// A stall, in three tones: a pale wall with the dark shade of the booth
+// inside it, a counter in the wall's own tone, and an awning of `n` wide
+// stripes ending in scallops.
 function stall(ctx, x, w, n) {
   const top = SHORE - 200;
-  const [dark, pale] = STALL.awning;
+  const stripe = [STALL.dark, STALL.light];
   flat(ctx, shape.rect(x, top + 26, w, 174), STALL.wall);
-  flat(ctx, shape.round(x + 16, top + 62, w - 32, 70, 10), STALL.inside, 0);
-  flat(ctx, shape.round(x - 6, SHORE - 74, w + 12, 12, 5), STALL.counter, 0);
-  // The sign: one round-cornered board on two short posts, with one mark on it.
-  ctx.fillStyle = dark;
-  ctx.fillRect(x + w * 0.3 - 2.5, top - 14, 5, 16);
-  ctx.fillRect(x + w * 0.7 - 2.5, top - 14, 5, 16);
-  flat(ctx, shape.round(x + w / 2 - 58, top - 48, 116, 36, 14), pale, 0);
-  dot(ctx, x + w / 2, top - 30, 9, dark);
+  flat(ctx, shape.round(x + 16, top + 62, w - 32, 70, 10), STALL.dark, 0);
+  flat(ctx, shape.round(x - 6, SHORE - 74, w + 12, 12, 5), STALL.wall, 0);
   const x0 = x - 24;
   const sw = (w + 48) / n;
   ctx.save();
   ctx.clip(shape.poly([[x0, top + 48], [x0 + 20, top], [x0 + n * sw - 20, top], [x0 + n * sw, top + 48]]));
   for (let k = 0; k < n; k++) {
-    ctx.fillStyle = STALL.awning[k % 2];
+    ctx.fillStyle = stripe[k % 2];
     ctx.fillRect(x0 + k * sw - 0.5, top, sw + 1, 48);
   }
   ctx.restore();
   for (let k = 0; k < n; k++) {
-    ctx.fillStyle = STALL.awning[k % 2];
+    ctx.fillStyle = stripe[k % 2];
     ctx.beginPath();
     ctx.arc(x0 + (k + 0.5) * sw, top + 47.5, sw / 2, 0, Math.PI);
     ctx.fill();
@@ -346,11 +351,11 @@ function helter(ctx, x) {
   flat(ctx, tower, STALL.wall);
   ctx.save();
   ctx.clip(tower);
-  for (let y = top + 30; y < SHORE; y += 66) flat(ctx, shape.poly([[x - 70, y], [x + 70, y + 30], [x + 70, y + 50], [x - 70, y + 20]]), STALL.inside, 0);
+  for (let y = top + 30; y < SHORE; y += 66) flat(ctx, shape.poly([[x - 70, y], [x + 70, y + 30], [x + 70, y + 50], [x - 70, y + 20]]), HELTER, 0);
   ctx.restore();
-  flat(ctx, archway(x, SHORE, 15, 41), STALL.inside, 0);
-  flat(ctx, shape.poly([[x - 42, top + 2], [x, top - 50], [x + 42, top + 2]]), STALL.awning[0], 3);
-  dot(ctx, x, top - 54, 6, STALL.awning[0]);
+  flat(ctx, archway(x, SHORE, 15, 41), STALL.dark, 0);
+  flat(ctx, shape.poly([[x - 42, top + 2], [x, top - 50], [x + 42, top + 2]]), STALL.dark, 3);
+  dot(ctx, x, top - 54, 6, STALL.dark);
 }
 
 // ---------------------------------------------------------------- sea
@@ -393,22 +398,31 @@ function seaLine(ctx, y0, wx, t, amp, k = 1) {
 
 // ---------------------------------------------------------------- foreground railing
 
-// A railing along the very bottom of the frame: dark posts with ball tops
-// and two rails, below everything that is played on.
+// A railing along the very bottom of the frame, below everything that is
+// played on: fat dark posts with ball tops, and one thick rope slung
+// between them.
+const RAIL_POST = 320;
+
 function paintFront(res) {
   const lay = makeLayer(FRONT.w, H - FRONT.top, res);
   const { ctx } = lay;
-  for (const [y, t] of [[44, 11], [70, 7]]) {
-    ctx.fillStyle = C.ink;
-    ctx.fillRect(0, y, FRONT.w, t);
-    ctx.fillStyle = C.charcoal;
-    ctx.fillRect(0, y, FRONT.w, 3);
+  // The rope, one sagging swag from post to post (the strip is a whole
+  // number of swags wide, so it tiles).
+  for (let x = RAIL_POST / 2 - RAIL_POST; x < FRONT.w; x += RAIL_POST) {
+    const pts = [];
+    for (let i = 0; i <= 8; i++) pts.push([x + (RAIL_POST * i) / 8, 42 + 16 * Math.sin((Math.PI * i) / 8)]);
+    rope(ctx, pts, 9, { core: C.charcoal, casing: C.ink });
   }
-  for (let x = 160; x < FRONT.w; x += 320) {
+  // The posts: a little fatter in the middle, lit down their left side.
+  for (let x = RAIL_POST / 2; x < FRONT.w; x += RAIL_POST) {
+    const post = shape.smooth([[x - 13, 26], [x - 17, 58], [x - 15, lay.h + 6], [x + 15, lay.h + 6], [x + 17, 58], [x + 13, 26]]);
     ctx.fillStyle = C.ink;
-    ctx.fillRect(x - 15, 28, 30, lay.h);
+    ctx.fill(post);
+    ctx.save();
+    ctx.clip(post);
     ctx.fillStyle = C.charcoal;
-    ctx.fillRect(x - 15, 28, 10, lay.h);
+    ctx.fillRect(x - 20, 20, 12, lay.h);
+    ctx.restore();
     cel(ctx, shape.oval(x, 17, 16), { fill: C.charcoal, shade: C.ink, depth: 9 });
   }
   return lay;
@@ -534,12 +548,59 @@ function ledge(ctx, d, g) {
   bulbs(ctx, pts, g);
 }
 
-// A circus tub: a round-shouldered silver stand with a paper top and one
-// big star. A tub that can be smashed is split from top to bottom by a
-// crack, with the dark inside showing.
+// A circus tub: a silver stand with a paper top over a flared lip, a waist
+// pinched in a little and a flared foot, and one big star. A tub that can
+// be smashed is split from top to bottom by a crack, with the dark inside
+// showing.
+const TUB = { tread: 11, lip: 5, pinch: 3.5, r: 8 };
+
+function tubShape(w, h) {
+  const { tread, lip, pinch, r } = TUB;
+  const p = new Path2D();
+  const side = (sx) => {
+    // One side, from the lip down to the foot; sx = 0 left, 1 right.
+    const x = (v) => (sx ? w - v : v);
+    return [
+      [x(0), tread + lip],
+      [x(pinch + 1), tread + lip + 3],
+      [x(pinch), h * 0.6],
+      [x(0.5), h - 7],
+      [x(-1), h],
+    ];
+  };
+  const right = side(1);
+  const left = side(0).reverse();
+  p.moveTo(r, 0);
+  p.lineTo(w - r, 0);
+  p.quadraticCurveTo(w, 0, w, r);
+  p.lineTo(...right[0]);
+  p.lineTo(...right[1]);
+  p.quadraticCurveTo(right[2][0] - 1, right[2][1], right[3][0], right[3][1]);
+  p.quadraticCurveTo(w, h - 3, right[4][0], right[4][1]);
+  p.lineTo(...left[0]);
+  p.quadraticCurveTo(0, h - 3, left[1][0], left[1][1]);
+  p.quadraticCurveTo(left[2][0] + 1, left[2][1], left[3][0], left[3][1]);
+  p.lineTo(...left[4]);
+  p.lineTo(0, r);
+  p.quadraticCurveTo(0, 0, r, 0);
+  p.closePath();
+  p.bounds = [-1, 0, w + 2, h];
+  p.size = Math.min(w, h);
+  return p;
+}
+
 function paintTub(ctx, w, h, cracked) {
-  const body = board(ctx, 0, 0, w, h, { tread: 11, r: 9 });
-  if (!cracked) return star(ctx, w / 2, h / 2 + 6.5, Math.min(w, h - 11) * 0.3, true, LINE.small);
+  const body = tubShape(w, h);
+  cel(ctx, body, { fill: C.silver, shade: C.ash, depth: 5 });
+  ctx.save();
+  ctx.clip(body);
+  ctx.fillStyle = C.paper;
+  ctx.fillRect(-2, 0, w + 4, TUB.tread);
+  ctx.restore();
+  stroke(ctx, [[1, TUB.tread], [w - 1, TUB.tread]], LINE.detail);
+  ink(ctx, body);
+  const top = TUB.tread + TUB.lip;
+  if (!cracked) return star(ctx, w / 2, (top + h) / 2 + 1, Math.min(w - 12, h - top) * 0.32, true, LINE.small);
   // The crack: an uneven zigzag, widest in the middle. [x, y, half width]
   const pts = [[0.5, 0, 2], [0.4, 0.2, 5], [0.57, 0.38, 8], [0.4, 0.58, 9], [0.56, 0.78, 6], [0.46, 1, 2]].map(([u, v, hw]) => [w * u, h * v, hw]);
   ctx.save();
@@ -554,20 +615,34 @@ function block(ctx, b) {
   stamp(ctx, `pk:tub:${b.w}:${b.h}:${b.breakable}`, b.w + 10, b.h + 10, 5, 5, b.x, b.y, (c) => paintTub(c, b.w, b.h, b.breakable));
 }
 
-// A rickety plank on two sawhorses: it has already snapped in the middle
-// and sags there. Drawn centred on x = 0 with its top at y = 0.
+// A rickety plank on two thin piles that splay into the water, each with
+// its paper foam ring: it has already snapped in the middle and sags there.
+// Drawn centred on x = 0 with its top at y = 0; the whole thing (piles and
+// all) tips over and drops when it goes.
+const RICKETY = { pile: 16, splay: 0.075, into: 54 };
+
 function crumble(ctx, c) {
   const w = c.w;
   const len = w / 2 - 2;
-  stamp(ctx, `pk:plank:${w}`, w + 16, 78, 8 + w / 2, 8, 0, 0, (k) => {
+  const depth = WATER - (c.baseY ?? c.y); // from the plank's top to the water
+  const legs = depth + RICKETY.into;
+  const reach = w / 2 + 22;
+  stamp(ctx, `pk:plank:${w}:${depth}`, reach * 2, legs + 16, reach, 8, 0, 0, (k) => {
     for (const sx of [-1, 1]) {
-      for (const lean of [-0.32, 0.32]) {
-        k.save();
-        k.translate(sx * w * 0.28, 12);
-        k.rotate(lean);
-        shapeCel(k, shape.round(-5, 0, 10, 48, 3), { fill: C.silver, shade: C.ash, depth: 3, line: LINE.small });
-        k.restore();
-      }
+      const px = sx * w * 0.28;
+      k.save();
+      k.translate(px, 12);
+      k.rotate(-sx * RICKETY.splay);
+      piling(k, 0, 0, legs - 12, RICKETY.pile, null, { cap: false });
+      k.restore();
+      // The foam ring, where the pile meets the water.
+      const fx = px + sx * Math.tan(RICKETY.splay) * (depth - 11);
+      k.strokeStyle = C.paper;
+      k.lineWidth = 3.2;
+      k.lineCap = "round";
+      k.beginPath();
+      k.ellipse(fx, depth + 1, 14, 4.5, 0, 0.2, Math.PI - 0.2);
+      k.stroke();
     }
     for (const d of [1, -1]) {
       // One half, from its outer end (the origin) to the splintered break.
@@ -588,20 +663,36 @@ function crumble(ctx, c) {
   });
 }
 
-// A trapeze to grab: one rope down to a ring, and a paper bar with a taped
-// grip slung under it.
+// Every rope that hangs from above the frame (trapeze, gondolas, shelves):
+// a thin paper line in a slate casing. It only says why the thing stays
+// up, so it is the quietest line on the playfield.
+const HANG = [3.2, { core: C.paper, casing: C.slate }];
+
+// A trapeze to grab: one rope down to a ring, two straight ink lines down
+// to the bar, and the bar itself, fat and taped near its ends: the part you
+// grab is the boldest part.
+const TRAPEZE = { w: 96, h: 16, drop: 66, ring: 8 };
+
 function hook(ctx, k, g) {
   const sw = g.hero?.swing?.hook === k ? 0 : Math.sin(g.time * 1.6 + k.x) * 5;
   const ax = k.x + sw * 0.3;
-  const ay = k.y - 66;
-  rope(ctx, [[k.x, -20], [ax, ay]], 4.5, { core: C.paper });
-  for (const s of [-1, 1]) rope(ctx, [[ax, ay], [k.x + sw + s * 33, k.y - 3]], 3.5, { core: C.paper });
-  stamp(ctx, "pk:trapeze", 92, 28, 46, 14, k.x + sw, k.y, (c) => {
-    shapeCel(c, shape.round(-40, -6.5, 80, 13, 6.5), { fill: C.paper, shade: C.silver, depth: 4 });
+  const ay = k.y - TRAPEZE.drop;
+  const bx = k.x + sw;
+  rope(ctx, [[k.x, -20], [ax, ay]], ...HANG);
+  stroke(ctx, [[bx - TRAPEZE.w / 2 + 9, k.y - 2], [ax, ay], [bx + TRAPEZE.w / 2 - 9, k.y - 2]], LINE.small);
+  stamp(ctx, "pk:trapeze:2", TRAPEZE.w + 12, TRAPEZE.h + 12, TRAPEZE.w / 2 + 6, TRAPEZE.h / 2 + 6, bx, k.y, (c) => {
+    const { w, h } = TRAPEZE;
+    const grip = shape.round(-w / 2, -h / 2, w, h, h / 2);
+    cel(c, grip, { fill: C.paper, shade: C.silver, depth: 4.5 });
+    c.save();
+    c.clip(grip);
     c.fillStyle = C.ink;
-    for (const x of [-10, 0, 10]) c.fillRect(x - 2.5, -5, 5, 10);
+    for (const x of [-w / 2 + 12, w / 2 - 20]) c.fillRect(x, -h / 2, 8, h);
+    c.restore();
+    ink(c, grip);
   });
-  shapeCel(ctx, shape.oval(ax, ay, 6.5), { fill: C.paper, line: LINE.small });
+  shapeCel(ctx, shape.oval(ax, ay, TRAPEZE.ring), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.small });
+  dot(ctx, ax, ay, 3);
 }
 
 // A gondola riding up and down: a silver tub under a paper rim, hung on two
@@ -609,7 +700,7 @@ function hook(ctx, k, g) {
 function lift(ctx, l) {
   const { w } = l;
   const cx = l.x + w / 2;
-  for (const s of [-1, 1]) rope(ctx, [[cx + s * 8, -20], [cx + s * (w / 2 - 15), l.y + 4]], 3.5, { core: C.paper });
+  for (const s of [-1, 1]) rope(ctx, [[cx + s * 8, -20], [cx + s * (w / 2 - 15), l.y + 4]], ...HANG);
   stamp(ctx, `pk:gondola:${w}`, w + 12, 54, 6, 6, l.x, l.y, (c) => {
     const tub = new Path2D();
     tub.moveTo(9, 8);
@@ -625,18 +716,17 @@ function lift(ctx, l) {
 }
 
 // A marquee step that is only there on its beats. Three states that cannot
-// be mistaken: lit and solid (state 0); for the half beat before it goes,
-// its bulbs out and its tread flickering (states 1 and 2; the engine shakes
-// it as well); gone, with only a dashed outline left to show where it will
-// be. It snaps shut and open, squashed flat: it never fades.
-function paintMarquee(ctx, w, state) {
-  board(ctx, 0, 0, w, 24, { tread: 9, face: C.charcoal, shade: C.ink });
-  if (state === 2) {
-    ctx.fillStyle = C.silver;
-    ctx.fillRect(3, 2, w - 6, 6);
-  }
-  const n = Math.round((w - 30) / 28);
-  for (let k = 0; k <= n; k++) dot(ctx, 15 + ((w - 30) * k) / n, 16.5, 4.6, state ? C.slate : C.paper);
+// be mistaken. Solid: a stretch of boardwalk (paper tread, fascia) with a
+// close row of lit bulbs. About to go (the last half beat): the bulbs go
+// out one by one from the right, and in the second half of the warning the
+// whole step flashes white with black bulbs (the engine shakes it as well).
+// Gone: only a dashed outline, to show where it will be. It snaps shut and
+// open, squashed flat: it never fades.
+const MARQUEE = { h: 24, tread: 12, bulb: 4.3, pitch: 28, out: C.slate };
+
+function paintMarquee(ctx, w, flash) {
+  const look = flash ? { face: C.paper, shade: C.paper } : FASCIA;
+  board(ctx, 0, 0, w, MARQUEE.h, { tread: MARQUEE.tread, ...look });
 }
 
 function beat(ctx, b, g) {
@@ -649,35 +739,129 @@ function beat(ctx, b, g) {
   ctx.strokeRect(x + 3, y + 3, w - 6, 18);
   ctx.setLineDash([]);
   if (b.vis > 0.04) {
-    const state = b.warn ? 1 + (Math.floor(g.time * 14) % 2) : 0;
+    const warn = b.warn ?? 0;
+    const flash = warn > 0.5 && Math.floor(g.time * 14) % 2 === 0;
     ctx.translate(x + w / 2, y + 12);
     ctx.scale(0.9 + 0.1 * b.vis, b.vis);
-    stamp(ctx, `pk:marquee:${w}:${state}`, w + 12, 36, 6, 6, -w / 2, -12, (c) => paintMarquee(c, w, state));
+    stamp(ctx, `pk:marquee:${w}:${flash}`, w + 12, MARQUEE.h + 12, 6, 6, -w / 2, -12, (c) => paintMarquee(c, w, flash));
+    // The bulbs, drawn over the sprite: they count down from the right.
+    const n = Math.max(1, Math.round((w - 30) / MARQUEE.pitch));
+    const lit = warn ? Math.ceil((1 - warn) * (n + 1)) : n + 1;
+    const by = -12 + (MARQUEE.tread + MARQUEE.h) / 2;
+    for (let k = 0; k <= n; k++) {
+      const on = k < lit;
+      dot(ctx, -w / 2 + 15 + ((w - 30) * k) / n, by, MARQUEE.bulb * (on ? 1 : 0.85), flash ? C.ink : on ? C.paper : MARQUEE.out);
+    }
   }
   ctx.restore();
 }
 
-// A springboard: a striped pad on two fat turns of coil. It dips on the
-// beat, and kicks up as it throws the hero.
+// A coil spring: a striped pad on two fat turns of coil that run down into
+// a socket set in the deck (a silver collar round a dark hole), so the coil
+// has room to show its turns even at rest. The coil squeezes on the beat
+// and stretches out as it throws the hero, with two rings of motion either
+// side of the pad for a moment.
+const SPRING = { pad: 10, over: 6, turns: 2, rx: 22, ry: 3.5, wire: 4.6, kick: 18, collar: [34, 6.2], hole: [26, 4], sink: 6 };
+
 function spring(ctx, s, g) {
   const k = s.squish; // 1 as it fires, back to 0 a fifth of a second later
-  const top = s.y + (k > 0 ? -Math.sin((k * Math.PI) / 2) * 18 : (g.beat ?? 0) * 2.5);
-  const h = (s.base + 1 - (top + 8)) / 2;
-  for (let i = 1; i >= 0; i--) {
-    const turn = shape.round(s.x + 8, top + 8 + i * h, s.w - 16, h + 1, Math.min(h / 2, 9));
-    shapeCel(ctx, turn, { fill: C.silver, shade: C.ash, depth: 3, line: LINE.small });
-  }
-  stamp(ctx, "pk:pad", 80, 26, 8, 8, s.x, top, (c) => {
-    const pad = shape.round(0, 0, 64, 10, 5);
-    c.fillStyle = C.paper;
-    c.fill(pad);
+  const { x, w } = s;
+  const cx = x + w / 2;
+  const base = s.base ?? s.y + (s.h ?? 24);
+  const top = s.y + (k > 0 ? -Math.sin((k * Math.PI) / 2) * SPRING.kick : (g.beat ?? 0) * 2.5);
+  // The socket, lying on the deck's tread.
+  const sy = base + SPRING.sink;
+  const [cw, ch] = SPRING.collar;
+  const [hw, hh] = SPRING.hole;
+  stamp(ctx, "pk:socket", cw * 2 + 8, ch * 2 + 8, cw + 4, ch + 4, cx, sy, (c) => {
+    shapeCel(c, shape.oval(0, 0, cw, ch), { fill: C.silver, shade: C.ash, depth: 2.5, line: LINE.small });
+    c.fillStyle = C.ink;
+    c.fill(shape.oval(0, -0.5, hw, hh));
+  });
+  coil(ctx, cx, top + SPRING.pad - 2, sy + 6);
+  // The collar's near lip, in front of the coil where it goes down.
+  stamp(ctx, "pk:socketlip", cw * 2 + 8, ch + 8, cw + 4, 4, cx, sy, (c) => {
+    const lip = new Path2D();
+    lip.ellipse(0, 0, cw, ch, 0, 0, Math.PI);
+    lip.ellipse(0, -0.5, hw, hh, 0, Math.PI, 0, true);
+    lip.closePath();
+    c.fillStyle = C.silver;
+    c.fill(lip);
+    const rim = new Path2D();
+    rim.ellipse(0, 0, cw, ch, 0, 0.05, Math.PI - 0.05);
+    ink(c, rim, LINE.small);
+    const edge = new Path2D();
+    edge.ellipse(0, -0.5, hw, hh, 0, 0.12, Math.PI - 0.12);
+    ink(c, edge, LINE.thin);
+  });
+  // The pad: paper with three bold upright stripes (slanting ink and paper
+  // is the bar's warning hem, so these stand up straight).
+  stamp(ctx, `pk:pad:${w}`, w + SPRING.over * 2 + 8, SPRING.pad + 8, SPRING.over + 4, 4, x, top, (c) => {
+    const pw = w + SPRING.over * 2;
+    const pad = shape.round(-SPRING.over, 0, pw, SPRING.pad, SPRING.pad / 2);
+    cel(c, pad, { fill: C.paper, shade: C.silver, depth: 3 });
     c.save();
     c.clip(pad);
     c.fillStyle = C.ink;
-    for (const x of [11, 27, 43]) c.fillRect(x, 0, 10, 10);
+    for (const i of [-1, 0, 1]) c.fillRect(w / 2 + i * 20 - 4.5, 0, 9, SPRING.pad);
     c.restore();
-    ink(c, pad);
+    ink(c, pad, LINE.small);
   });
+  if (k > 0) {
+    // Boing: two short arcs each side, flying out as the pad comes down.
+    const out = (1 - k) * 8;
+    ctx.save();
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = LINE.small;
+    ctx.lineCap = "round";
+    for (const side of [-1, 1]) {
+      const ex = side < 0 ? x - SPRING.over : x + w + SPRING.over;
+      for (const r of [9, 17]) {
+        const a = side < 0 ? Math.PI : 0;
+        ctx.beginPath();
+        ctx.arc(ex - side * 6, top + SPRING.pad / 2, r + out, a - 0.55, a + 0.55);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+}
+
+// The coil between the pad (y0) and the socket (y1): a helix seen from a
+// little above, its near half in bold ink and its far half in thin ash.
+function coil(ctx, cx, y0, y1) {
+  const { turns, rx, ry } = SPRING;
+  // From the top of the first turn (behind, under the pad) to the bottom of
+  // the last (in front, down in the socket).
+  const n = turns + 0.5;
+  const pitch = Math.max(0, y1 - y0 - ry * 2) / n;
+  const steps = Math.round(n * 24);
+  const at = (i) => {
+    const a = (i / 24) * TAU - Math.PI / 2; // i / 24 turns from the top
+    return [cx - Math.cos(a) * rx, y0 + ry + (i / 24) * pitch + Math.sin(a) * ry, Math.sin(a) > 0];
+  };
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const near of [false, true]) {
+    ctx.strokeStyle = near ? C.ink : C.ash;
+    ctx.lineWidth = near ? SPRING.wire : LINE.small;
+    ctx.beginPath();
+    let pen = false;
+    for (let i = 0; i <= steps; i++) {
+      const [px, py, front] = at(i);
+      if (front === near) {
+        if (!pen) ctx.moveTo(...at(Math.max(0, i - 1)));
+        ctx.lineTo(px, py);
+        pen = true;
+      } else {
+        if (pen) ctx.lineTo(px, py); // on to where the wire turns away
+        pen = false;
+      }
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // A balloon to bounce off: a paper body, one shine, a bold string. It
@@ -721,13 +905,18 @@ function balloon(ctx, b, g) {
   ctx.restore();
 }
 
-// A shelf for an upper route: a boardwalk plank hung on two ropes, each
-// tied off in a ring on the plank.
+// A shelf for an upper route: a length of boardwalk (paper tread, fascia,
+// a flat dark band under it) hung on two ropes, each tied off in a ring on
+// the plank.
 function shelf(ctx, s) {
-  for (const x of [s.x + 17, s.x + s.w - 17]) rope(ctx, [[x, -20], [x, s.y - 6]], 3.5, { core: C.paper });
-  stamp(ctx, `pk:shelf:${s.w}`, s.w + 12, 40, 6, 16, s.x, s.y, (c) => {
-    for (const x of [17, s.w - 17]) shapeCel(c, shape.oval(x, -5, 6), { fill: C.paper, shade: C.silver, depth: 2.5, line: LINE.small });
-    board(c, 0, 0, s.w, 18, { tread: 8 });
+  const { w } = s;
+  const h = s.h ?? 18;
+  for (const x of [s.x + 17, s.x + w - 17]) rope(ctx, [[x, -20], [x, s.y - 6]], ...HANG);
+  stamp(ctx, `pk:shelf:${w}:${h}`, w + 12, h + 32, 6, 16, s.x, s.y, (c) => {
+    c.fillStyle = C.charcoal;
+    c.fillRect(8, h - 2, w - 16, 11);
+    for (const x of [17, w - 17]) shapeCel(c, shape.oval(x, -5, 6), { fill: C.paper, shade: C.silver, depth: 2.5, line: LINE.small });
+    board(c, 0, 0, w, h, { tread: 8, ...FASCIA });
   });
 }
 
@@ -830,39 +1019,44 @@ function decoTicket(ctx, d) {
   });
 }
 
-// A high striker: a tall pale scale with a bell on top and a mallet
-// leaning on it.
+// A high striker: a pale scale tapering up from a round foot to a bell, no
+// taller than the lamps, with a mallet leaning on it.
 function decoStriker(ctx, d) {
-  stamp(ctx, "pk:striker", 120, 280, 50, 274, d.x, d.y, (c) => {
+  stamp(ctx, "pk:striker:2", 120, 214, 50, 208, d.x, d.y, (c) => {
     c.save();
-    c.translate(28, 0);
-    c.rotate(0.14);
-    quiet(c, shape.round(-4, -86, 8, 86, 3));
-    quiet(c, shape.round(-17, -106, 34, 22, 7), QUIET.trim, 5);
+    c.translate(30, 0);
+    c.rotate(0.16);
+    quiet(c, shape.round(-4, -80, 8, 80, 3));
+    quiet(c, shape.round(-16, -98, 32, 21, 7), QUIET.trim, 5);
     c.restore();
-    quiet(c, shape.round(-11, -238, 22, 228, 4), QUIET.trim, 6);
-    for (const y of [-190, -140, -90]) stroke(c, [[-10, y], [-1, y]], LINE.detail, QUIET.ink);
-    quiet(c, shape.round(-7, -60, 14, 10, 4), QUIET.dark, 2);
-    quiet(c, shape.round(-32, -14, 64, 14, 5));
-    quiet(c, shape.oval(0, -250, 15), QUIET.trim, 6);
-    stroke(c, [[-7, -255], [-4.5, -258.5]], LINE.small, C.paper);
+    const pole = shape.poly([[-12, -10], [-8, -166], [8, -166], [12, -10]]);
+    quiet(c, pole, QUIET.trim, 6);
+    for (const y of [-136, -104, -72]) stroke(c, [[-12 + (-10 - y) * 0.0256, y], [-1.5, y]], LINE.detail, QUIET.ink);
+    quiet(c, shape.round(-7, -48, 14, 10, 4), QUIET.dark, 2);
+    const foot = new Path2D();
+    foot.ellipse(0, 0, 30, 15, 0, Math.PI, 0);
+    foot.closePath();
+    quiet(c, foot, QUIET.wood, 5);
+    quiet(c, shape.oval(0, -180, 15), QUIET.trim, 6);
+    stroke(c, [[-7, -185], [-4.5, -188.5]], LINE.small, C.paper);
   });
 }
 
 // The bottle toss: a pyramid of milk bottles on a round table with a cloth,
-// and two balls on the deck beside it.
+// and two balls on the deck beside it. The hero runs past it, so it is in
+// the quiet finish, with paper only for a glint on each bottle.
 function decoBottles(ctx, d) {
-  stamp(ctx, `pk:bottles:${d.flip}`, 160, 162, d.flip ? 90 : 70, 156, d.x, d.y, (c) => {
+  stamp(ctx, `pk:bottles:2:${d.flip}`, 160, 162, d.flip ? 90 : 70, 156, d.x, d.y, (c) => {
     if (d.flip) c.scale(-1, 1);
-    for (const [x, r] of [[72, 8.5], [56, 7]]) shapeCel(c, shape.oval(x, -r - 1, r), { fill: C.silver, shade: C.ash, depth: 3, line: LINE.small });
+    for (const [x, r] of [[72, 8.5], [56, 7]]) quiet(c, shape.oval(x, -r - 1, r), QUIET.trim, 3);
     const cloth = new Path2D();
     cloth.moveTo(-52, -46);
     cloth.lineTo(-56, -14);
     for (let k = 0; k < 4; k++) cloth.quadraticCurveTo(-42 + k * 28, 0, -28 + k * 28, -14);
     cloth.lineTo(52, -46);
     cloth.closePath();
-    shapeCel(c, cloth, { fill: C.silver, shade: C.ash, depth: 8 });
-    shapeCel(c, shape.round(-58, -52, 116, 11, 5.5), { fill: C.silver, shade: C.ash, depth: 3 });
+    quiet(c, cloth, QUIET.wood, 8);
+    quiet(c, shape.round(-58, -52, 116, 11, 5.5), QUIET.wood, 3);
     const bottle = (x, y) => {
       const p = new Path2D();
       p.moveTo(x - 9, y);
@@ -874,7 +1068,8 @@ function decoBottles(ctx, d) {
       p.quadraticCurveTo(x + 9, y - 23, x + 9, y - 16);
       p.lineTo(x + 9, y);
       p.closePath();
-      shapeCel(c, p, { fill: C.paper, shade: C.silver, depth: 4.5, line: LINE.small });
+      quiet(c, p, QUIET.trim, 4.5);
+      stroke(c, [[x - 5, y - 19], [x - 3, y - 22]], LINE.thin, C.paper);
     };
     for (const [x, y] of [[-22, -53], [0, -53], [22, -53], [-11, -86], [11, -86], [0, -119]]) bottle(x, y);
   });
@@ -906,33 +1101,80 @@ function decoGate(ctx, d, g) {
 
 // Train coordinates, like every chaser's: x = 0 at the front, y = 0 at the
 // waterline, so the ledges the hero runs on are at y = -80. The side wall of
-// a car stays below that line all the way to the nose (only the seat back at
-// the rear, and the Captain, rise over it), so the train never hides the
-// hero's footing when the Captain is close.
-const CAR = { len: 172, pitch: 184, wall: -76, floor: -24, wheel: 14 };
+// a car stays well below that line (so the boardwalk's paper tread shows
+// over it) all the way to the nose: the train never hides the hero's
+// footing when the Captain is close. What gives it its height is at the
+// back of the Captain's car, well behind the nose: a raised box seat, where
+// he rides high as the brakeman, and a tall seat back behind him.
+const CAR = { len: 172, pitch: 184, wall: -64, floor: -24, wheel: 14 };
 const RAIL = -12; // top of the rail
+// The box seat and seat back of the lead car (car coordinates), and where
+// the Captain sits on it: his shoulders above the band the sliding hero
+// passes through, his front a good 120 px behind the nose.
+const SEAT = { x0: -96, x1: 16, top: -142, back: -238, capX: -40, capY: -150, capS: 1.15 };
 
-// One car, nose to the right: a paper tub with a tall seat back and bold
-// stripes down its side. The middle of the car is at x = 0.
-function paintCar(ctx) {
+// The low tub every car is built on, nose to the right, with its seat back
+// at the rear rising to `back` (or a plain rear, with no `back`). The
+// middle of the car is at x = 0.
+function tubPath(back) {
   const body = new Path2D();
   body.moveTo(-84, CAR.floor);
-  body.lineTo(-86, -114);
-  body.quadraticCurveTo(-87, -136, -66, -136);
-  body.quadraticCurveTo(-46, -136, -44, -112);
+  if (back) {
+    body.lineTo(-86, back + 22);
+    body.quadraticCurveTo(-87, back, -66, back);
+    body.quadraticCurveTo(-46, back, -44, back + 24);
+  } else {
+    body.lineTo(-86, CAR.wall + 10);
+    body.quadraticCurveTo(-86, CAR.wall, -74, CAR.wall);
+  }
   body.lineTo(-42, CAR.wall);
   body.lineTo(36, CAR.wall);
-  body.quadraticCurveTo(74, CAR.wall, 82, -50);
+  body.quadraticCurveTo(74, CAR.wall, 82, -46);
   body.quadraticCurveTo(88, CAR.floor, 66, CAR.floor);
   body.closePath();
-  cel(ctx, body, { fill: C.paper, shade: C.silver, depth: 9 });
+  return body;
+}
+
+// The tub's bold stripes, below its wall.
+function carStripes(ctx, body) {
   ctx.save();
   ctx.clip(body);
   ctx.fillStyle = C.ink;
-  for (let x = -78; x < 50; x += 36) ctx.fillRect(x, CAR.wall + 9, 18, 60);
+  for (let x = -78; x < 50; x += 36) ctx.fillRect(x, CAR.wall + 8, 18, 60);
   ctx.restore();
+}
+
+// A trailing car: the tub with a starred seat back.
+function paintCar(ctx) {
+  const body = tubPath(-136);
+  cel(ctx, body, { fill: C.paper, shade: C.silver, depth: 9 });
+  carStripes(ctx, body);
   star(ctx, -65, -104, 12, true, LINE.small);
   ink(ctx, body, LINE.big);
+}
+
+// The Captain's car: the tub, a plain paper box seat on it with a rounded
+// front, and a tall seat back, all inside one outline; one line marks where
+// the box sits on the tub. The box is left plain: the sliding hero's head
+// passes in front of it.
+function paintLeadCar(ctx) {
+  const tub = tubPath(null);
+  const r = 30; // the box's rounded front
+  const front = [];
+  for (let i = 0; i <= 6; i++) {
+    const a = (i / 6) * (Math.PI / 2);
+    front.push([SEAT.x1 - r + Math.sin(a) * r, SEAT.top + r - Math.cos(a) * r]);
+  }
+  const box = shape.poly([[SEAT.x0, CAR.wall + 6], [SEAT.x0, SEAT.top], ...front, [SEAT.x1 + 3, CAR.wall + 6]]);
+  const back = shape.round(SEAT.x0, SEAT.back, 62, CAR.wall - SEAT.back, 26);
+  for (const p of [back, box, tub]) inkBehind(ctx, p, LINE.big);
+  cel(ctx, back, { fill: C.paper, shade: C.silver, depth: 8 });
+  cel(ctx, tub, { fill: C.paper, shade: C.silver, depth: 9 });
+  cel(ctx, box, { fill: C.paper, shade: C.silver, depth: 9 });
+  carStripes(ctx, tub);
+  stroke(ctx, [[SEAT.x0 + 3, CAR.wall], [SEAT.x1, CAR.wall]], LINE.detail);
+  // The star of the show, on the crest of the seat back over his cap.
+  star(ctx, SEAT.x0 + 31, SEAT.back + 19, 12.5, true, LINE.small);
 }
 
 function wheel(ctx, x, y, r, spin) {
@@ -960,19 +1202,20 @@ class Coaster extends Chaser {
     }
     shapeCel(ctx, shape.round(-this.bow - 40, RAIL, this.bow + 32, 8, 4), { fill: C.silver, shade: C.ash, depth: 3 });
 
-    // Three cars, the Captain in the front one.
+    // Three cars, the Captain riding high on the front one.
     for (let i = 2; i >= 0; i--) {
       ctx.save();
       ctx.translate(front - i * CAR.pitch, Math.sin(t * 10 + i * 2) * 1.5);
       if (i) stroke(ctx, [[80, -36], [CAR.pitch - 80, -36]], 8);
-      stamp(ctx, "pk:car", 196, 150, 98, 144, 0, 0, paintCar);
-      if (!i) {
-        // He sits low in the car: the side wall hides him below the shoulders.
+      if (i) stamp(ctx, "pk:car:2", 196, 150, 98, 144, 0, 0, paintCar);
+      else {
+        stamp(ctx, "pk:car:lead", 206, 252, 108, 246, 0, 0, paintLeadCar);
+        // His base is cut flat inside the box seat's top line.
         ctx.save();
         ctx.beginPath();
-        ctx.rect(-98, -260, 196, 260 + CAR.wall - 2);
+        ctx.rect(-130, -300, 260, 300 + SEAT.top + 1);
         ctx.clip();
-        captain(ctx, -1, CAR.wall - 2, t * ((g.bpm ?? 120) / 120), 1.05, { rim: C.paper });
+        captain(ctx, SEAT.capX, SEAT.capY, t * ((g.bpm ?? 120) / 120), SEAT.capS, { rim: C.paper });
         ctx.restore();
       }
       for (const wx of [-50, 50]) wheel(ctx, wx, RAIL - CAR.wheel, CAR.wheel, this.wheel);
@@ -993,14 +1236,15 @@ class Coaster extends Chaser {
     }
 
     if (this.tootT > 0) {
-      // The whistle: three rings of noise behind the Captain's head.
+      // The whistle: three rings of noise going up and back from the
+      // Captain's head, out past the crest of his seat.
       const k = 1 - this.tootT / 0.7;
       ctx.strokeStyle = C.ink;
       ctx.lineWidth = LINE.small;
       ctx.lineCap = "round";
       for (let i = 0; i < 3; i++) {
         ctx.beginPath();
-        ctx.arc(front - 4, -126, 30 + i * 11 + k * 22, -2.6, -1.7);
+        ctx.arc(front + SEAT.capX, SEAT.capY - 35, 80 + i * 12 + k * 20, -2.45, -1.75);
         ctx.stroke();
       }
     }

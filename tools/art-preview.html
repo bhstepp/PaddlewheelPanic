@@ -9,6 +9,7 @@
 // One pose, large, with a height ruler (a tick every 10 hero units; the long
 // ticks are the slide clearance at 54 and the standing hit box at 88):
 //   ?pose=slide[&zoom=4][&gait=1.57][&whistle=1][&dash=1][&speed=500]
+//              [&face=grin|smile|shock]   another expression on the pose
 //   ?pose=swing[&rope=105][&theta=-0.3]   rope length and swing angle
 // (gait is the run-cycle angle: PI per step, a foot lands at PI / 2)
 // The run above the washboard dash, five frames of one step each, large and
@@ -97,6 +98,7 @@ function single(pose) {
   const zoom = +(q.get("zoom") || (pose === "slide" ? 3.5 : 4));
   const st = { pose, t, halo, scale: zoom, gait: +(q.get("gait") || 0), whistle: +(q.get("whistle") || 0), dash: !!q.get("dash") };
   if (q.get("speed")) st.speed = +q.get("speed");
+  if (q.get("face")) st.face = q.get("face");
   if (pose === "swing") {
     // As in the game: the rope runs from the hook to a point 62 above his
     // feet, at `theta` from straight down.

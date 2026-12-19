@@ -24,7 +24,10 @@ import { C, TAU, W, H, periodic, paintSky, sunDisc, paintCloud, crow } from "./c
 // 1 charcoal, 0 ink.
 const SKY = [[0, C.silver], [0.35, tone(4.15)], [0.8, C.paper], [1, C.paper]];
 const SKY_H = 560;
-const SUN = { x: 1010, y: 150, r: 56 };
+// The sun sits in the gap between the HUD's distance and Captain pills, and
+// high enough that its disc never touches a snowcap sliding under it (the
+// tallest tip is at y 194).
+const SUN = { x: 822, y: 116, r: 48 };
 const CLOUD_BELLY = tone(3.95);
 const PEAKS = { w: 3000, top: 120, base: 330, parallax: 0.04, fill: tone(4.1), shade: tone(3.86) };
 const RIDGES = [
@@ -32,15 +35,18 @@ const RIDGES = [
   { w: 3400, top: 300, crest: 64, parallax: 0.1, fill: tone(3.88), tree: [tone(3.64), tone(3.44)], treeH: [28, 44], gap: [120, 260], terms: [[20, 2, 0.4], [11, 5, 1.9], [5, 9, 0.7]], seed: 5 },
   { w: 3600, top: 380, crest: 54, parallax: 0.2, fill: tone(3.56), tree: [tone(3.3), tone(3.1)], treeH: [42, 66], gap: [230, 420], terms: [[16, 3, 2.2], [9, 7, 0.3], [4, 13, 1.1]], seed: 9 },
 ];
-const MARK = [tone(3.42), tone(3.22)]; // the landmarks on the near ridge: lit, shade
+// The landmarks on the near ridge, lit and shade: as pale as the River's
+// water tower, so they are there only when looked for.
+const MARK = [tone(3.78), tone(3.55)];
 const MIST_W = 1600;
 const MIST = [
   // top: where the band's lobes sit; lobe: [spacing, height]. The first
-  // lifts the playfield off the ridges; below it the chasm darkens.
+  // lifts the playfield off the ridges; below it the chasm drops away into
+  // the dark, the frame's anchor (as the River's near water is).
   { top: 488, parallax: 0.3, fill: tone(4.3), lobe: [150, 16], seed: 2 },
-  { top: 560, parallax: 0.55, fill: tone(3.72), lobe: [190, 18], seed: 4 },
-  { top: 618, parallax: 0.8, fill: tone(3.42), lobe: [230, 22], seed: 6 },
-  { top: 672, parallax: 1.05, fill: tone(3.12), lobe: [260, 24], seed: 8 },
+  { top: 560, parallax: 0.55, fill: tone(3.7), lobe: [190, 18], seed: 4 },
+  { top: 618, parallax: 0.8, fill: tone(3.1), lobe: [230, 22], seed: 6 },
+  { top: 672, parallax: 1.05, fill: tone(2.3), lobe: [260, 24], seed: 8 },
 ];
 const FRONT = { w: 3600, top: 640, parallax: 1.35 };
 
@@ -149,15 +155,19 @@ function drawClouds(ctx, camX, g) {
 
 // ---------------------------------------------------------------- far peaks
 
-// Centre x, height, left and right half-width of each peak on the layer.
+// Each peak on the layer: centre x, height, left and right half-width, how
+// far its tip leans (px), and where its snowcap's hem starts on the left and
+// right flank (0 foot .. 1 tip). Two lean, the one at 1010 has a twin
+// summit beside it, and the caps hang to different depths.
 const PEAK_LIST = [
-  [270, 236, 250, 270],
-  [660, 176, 220, 236],
-  [1010, 272, 286, 300],
-  [1450, 204, 256, 244],
-  [1830, 252, 262, 296],
-  [2250, 184, 236, 228],
-  [2630, 262, 292, 270],
+  [270, 236, 250, 270, 0, 0.62, 0.68],
+  [660, 176, 220, 236, -34, 0.6, 0.66],
+  [1010, 256, 286, 300, 0, 0.7, 0.72],
+  [1118, 214, 190, 250, 14, 0.64, 0.7],
+  [1500, 204, 256, 244, 0, 0.58, 0.64],
+  [1860, 246, 262, 296, 38, 0.66, 0.71],
+  [2250, 184, 236, 228, 0, 0.64, 0.6],
+  [2630, 250, 292, 270, 0, 0.68, 0.72],
 ];
 
 function paintPeaks(res) {
@@ -170,15 +180,16 @@ function paintPeaks(res) {
 
 // One peak: a broad cone with slightly hollow flanks and a rounded tip, its
 // right face in shadow, and one crisp paper snowcap with a scalloped hem.
-function peak(ctx, base, x, h, lw, rw) {
+function peak(ctx, base, x, h, lw, rw, lean, c0, c1) {
   // A point on the left (side -1) or right (side 1) flank, u = 0 at the
-  // foot to 1 at the tip.
-  const at = (side, u) => [x + side * (side < 0 ? lw : rw) * (1 - u), base - h * u ** 1.25];
+  // foot to 1 at the tip. A leaning peak's flanks bend toward its tip.
+  const at = (side, u) => [x + lean * u ** 1.6 + side * (side < 0 ? lw : rw) * (1 - u), base - h * u ** 1.25];
   const tip = 0.92;
+  const tx = x + lean; // the tip
   const trace = (p, u0, u1) => {
     for (let u = u0; u < tip; u += 0.04) p.lineTo(...at(-1, u));
     p.lineTo(...at(-1, tip));
-    p.quadraticCurveTo(x + (rw - lw) * 0.02, base - h - 4, ...at(1, tip));
+    p.quadraticCurveTo(tx + (rw - lw) * 0.02, base - h - 4, ...at(1, tip));
     for (let u = tip - 0.04; u > u1; u -= 0.04) p.lineTo(...at(1, u));
     p.lineTo(...at(1, u1));
   };
@@ -192,11 +203,9 @@ function peak(ctx, base, x, h, lw, rw) {
   // The face turned away from the light.
   ctx.save();
   ctx.clip(body);
-  flat(ctx, shape.poly([[x, base - h - 10], [x + rw * 0.07, base - h * 0.55], [x + rw * 0.24, base + 10], [x + rw + 10, base + 10], [x + rw + 10, base - h - 10]]), PEAKS.shade, 0);
+  flat(ctx, shape.poly([[tx, base - h - 10], [tx + rw * 0.07 - lean * 0.4, base - h * 0.55], [x + rw * 0.24, base + 10], [x + rw + 10, base + 10], [x + rw + 10, base - h - 10]]), PEAKS.shade, 0);
   ctx.restore();
   // The snowcap, its hem hanging in rounded drips.
-  const c0 = 0.64;
-  const c1 = 0.69;
   const [lx, ly] = at(-1, c0);
   const [rx, ry] = at(1, c1);
   const cap = new Path2D();
@@ -241,7 +250,7 @@ function fir(ctx, x, base, h, [fill, shade]) {
 
 // The landmarks of the near ridge, one every few screens: [x on the layer, kind].
 const MARKS = [[520, "trestle"], [1420, "tank"], [2330, "trestle"], [3200, "tank"]];
-const TRESTLE = { half: 170, dip: 62 }; // half its length, and how deep the gully under it is
+const TRESTLE = { half: 112, dip: 52, bay: 56, sag: 6 }; // half its length, how deep the gully under it is, its bents' spacing and how much its deck sags between them
 
 // Each ridge layer has `pad` px of room above its top for the trees and
 // landmarks standing on the crest.
@@ -284,34 +293,70 @@ function paintRidge(res, R, i) {
   return { ...lay, pad };
 }
 
-// A mine trestle across a gully: a deck on timber bents with one brace each.
+// A short old mine trestle across a gully, as a two-tone silhouette: splayed
+// legs tapering up to a deck that sags a little between them, each leg lit
+// on the side toward the light.
 function trestle(ctx, x, deck, crest) {
   const [lit, dark] = MARK;
-  const x0 = x - TRESTLE.half;
-  const x1 = x + TRESTLE.half;
-  for (let bx = x0 + 34; bx < x1 - 20; bx += 56) {
-    const foot = crest(bx) + 8;
-    stroke(ctx, [[bx - 7, deck], [bx - 15, foot]], 5, dark);
-    stroke(ctx, [[bx + 7, deck], [bx + 15, foot]], 5, dark);
-    const mid = (deck + foot) / 2;
-    if (foot - deck > 30) stroke(ctx, [[bx - 9, deck + 8], [bx + 12, mid + 6], [bx - 12, foot - 6]], 3, dark);
+  const { half, bay, sag } = TRESTLE;
+  const x0 = x - half;
+  const x1 = x + half;
+  const bents = [];
+  for (let bx = x0 + 30; bx < x1 - 20; bx += bay) bents.push(bx);
+  for (const bx of bents) {
+    const foot = crest(bx) + 10;
+    ctx.fillStyle = lit;
+    ctx.fill(shape.poly([[bx - 8, deck], [bx - 2, deck], [bx - 10, foot], [bx - 21, foot]]));
+    ctx.fillStyle = dark;
+    ctx.fill(shape.poly([[bx + 2, deck], [bx + 8, deck], [bx + 21, foot], [bx + 10, foot]]));
   }
-  flat(ctx, shape.rect(x0 - 20, deck - 8, x1 - x0 + 40, 9), lit, 1);
+  // The deck: its top runs through the bents and dips between them.
+  const stops = [x0 - 24, ...bents, x1 + 24];
+  const top = new Path2D();
+  top.moveTo(stops[0], deck - 8);
+  for (let i = 1; i < stops.length; i++) {
+    const a = stops[i - 1];
+    const b = stops[i];
+    top.quadraticCurveTo((a + b) / 2, deck - 8 + sag * 2 * (i > 1 && i < stops.length - 1 ? 1 : 0.4), b, deck - 8);
+  }
+  for (let i = stops.length - 1; i > 0; i--) {
+    const a = stops[i];
+    const b = stops[i - 1];
+    top.quadraticCurveTo((a + b) / 2, deck + 2 + sag * 2 * (i > 1 && i < stops.length - 1 ? 1 : 0.4), b, deck + 2);
+  }
+  top.closePath();
+  ctx.fillStyle = dark;
+  ctx.fill(top);
+  ctx.save();
+  ctx.translate(0, -4);
+  ctx.clip(top);
+  ctx.translate(0, 4);
+  ctx.fillStyle = lit;
+  ctx.fill(top);
+  ctx.restore();
 }
 
-// A water tank on stilts: a round-cornered tub with one hoop, a cone roof,
-// legs with a cross brace and a spout.
+// A water tank on stilts, as a two-tone silhouette: a round-cornered tub,
+// its far side in shadow, on four tapering legs, under a cone roof.
 function tank(ctx, x, base) {
   const [lit, dark] = MARK;
-  stroke(ctx, [[x - 28, base], [x - 19, base - 66]], 6, dark);
-  stroke(ctx, [[x + 28, base], [x + 19, base - 66]], 6, dark);
-  stroke(ctx, [[x - 24, base - 18], [x + 21, base - 54]], 3.5, dark);
-  stroke(ctx, [[x + 24, base - 18], [x - 21, base - 54]], 3.5, dark);
-  stroke(ctx, [[x + 30, base - 84], [x + 46, base - 84], [x + 46, base - 70]], 4, dark);
-  flat(ctx, shape.round(x - 34, base - 118, 68, 54, 12), lit, 0);
   ctx.fillStyle = dark;
-  ctx.fillRect(x - 34, base - 94, 68, 5);
-  flat(ctx, shape.poly([[x - 40, base - 115], [x, base - 146], [x + 40, base - 115]]), dark, 2.5);
+  for (const [t, b, wt, wb] of [[-24, -34, 6, 9], [10, 18, 6, 9]]) {
+    ctx.fill(shape.poly([[x + t, base - 66], [x + t + wt, base - 66], [x + b + wb, base], [x + b, base]]));
+  }
+  ctx.fillStyle = lit;
+  for (const [t, b, wt, wb] of [[-12, -16, 5, 8], [18, 28, 5, 8]]) {
+    ctx.fill(shape.poly([[x + t, base - 66], [x + t + wt, base - 66], [x + b + wb, base], [x + b, base]]));
+  }
+  const tub = shape.round(x - 34, base - 118, 68, 54, 14);
+  ctx.fillStyle = lit;
+  ctx.fill(tub);
+  ctx.save();
+  ctx.clip(tub);
+  ctx.fillStyle = dark;
+  ctx.fillRect(x + 14, base - 120, 30, 60);
+  ctx.restore();
+  flat(ctx, shape.poly([[x - 41, base - 114], [x - 2, base - 146], [x + 41, base - 114]]), dark, 2.5);
 }
 
 // ---------------------------------------------------------------- mist
@@ -379,18 +424,21 @@ export function drawForeground(ctx, camX, g) {
 
 // A mesa: a cap rock you run on (a paper tread on a silver slab), standing
 // out a little over the rock face below it and casting a flat dark band on
-// it; the face pale with one shadow facet and a few bold cracks; a darker
-// base. Small stumps stand at both ends, where the crows perch.
+// it; a silver face, a step darker than the cap, with one shadow facet and
+// one or two bold cracks; a darker base whose top edge slants up toward the
+// facet. Small stumps stand at both ends, where the crows perch, each with
+// a round clump of grass at its foot.
 const MESA = {
   slab: 26, // the cap rock; its top is the surface
   tread: 11, // the paper strip on top
   shadow: 12, // the dark band the cap casts on the face
   inset: 7, // how far the face stands back from the cap's ends
-  base: 128, // where the darker base starts, below the top
-  face: tone(4.25),
-  facet: tone(3.2),
-  baseFill: tone(2.55),
-  baseShade: tone(2.1),
+  base: 132, // where the darker base starts at the left end, below the top
+  rise: 30, // how much higher it starts at the facet
+  face: tone(3.88),
+  facet: tone(3.1),
+  baseFill: tone(2.75),
+  baseShade: tone(2.3),
 };
 
 function ledge(ctx, d, g) {
@@ -410,7 +458,7 @@ function ledge(ctx, d, g) {
 // Local coordinates: the top left corner of the surface is the origin.
 function paintMesa(ctx, w, depth, seed) {
   const r = rng(seed * 7 + 11);
-  const { slab, tread, shadow, inset, base } = MESA;
+  const { slab, tread, shadow, inset } = MESA;
   const l = inset;
   const rr = w - inset;
   const top = slab - 6;
@@ -425,10 +473,22 @@ function paintMesa(ctx, w, depth, seed) {
   face.quadraticCurveTo(l - 6, top + 44, l, top);
   face.closePath();
   const fw = Math.min(120, Math.max(40, w * 0.15)); // width of the shadow facet at the top
-  const facet = shape.poly([[rr - fw, top], [rr - fw * 0.62, top + 60], [rr - fw * 0.5, depth + 4], [w + 20, depth + 4], [w + 20, top]]);
-  const foot = new Path2D(); // the darker base, its top edge one long gentle wave
+  const fx = rr - fw * 0.62; // where the facet's edge bends
+  const facet = shape.poly([[rr - fw, top], [fx, top + 60], [rr - fw * 0.5, depth + 4], [w + 20, depth + 4], [w + 20, top]]);
+  // The darker base. Its top edge is a few long straight runs that climb
+  // from the left end toward the facet, where it steps up to meet the
+  // facet's edge: rock strata, not a waterline.
+  const climb = (x) => MESA.base - MESA.rise * Math.min(1, Math.max(0, (x + 10) / (fx + 10)));
+  const foot = new Path2D();
   foot.moveTo(-10, depth + 4);
-  for (let x = -10; x <= w + 10; x += 16) foot.lineTo(x, base + 5 * Math.sin(x / 70 + seed));
+  foot.lineTo(-10, climb(-10));
+  const kinks = Math.max(1, Math.round(fx / 300));
+  for (let k = 1; k < kinks; k++) {
+    const x = -10 + ((fx + 10) * k) / kinks;
+    foot.lineTo(x, climb(x) + (k % 2 ? -5 : 4));
+  }
+  foot.lineTo(fx, climb(fx));
+  foot.lineTo(w + 10, climb(fx) - 12);
   foot.lineTo(w + 10, depth + 4);
   foot.closePath();
 
@@ -444,19 +504,21 @@ function paintMesa(ctx, w, depth, seed) {
   ctx.fillStyle = MESA.baseShade;
   ctx.fill(foot);
   ctx.restore();
-  // Bold cracks running down from under the cap: two or three, more on a
-  // long mesa.
+  // One or two bold cracks running down from under the cap, never evenly
+  // spaced: one out of the corner of the shadow facet, and on a mesa of 500
+  // px or more a longer one in the lit face, about a quarter of the way in.
+  // Each is one 4 px stroke that ends in a thin fork; only the long one
+  // has a side tick.
   ctx.save();
   ctx.clip(face);
-  const n = Math.max(2, Math.min(5, Math.round(w / 280)));
-  for (let k = 0; k < n; k++) {
-    const x = w * ((k + 0.5) / n) * 0.82 + w * 0.06 + r.range(-24, 24);
-    const y = slab + shadow - 2;
-    const len = r.range(44, 60);
-    const s = r() < 0.5 ? -1 : 1;
-    const pts = [[x, y], [x + s * 8, y + len * 0.35], [x - s * 3, y + len * 0.68], [x + s * 6, y + len]];
-    stroke(ctx, pts, LINE.small);
-    stroke(ctx, [pts[1], [pts[1][0] + s * 13, pts[1][1] + 11]], LINE.detail);
+  const y0 = slab + shadow - 2;
+  const cracks = [[rr - fw - 3, r.range(88, 104), 1, false]];
+  if (w >= 500) cracks.push([w * (0.28 + r.range(-0.08, 0.08)), r.range(112, 130), r() < 0.5 ? -1 : 1, true]);
+  for (const [x, len, s, tick] of cracks) {
+    const pts = [[x, y0], [x - s * 7, y0 + len * 0.3], [x + s * 4, y0 + len * 0.62], [x - s * 5, y0 + len]];
+    stroke(ctx, pts, LINE.prop);
+    stroke(ctx, [pts[2], [pts[2][0] + s * 15, pts[2][1] + len * 0.24]], LINE.detail);
+    if (tick) stroke(ctx, [pts[1], [pts[1][0] - s * 14, pts[1][1] + 9]], LINE.detail);
   }
   // The cap's shadow across the top of the face.
   ctx.fillStyle = C.charcoal;
@@ -489,25 +551,21 @@ function paintMesa(ctx, w, depth, seed) {
   stroke(ctx, [[1, tread], [w - 1, tread]], LINE.detail);
   ink(ctx, cap);
 
-  // Two or three bold tufts of grass growing out of the top.
-  const tufts = w < 300 ? [0.5] : w < 900 ? [0.24, 0.7] : [0.16, 0.5, 0.82];
-  for (const u of tufts) tuft(ctx, Math.round(w * u + r.range(-20, 20)), tread - 1);
+  // A round clump of grass tucked against the inner side of each stump,
+  // and nothing else on the open tread.
+  for (const [x, k] of [[16 + 17, 1], [w - 16 - 17, -1]]) clump(ctx, x, 0, k);
 }
 
-// A tuft of grass rooted at (x, y): four straight blades, silver inside
-// one ink outline.
-function tuft(ctx, x, y) {
-  const p = new Path2D();
-  for (const [a, len] of [[-0.75, 12], [-0.28, 18], [0.16, 21], [0.6, 13]]) {
-    const ux = Math.sin(a);
-    const uy = -Math.cos(a);
-    p.moveTo(x - 3.2 + ux * 2, y);
-    p.lineTo(x + ux * len, y + uy * len);
-    p.lineTo(x + 3.2 + ux * 2, y);
-    p.closePath();
-  }
-  inkBehind(ctx, p, LINE.detail);
-  flat(ctx, p, C.silver, 0);
+// A clump of grass sitting on (x, 0): three round lobes, silver with an ash
+// shade, under one small outline. k = 1 leans it right, -1 left.
+function clump(ctx, x, y, k) {
+  const p = shape.lobes([[x - k * 2, y - 5, 6, 5.5], [x + k * 5, y - 7.5, 6.5, 7.5], [x + k * 11, y - 4.5, 5, 4.5]]);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x - 30, y - 30, 60, 30);
+  ctx.clip();
+  shapeCel(ctx, p, { fill: C.silver, shade: C.ash, depth: 3, line: LINE.small });
+  ctx.restore();
 }
 
 // A stump, its foot at (0, 0): a short silver log with a root flare and a
@@ -533,36 +591,83 @@ function paintStump(ctx) {
 
 // ---------------------------------------------------------------- boulders
 
-// A fat round boulder that fills its box: a silver rock with a paper top to
-// stand on, one shadow and one crack. One that can be smashed is split from
-// top to bottom, the dark inside showing.
+// A fat, lopsided boulder that fills its box: wider at the foot than at the
+// top, one flank bulging and the other nearly straight, one top corner
+// chipped off, and the middle of the top flat to stand on. A silver rock
+// with a paper crescent along its top, one shadow side and one flat facet.
+// One that can be smashed is split from top to bottom, the dark inside
+// showing: only breakable boulders are cracked.
+const ROCK = [
+  // bulge of the left and right flank, the chipped corner (-1 left, 1
+  // right) and its size, and how far the foot spreads past the box
+  { bl: 3, br: 9, chip: -1, cut: 13, foot: 4 },
+  { bl: 9, br: 3, chip: 1, cut: 11, foot: 3 },
+  { bl: 4, br: 8, chip: 1, cut: 14, foot: 4 },
+];
+const ROCK_PAD = 16;
+
 function block(ctx, b) {
   const v = Math.abs(Math.round(b.x / 10 + b.y)) % 3;
-  stamp(ctx, `mtn:boulder:${b.w}:${b.h}:${b.breakable ? 1 : 0}:${v}`, b.w + 16, b.h + 16, 8, 8, b.x, b.y, (c) => paintBoulder(c, b.w, b.h, b.breakable, v));
+  const p = ROCK_PAD;
+  stamp(ctx, `mtn:boulder:${b.w}:${b.h}:${b.breakable ? 1 : 0}:${v}`, b.w + p * 2, b.h + p * 2, p, p, b.x, b.y, (c) => paintBoulder(c, b.w, b.h, b.breakable, v));
+}
+
+// The outline, its box's top left at the origin.
+function rockPath(w, h, { bl, br, chip, cut, foot }) {
+  const tr = 9; // the round top corner
+  const fr = 12; // the foot's corners
+  const L = [-1 - foot, h]; // foot, left and right
+  const R = [w + 1 + foot, h];
+  const p = new Path2D();
+  // Start at the top, at the left end of its flat middle, and go clockwise.
+  if (chip < 0) {
+    p.moveTo(2 + cut, 0);
+  } else {
+    p.moveTo(2 + tr, 0);
+  }
+  if (chip > 0) {
+    p.lineTo(w - 2 - cut, 0);
+    p.lineTo(w - 1, cut * 0.8);
+  } else {
+    p.lineTo(w - 2 - tr, 0);
+    p.quadraticCurveTo(w - 1, 0, w - 0.5, tr);
+  }
+  const ry = chip > 0 ? cut * 0.8 : tr;
+  p.quadraticCurveTo(w + br * 2, (ry + h - fr) / 2, R[0], R[1] - fr);
+  p.quadraticCurveTo(R[0], h, R[0] - fr, h);
+  p.lineTo(L[0] + fr, h);
+  p.quadraticCurveTo(L[0], h, L[0], h - fr);
+  const ly = chip < 0 ? cut * 0.8 : tr;
+  p.quadraticCurveTo(-bl * 2, (ly + h - fr) / 2, 1, ly);
+  if (chip < 0) {
+    p.lineTo(2 + cut, 0);
+  } else {
+    p.quadraticCurveTo(1, 0, 2 + tr, 0);
+  }
+  p.closePath();
+  p.bounds = [L[0] - bl, 0, R[0] - L[0] + bl + br, h];
+  p.size = Math.min(w, h);
+  return p;
 }
 
 function paintBoulder(ctx, w, h, cracked, v) {
-  const r1 = Math.min(w, h) * 0.4; // top corners
-  const r2 = 14; // bottom corners
-  const bulge = [5, 7, 4][v];
-  const body = new Path2D();
-  body.moveTo(r1, 0);
-  body.lineTo(w - r1, 0);
-  body.quadraticCurveTo(w, 0, w + 1, r1);
-  body.quadraticCurveTo(w + bulge, h * 0.6, w, h - r2);
-  body.quadraticCurveTo(w, h, w - r2, h);
-  body.lineTo(r2, h);
-  body.quadraticCurveTo(0, h, 0, h - r2);
-  body.quadraticCurveTo(-bulge, h * 0.55, -1, r1);
-  body.quadraticCurveTo(0, 0, r1, 0);
-  body.closePath();
-  cel(ctx, body, { fill: C.silver, shade: C.ash, bounds: [0, 0, w, h], depth: Math.min(w, h) * 0.15 });
-  const t = 12; // the paper top
+  const body = rockPath(w, h, ROCK[v]);
+  cel(ctx, body, { fill: C.silver, shade: C.ash, depth: Math.min(w, h) * 0.14 });
   ctx.save();
   ctx.clip(body);
+  // The paper top: the rock's own top edge, 12 px deep, following the
+  // chipped corner down. It stops where the flanks turn steep, so it never
+  // runs down them as a thin sliver.
+  const top = new Path2D();
+  top.addPath(body);
+  top.addPath(body, new DOMMatrix().translate(0, 12));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(-30, -10, w + 60, 12 + ROCK[v].cut * 0.8 * 0.5 + 10);
+  ctx.clip();
   ctx.fillStyle = C.paper;
-  ctx.fillRect(-4, -4, w + 8, t + 4);
-  stroke(ctx, [[0, t], [w, t]], LINE.detail);
+  ctx.fill(top, "evenodd");
+  ctx.restore();
   if (cracked) {
     // The split: a zigzag, widest in the middle. [x, y, half width]
     const pts = [[0.5, 0, 2], [0.42, 0.22, 5], [0.58, 0.42, 8], [0.42, 0.62, 8], [0.56, 0.82, 5], [0.47, 1, 2]].map(([u, k, hw]) => [w * u, h * k, hw]);
@@ -570,10 +675,10 @@ function paintBoulder(ctx, w, h, cracked, v) {
     stroke(ctx, [[w * 0.58, h * 0.42], [w * 0.78, h * 0.36], [w * 0.86, h * 0.46]], LINE.detail);
     stroke(ctx, [[w * 0.42, h * 0.62], [w * 0.22, h * 0.7]], LINE.detail);
   } else {
-    const x = w * [0.64, 0.36, 0.7][v];
-    const s = v === 1 ? -1 : 1;
-    stroke(ctx, [[x, t], [x - s * 6, t + 13], [x + s * 4, t + 24], [x - s * 3, t + 34]], LINE.detail + 0.6);
-    stroke(ctx, [[x - s * 6, t + 13], [x - s * 15, t + 19]], LINE.detail);
+    // One flat facet on the lower right, the side away from the light.
+    const k = [0.6, 0.52, 0.64][v];
+    ctx.fillStyle = C.ash;
+    ctx.fill(shape.poly([[w * k, h + 4], [w * (k + 0.2), h * 0.46], [w + 30, h * 0.34], [w + 30, h + 4]]));
   }
   ctx.restore();
   ink(ctx, body);
@@ -617,6 +722,7 @@ function crumbParts(w) {
     const bounds = [Math.min(...xs), 0, Math.max(...xs) - Math.min(...xs), D + 5];
     parts.push({ pts, bounds, cx: bounds[0] + bounds[2] / 2 });
   }
+  parts.gaps = cracks.map((c) => c[3][0]); // where each crack opens at the bottom
   crumbMemo.set(w, parts);
   return parts;
 }
@@ -653,24 +759,29 @@ function crumble(ctx, c, g) {
     ctx.restore();
   });
   if (t >= 0 && c.solid) {
-    // Pebbles trickle out from underneath.
-    for (let j = 0; j < 4; j++) {
-      const t0 = 0.04 + j * 0.13;
+    // Pebbles drop out of the opening cracks, one after another.
+    const gaps = parts.gaps;
+    for (let j = 0; j < 6; j++) {
+      const t0 = 0.03 + j * 0.08;
       if (t < t0) continue;
       const k = t - t0;
-      const px = (-0.36 + j * 0.24) * w + Math.sin(j * 7.1) * 8;
-      const py = 26 + 0.5 * 1100 * k * k;
-      const pr = 4.4 + (j % 2) * 1.4;
-      shapeCel(ctx, shape.oval(px, py, pr, pr * 0.85), { fill: C.slate, line: LINE.detail });
+      const i = j % gaps.length;
+      const s = i - (parts.length - 2) / 2; // the crack spreads with the chunks beside it
+      const px = gaps[i] + s * (1 + go * 2.5) + [-3, 4, 1, -4, 3, -1][j];
+      const py = CRUMB.deep - 4 + 0.5 * 600 * k * k;
+      const pr = [7.5, 6.5, 8.5, 7, 8, 6.5][j];
+      shapeCel(ctx, shape.oval(px, py, pr, pr * 0.86), { fill: C.silver, shade: C.ash, depth: 2.6, line: LINE.small });
     }
   }
 }
 
 // ---------------------------------------------------------------- rope swings
 
-// The hook: a thick rope from a pine branch reaching in above the frame, and
-// a big iron ring with a soft paper halo behind it that swells on the beat,
-// so it reads at speed.
+// The hook: a thick rope from a pine bough that bends down into the frame
+// from above (like the lift's and the shelf's ropes, it comes from over the
+// top edge, so only a narrow upright crosses the HUD band), and a big iron
+// ring with a soft paper halo behind it that swells on the beat, so it reads
+// at speed.
 const HOOK = { knot: 108, ring: 21, hole: 10, halo: 34 };
 
 function hook(ctx, k, g) {
@@ -678,7 +789,7 @@ function hook(ctx, k, g) {
   const swung = g.hero?.swing?.hook === k;
   const sw = swung ? 0 : Math.sin(g.time * 1.5 + x) * 3;
   const rx = x + sw;
-  stamp(ctx, "mtn:branch", 340, 130, 80, 96, x, HOOK.knot, paintBranch);
+  stamp(ctx, "mtn:bough", BOUGH.box[0], BOUGH.box[1], BOUGH.origin[0], BOUGH.origin[1], x, HOOK.knot, paintBough);
   if (!swung) {
     ctx.beginPath();
     ctx.arc(rx, y, HOOK.halo + (g.beat ?? 0) * 8, 0, TAU);
@@ -698,69 +809,137 @@ function hook(ctx, k, g) {
   ink(ctx, ring, LINE.big);
 }
 
-// The branch a hook hangs from, coming down out of the top right of the
-// frame: a fat crooked limb with a short twig and a spray of needles, in
-// the quiet finish. Painted with the knot at the origin.
-function paintBranch(ctx) {
-  const parts = [
-    [[[250, -76], [170, -42], [90, -15], [20, -2], [-34, 2], [-56, -8]], 18], // the limb
-    [[[110, -20], [124, -40], [140, -48]], 9], // a twig
-  ];
-  // Needles: one spray of flat leaves at the twig's end.
-  const spray = new Path2D();
-  for (const [a, len] of [[-2.3, 24], [-1.7, 32], [-1.1, 30], [-0.5, 22]]) {
-    const ux = Math.cos(a);
-    const uy = Math.sin(a);
-    spray.moveTo(140 - uy * 5, -48 + ux * 5);
-    spray.lineTo(140 + ux * len, -48 + uy * len);
-    spray.lineTo(140 + uy * 5, -48 - ux * 5);
-    spray.closePath();
+// The bough a hook hangs from, in the quiet finish: one tapering limb that
+// enters above the top edge, bends down and ends in a short level stub over
+// the knot, with a broken twig at its elbow. Points are relative
+// to the knot; the limb is `w` thick at its root and `tip` at its end.
+const BOUGH = {
+  line: [[72, -150], [60, -100], [46, -52], [30, -18], [2, -6], [-26, -2]],
+  w: 21,
+  tip: 11,
+  stub: [[18, -10], [3, -27]], // a broken-off twig at the elbow, clear of the HUD
+  box: [150, 200],
+  origin: [50, 166],
+};
+
+// A smooth spine through `pts` (Catmull-Rom), as a list of points about
+// `step` px apart.
+function spine(pts, step = 6) {
+  const out = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const n = Math.max(2, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / step));
+    for (let k = 0; k < n; k++) {
+      const t = k / n;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const f = (a, b, c, d) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+      out.push([f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])]);
+    }
   }
-  for (const [pts, w] of parts) stroke(ctx, pts, w + QUIET.line * 2, QUIET.ink);
-  inkBehind(ctx, spray, QUIET.line, QUIET.ink);
-  for (const [pts, w] of parts) {
-    stroke(ctx, pts, w, QUIET.woodShade);
-    ctx.save();
-    ctx.translate(-1, -2.5);
-    stroke(ctx, pts, w - 5, QUIET.wood);
-    ctx.restore();
-  }
-  flat(ctx, spray, QUIET.dark, 0.5);
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
+// A limb along `pts`, w0 thick at the first point tapering to w1 at the
+// last, with a round end there: one closed outline.
+function limb(pts, w0, w1) {
+  const s = spine(pts);
+  const left = [];
+  const right = [];
+  s.forEach(([x, y], i) => {
+    const [ax, ay] = s[Math.max(0, i - 1)];
+    const [bx, by] = s[Math.min(s.length - 1, i + 1)];
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    const nx = -(by - ay) / len;
+    const ny = (bx - ax) / len;
+    const hw = (w0 + (w1 - w0) * (i / (s.length - 1))) / 2;
+    left.push([x + nx * hw, y + ny * hw]);
+    right.push([x - nx * hw, y - ny * hw]);
+  });
+  const p = new Path2D();
+  left.forEach(([x, y], i) => (i ? p.lineTo(x, y) : p.moveTo(x, y)));
+  const [ex, ey] = s[s.length - 1];
+  const [px, py] = s[s.length - 2];
+  const a = Math.atan2(ey - py, ex - px);
+  p.arc(ex, ey, w1 / 2, a + Math.PI / 2, a - Math.PI / 2, true);
+  right.reverse().forEach(([x, y]) => p.lineTo(x, y));
+  p.closePath();
+  const xs = [...left, ...right].map((q) => q[0]);
+  const ys = [...left, ...right].map((q) => q[1]);
+  p.bounds = [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+  p.size = Math.min(w0, w1);
+  return p;
+}
+
+function paintBough(ctx) {
+  const wood = limb(BOUGH.line, BOUGH.w, BOUGH.tip);
+  const stub = limb(BOUGH.stub, 10, 8);
+  // One silhouette: the outline of both behind, then the fills, then the
+  // stub's cut end.
+  inkBehind(ctx, wood, QUIET.line, QUIET.ink);
+  inkBehind(ctx, stub, QUIET.line, QUIET.ink);
+  cel(ctx, stub, { fill: QUIET.wood, shade: QUIET.woodShade, depth: 3, line: 0 });
+  cel(ctx, wood, { fill: QUIET.wood, shade: QUIET.woodShade, depth: 5, line: 0 });
+  const [sx, sy] = BOUGH.stub[1];
+  shapeCel(ctx, shape.oval(sx, sy, 4.6, 3.6, -0.7), { fill: QUIET.trim, line: LINE.thin, outline: QUIET.ink });
 }
 
 // ---------------------------------------------------------------- hoist lift
 
-// A mine hoist: a chunky plank deck hung on two ropes that run up into one
-// pulley at the top of the frame. The pulley turns as the deck rides.
-const LIFT = { slab: 26, tread: 10, band: 12, pulley: 17, top: 96 };
+// A mine hoist: a chunky plank deck hung on two ropes from a pulley block
+// that rides up and down with it, on one rope out of the top of the frame.
+// The block hangs just clear of the cap of a hero standing on the deck, so
+// nothing sits under the HUD but that one thin rope. Its wheel turns as the
+// deck rides.
+// block: how far above the deck the wheel's centre rides. The frame's
+// bottom is then 15 px over the cap of a hero standing on the deck.
+const LIFT = { slab: 26, tread: 10, band: 12, pulley: 15, block: 238 };
 
 function lift(ctx, l) {
   const { x, y, w } = l;
   const cx = x + w / 2;
-  const ends = [x + 18, x + w - 18];
-  rope(ctx, [[cx - 11, LIFT.top + 4], [ends[0], y - 8]], 4.5);
-  rope(ctx, [[cx + 11, LIFT.top + 4], [ends[1], y - 8]], 4.5);
-  // The pulley's strap up out of the frame, then the wheel.
-  shapeCel(ctx, shape.rect(cx - 5, -20, 10, LIFT.top + 20), { fill: C.slate, line: LINE.small });
+  const by = y - LIFT.block; // the wheel's centre
+  rope(ctx, [[cx, -20], [cx, by - 26]], 5);
+  for (const [ex, k] of [[x + 18, -1], [x + w - 18, 1]]) rope(ctx, [[cx + k * 11, by + 14], [ex, y - 8]], 4.5);
+  stamp(ctx, "mtn:block", 60, 72, 30, 40, cx, by, paintBlock);
   ctx.save();
-  ctx.translate(cx, LIFT.top);
+  ctx.translate(cx, by);
   ctx.rotate(y / LIFT.pulley);
-  stamp(ctx, "mtn:pulley", 48, 48, 24, 24, 0, 0, paintPulley);
+  stamp(ctx, "mtn:sheave", 40, 40, 20, 20, 0, 0, paintSheave);
   ctx.restore();
   stamp(ctx, `mtn:lift:${w}`, w + 12, LIFT.slab + LIFT.band + 26, 6, 14, x, y, (c) => paintLiftDeck(c, w));
 }
 
-// A pulley wheel centred on the origin: an ink rim, a paper face, three
-// spokes and a hub.
-function paintPulley(ctx) {
+// The block's frame, centred on the wheel's axle: silver cheeks round the
+// wheel's slot and an eye on top for the hoist rope, under one outline,
+// with a pin at each lower corner where a deck rope is tied.
+function paintBlock(ctx) {
   const R = LIFT.pulley;
-  dot(ctx, 0, 0, R + 2);
-  dot(ctx, 0, 0, R - 4, C.paper);
+  const eye = shape.oval(0, -R - 13, 6.5, 7.5);
+  const frame = shape.round(-R - 7, -R - 7, (R + 7) * 2, (R + 7) * 2, R + 5);
+  for (const p of [eye, frame]) inkBehind(ctx, p, LINE.small);
+  ctx.fillStyle = C.ink;
+  ctx.fill(eye);
+  cel(ctx, frame, { fill: C.silver, shade: C.ash, depth: 4 });
+  dot(ctx, 0, -R - 13, 2.8, C.silver);
+  // The slot the wheel runs in, and the two pins.
+  dot(ctx, 0, 0, R + 1.5);
+  for (const k of [-1, 1]) dot(ctx, k * 11, 14, 3.2);
+}
+
+// The wheel, centred on its axle: a paper face, three spokes and a hub.
+function paintSheave(ctx) {
+  const R = LIFT.pulley;
+  dot(ctx, 0, 0, R - 2, C.paper);
   for (let k = 0; k < 3; k++) {
     const a = (k * TAU) / 3;
-    stroke(ctx, [[0, 0], [Math.cos(a) * (R - 4), Math.sin(a) * (R - 4)]], 4);
+    stroke(ctx, [[0, 0], [Math.cos(a) * (R - 3), Math.sin(a) * (R - 3)]], 3.5);
   }
-  dot(ctx, 0, 0, 5.5, C.silver);
+  dot(ctx, 0, 0, 5, C.silver);
   ctx.strokeStyle = C.ink;
   ctx.lineWidth = LINE.thin;
   ctx.stroke();
@@ -812,14 +991,6 @@ function paintShelf(ctx, w, h, inset) {
   ctx.restore();
   stroke(ctx, [[h / 2, SHELF.tread], [w - h / 2, SHELF.tread]], LINE.detail);
   ink(ctx, log);
-  // The cut ends of the log.
-  for (const ex of [h * 0.5, w - h * 0.5]) {
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = LINE.thin;
-    ctx.beginPath();
-    ctx.ellipse(ex, h / 2 + 1, 3.2, 4.4, 0, 0, TAU);
-    ctx.stroke();
-  }
   // The lashings: a fat turn of line round the log under each rope.
   for (const sx of [inset, w - inset]) rope(ctx, [[sx - 2, -6], [sx + 2, h * 0.5], [sx - 1, h + 6]], 5.5, { core: C.paper });
 }
@@ -1075,12 +1246,25 @@ const CART = {
   wheel: 22, // wheel radius
   rim: -152, // the ore tub's rim: the Captain is seen over it
   post: 140, // trestle post spacing
-  stack: [-268, -244], // the top of the smokestack
+  stack: [-276, -244], // the top of the smokestack's crown, which leans back
+  pipe: [-268, -150], // the foot of the stack's pipe, inside the boiler
+  pivot: [-92, -20], // the front wheel's contact point: the cart rocks about it
+  rock: 0.026, // how far it tips forward on the beat, in radians: the front only ever dips
+  chuff: 0.1, // how long the crown squashes each time it puffs
 };
+
+// The point (x, y) of the cart turned by angle a about the pivot.
+function rocked([x, y], a) {
+  const [px, py] = CART.pivot;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [px + (x - px) * c - (y - py) * s, py + (x - px) * s + (y - py) * c];
+}
 
 class MineCart extends Chaser {
   smokeOrigins() {
-    return [CART.stack];
+    // Puffs leave the crown where the last frame drew it.
+    return [rocked(CART.stack, this.tilt ?? 0)];
   }
 
   paint(ctx, g) {
@@ -1092,15 +1276,36 @@ class MineCart extends Chaser {
     }
     shapeCel(ctx, shape.round(-this.bow - 40, CART.rail, this.bow + 46, 9, 4), { fill: C.charcoal, light: C.slate, depth: 3 });
 
+    // On the beat the cart bucks: it tips forward over its front wheel, the
+    // back wheels kicking up off the rail.
+    this.tilt = (g.beat ?? 0) * CART.rock;
+    ctx.save();
+    ctx.translate(...CART.pivot);
+    ctx.rotate(this.tilt);
+    ctx.translate(-CART.pivot[0], -CART.pivot[1]);
+
     stamp(ctx, "mtn:cart", 380, 260, 340, 270, 0, 0, paintCart);
-    // The Captain rides in the tub; its rim hides him below the shoulders.
+    // The stack's crown squashes as each puff leaves it.
+    const puff = this.smoke[this.smoke.length - 1];
+    const sq = puff && puff.life < CART.chuff ? 1 - 0.1 * (1 - puff.life / CART.chuff) : 1;
+    ctx.save();
+    ctx.translate(CART.stack[0] + 2, CART.stack[1] + 28);
+    ctx.rotate(-0.11);
+    ctx.scale(1 / Math.sqrt(sq), sq);
+    stamp(ctx, "mtn:cart:crown", 64, 44, 32, 38, 0, 0, paintCrown);
+    ctx.restore();
+    // The Captain rides in the tub among the ore; its rim hides him below
+    // the shoulders.
     ctx.save();
     ctx.beginPath();
     ctx.rect(-260, -320, 260, 320 + CART.rim);
     ctx.clip();
     captain(ctx, -150, CART.rim - 4, t * ((g.bpm ?? 120) / 120), 1.12, { rim: C.paper });
     ctx.restore();
-    shapeCel(ctx, shape.round(-246, CART.rim - 14, 208, 16, 7), { fill: C.paper, shade: C.silver, depth: 4, line: LINE.big });
+    const ore = shape.lobes([[-229, CART.rim - 2, 10, 9.5], [-211, CART.rim - 6, 11.5, 11], [-219, CART.rim - 13, 7.5, 7]]);
+    inkBehind(ctx, ore, LINE.small);
+    cel(ctx, ore, { fill: C.slate, shade: C.charcoal, light: C.ash, depth: 4 });
+    shapeCel(ctx, shape.round(-246, CART.rim - 14, 208, 16, 7), { fill: C.silver, shade: C.ash, light: C.paper, depth: 4, line: LINE.big });
 
     for (const wx of [-280, -196, -92]) wheel(ctx, wx, CART.rail - CART.wheel, CART.wheel, this.wheel);
 
@@ -1129,6 +1334,7 @@ class MineCart extends Chaser {
         ctx.stroke();
       }
     }
+    ctx.restore();
   }
 }
 
@@ -1153,35 +1359,63 @@ function wheel(ctx, x, y, r, spin) {
   dot(ctx, x, y, 2.6);
 }
 
-// The cart's still parts, its front at the origin: the chassis, a squat
-// boiler with a tall flared stack at the back, the ore tub the Captain rides
-// in, and a striped buffer beam low at the front.
+// The stack's crown, its foot at the origin: an ink flare with a paper
+// band round its mouth. Painted in a 64 x 44 box.
+function paintCrown(ctx) {
+  const crown = shape.poly([[-10, 2], [-22, -26], [22, -26], [10, 2]]);
+  inkBehind(ctx, crown, LINE.prop);
+  ctx.fillStyle = C.ink;
+  ctx.fill(crown);
+  shapeCel(ctx, shape.round(-25, -32, 50, 9, 4), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.prop });
+}
+
+// The cart's still parts, its front at the origin: the chassis, a pot-
+// bellied boiler with a tall stack leaning back from it, the ore tub the
+// Captain rides in, round-bellied, and a striped buffer beam low at the
+// front. (The crown of the stack is drawn on its own: it puffs.)
 function paintCart(ctx) {
   // Chassis.
   shapeCel(ctx, shape.round(-316, -64, 286, 18, 6), { fill: C.charcoal, light: C.slate, depth: 4, line: LINE.big });
-  // The stack: a slim pipe and a flared crown, ink with a paper band.
-  const [sx, sy] = CART.stack;
-  const pipe = shape.rect(sx - 9, sy + 26, 18, 80);
-  const crown = shape.poly([[sx - 10, sy + 28], [sx - 22, sy + 2], [sx + 22, sy + 2], [sx + 10, sy + 28]]);
+  // The stack's pipe, leaning back toward the crown.
+  const [px, py] = CART.pipe;
+  const [cx, cy] = [CART.stack[0] + 2, CART.stack[1] + 28];
+  const pipe = shape.poly([[px - 9, py], [cx - 8, cy], [cx + 8, cy], [px + 9, py]]);
   inkBehind(ctx, pipe, LINE.prop);
-  inkBehind(ctx, crown, LINE.prop);
   ctx.fillStyle = C.ink;
   ctx.fill(pipe);
-  ctx.fill(crown);
-  shapeCel(ctx, shape.round(sx - 25, sy - 4, 50, 9, 4), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.prop });
-  // Boiler: an upright drum with two paper hoops and a whistle on top.
+  // Boiler: a pot-bellied drum with two paper hoops and a whistle on top.
   shapeCel(ctx, shape.round(-302, -182, 22, 12, 4), { fill: C.paper, shade: C.silver, depth: 3, line: LINE.small });
-  const boiler = shape.round(-308, -172, 78, 112, 16);
-  cel(ctx, boiler, { fill: C.charcoal, light: C.slate, depth: 10, gap: 5 });
+  const boiler = new Path2D();
+  boiler.moveTo(-292, -172);
+  boiler.lineTo(-246, -172);
+  boiler.quadraticCurveTo(-232, -172, -231, -158);
+  boiler.quadraticCurveTo(-222, -112, -232, -72);
+  boiler.quadraticCurveTo(-234, -60, -248, -60);
+  boiler.lineTo(-290, -60);
+  boiler.quadraticCurveTo(-304, -60, -306, -72);
+  boiler.quadraticCurveTo(-316, -112, -307, -158);
+  boiler.quadraticCurveTo(-306, -172, -292, -172);
+  boiler.closePath();
+  cel(ctx, boiler, { fill: C.charcoal, light: C.slate, bounds: [-312, -172, 86, 112], depth: 10, gap: 5 });
   ctx.save();
   ctx.clip(boiler);
   ctx.fillStyle = C.paper;
-  for (const y of [-148, -96]) ctx.fillRect(-312, y, 86, 8);
+  for (const y of [-148, -96]) ctx.fillRect(-320, y, 100, 8);
   ctx.restore();
   ink(ctx, boiler, LINE.big);
-  // The ore tub: wider at the top, two dark straps and a row of rivets.
-  const tub = shape.poly([[-238, CART.rim], [-46, CART.rim], [-62, -58], [-222, -58]]);
-  cel(ctx, tub, { fill: C.silver, shade: C.ash, depth: 12 });
+  // The ore tub: wider at the top, its sides bowed out and its bottom
+  // corners round; two dark straps and a row of rivets.
+  const rim = CART.rim;
+  const tub = new Path2D();
+  tub.moveTo(-238, rim);
+  tub.lineTo(-46, rim);
+  tub.quadraticCurveTo(-40, -111, -60, -70);
+  tub.quadraticCurveTo(-63, -58, -75, -58);
+  tub.lineTo(-209, -58);
+  tub.quadraticCurveTo(-221, -58, -224, -70);
+  tub.quadraticCurveTo(-244, -111, -238, rim);
+  tub.closePath();
+  cel(ctx, tub, { fill: C.silver, shade: C.ash, bounds: [-244, rim, 204, -58 - rim], depth: 12 });
   ctx.save();
   ctx.clip(tub);
   ctx.fillStyle = C.charcoal;

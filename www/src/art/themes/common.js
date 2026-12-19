@@ -1,8 +1,10 @@
 // Shared painting helpers for zone themes: tiled parallax layers, skies,
-// clouds, birds, rock and foliage shapes, and drifting mist.
+// suns, clouds, birds, rock and tree shapes, and drifting mist. All in the
+// kit's finish (see ../ink.js): flat tones, one crisp shadow shape, clean
+// uniform lines, no texture.
 import { PALETTE as C } from "../palette.js";
 import { CONFIG } from "../../config.js";
-import { TAU, rng, makeLayer, wash, paperTexture, roughStroke } from "../ink.js";
+import { TAU, LINE, rng, makeLayer, wash, paperTexture, roughStroke, shape, cel, inkBehind, mix, alpha, darker } from "../ink.js";
 
 export const W = CONFIG.width;
 export const H = CONFIG.height;
@@ -27,7 +29,10 @@ export function tile(ctx, lay, offset, y) {
   for (; x < W; x += w) ctx.drawImage(lay.canvas, x, y, w, lay.h);
 }
 
-// A vertical-gradient sky with mottled paper grain. stops: [[0, color], ...]
+// A clean vertical-gradient sky, W wide and h tall. stops: [[0, color], ...]
+// from the top down; keep them light (silver at the top to paper at the
+// horizon is the house sky). `extra(ctx)` paints a sun or moon on it: see
+// sunDisc(). No texture; `seed` is unused and kept for old calls.
 export function paintSky(res, h, stops, seed = 7, extra = null) {
   const lay = makeLayer(W, h, res);
   const { ctx } = lay;
@@ -36,46 +41,86 @@ export function paintSky(res, h, stops, seed = 7, extra = null) {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, h);
   extra?.(ctx);
-  paperTexture(ctx, W, h, rng(seed), { strength: 1.4, blot: 1.6 });
   return lay;
 }
 
-// Puffy cloud with a broken ink outline and a soft gray belly.
-export function paintCloud(res, seed, { fill = C.paper, belly = "rgba(154,150,143,0.75)", ink = C.charcoal } = {}) {
+// A big clean sun or moon: a flat disc with one faint ring around it.
+//   fill   disc colour (default paper)
+//   ring   false for no ring
+export function sunDisc(ctx, x, y, r, { fill = C.paper, ring = true } = {}) {
+  if (ring) {
+    ctx.save();
+    ctx.strokeStyle = alpha(fill, 0.35);
+    ctx.lineWidth = Math.max(3, r * 0.16);
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.38, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
+}
+
+// A chunky cartoon cloud on a 440 x 200 layer (drawClouds places it): a
+// few big round lobes on a flat-bottomed slab, a paper body and a flat belly
+// with a crisp scalloped edge.
+//   fill    body colour (default paper)
+//   belly   flat underside colour (default silver)
+//   ink     outline colour, or null for none (default: a thin pale line
+//           that just lifts the cloud off a light sky)
+//   lw      outline width (default LINE.back)
+export function paintCloud(res, seed, { fill = C.paper, belly = C.silver, ink = mix(C.silver, C.ash, 0.55), lw = LINE.back } = {}) {
   const lay = makeLayer(440, 200, res);
   const { ctx } = lay;
   const r = rng(seed);
+  const base = 158; // the flat bottom
+  const rb = 24; // corner radius of the slab the lobes sit on
+  const x0 = 66;
+  const x1 = 374;
+  const n = 4 + Math.floor(r() * 2);
   const lobes = [];
-  const n = 6 + Math.floor(r() * 3);
   for (let i = 0; i < n; i++) {
     const u = i / (n - 1);
-    lobes.push([60 + u * 310, 128 - Math.sin(u * Math.PI) * 40 - r() * 12, 26 + Math.sin(u * Math.PI) * 30 + r() * 10]);
+    const arch = Math.sin(u * Math.PI);
+    const rad = 30 + arch * (20 + r() * 12) + r() * 6;
+    // Each lobe's bottom stays inside the slab, so the union has no notches.
+    const lift = rad - rb + r() * (rb - 12);
+    lobes.push([x0 + rb + 10 + u * (x1 - x0 - 2 * rb - 20) + (r() - 0.5) * 14, base - rb - lift, rad]);
   }
-  const path = new Path2D();
+  const outline = new Path2D();
+  const lit = new Path2D();
+  const slab = (p, dy) => {
+    p.moveTo(x0 + rb, base - 2 * rb + dy);
+    p.arcTo(x1, base - 2 * rb + dy, x1, base + dy, rb);
+    p.arcTo(x1, base + dy, x0, base + dy, rb);
+    p.arcTo(x0, base + dy, x0, base - 2 * rb + dy, rb);
+    p.arcTo(x0, base - 2 * rb + dy, x1, base - 2 * rb + dy, rb);
+    p.closePath();
+  };
+  slab(outline, 0);
+  slab(lit, -15);
   for (const [x, y, rad] of lobes) {
-    path.moveTo(x + rad, y);
-    path.arc(x, y, rad, 0, TAU);
+    outline.moveTo(x + rad, y);
+    outline.arc(x, y, rad, 0, TAU);
+    lit.moveTo(x + rad - 3, y - 9);
+    lit.arc(x - 3, y - 9, rad, 0, TAU);
   }
-  path.rect(60, 128, 310, 30);
+  if (ink && lw > 0) inkBehind(ctx, outline, lw, ink);
+  // Belly first, then the lit body over it: the belly keeps a crisp edge
+  // that dips under each lobe.
+  ctx.fillStyle = belly;
+  ctx.fill(outline);
   ctx.save();
-  line(ctx, ink, 5);
-  ctx.setLineDash([18, 6, 4, 6]);
-  ctx.stroke(path);
-  ctx.restore();
+  ctx.clip(outline);
   ctx.fillStyle = fill;
-  ctx.fill(path);
-  ctx.save();
-  ctx.clip(path);
-  const g = ctx.createLinearGradient(0, 90, 0, 160);
-  g.addColorStop(0, "rgba(0,0,0,0)");
-  g.addColorStop(1, belly);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 60, 440, 110);
+  ctx.fill(lit);
   ctx.restore();
-  paperTexture(ctx, 440, 200, r, { strength: 1.2 });
   return lay;
 }
 
+// Drifting clouds that squash on the beat. `clouds` are paintCloud() layers.
 export function drawClouds(ctx, clouds, camX, g, { y0 = 10, spread = 120, speed = 7 } = {}) {
   const span = 1300;
   const off = camX * 0.05 + g.time * speed;
@@ -95,125 +140,186 @@ export function drawClouds(ctx, clouds, camX, g, { y0 = 10, spread = 120, speed 
   }
 }
 
-// A rounded union of lobes with one inked silhouette, shaded underside.
-export function blob(ctx, lobes, { fill = C.silver, ink = C.charcoal, lw = 1.6, shade = 0.38 } = {}) {
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const p = new Path2D();
-  for (const [x, y, rx, ry] of lobes) {
-    p.moveTo(x + rx, y);
-    p.ellipse(x, y, rx, ry, 0, 0, TAU);
-    minX = Math.min(minX, x - rx);
-    maxX = Math.max(maxX, x + rx);
-    minY = Math.min(minY, y - ry);
-    maxY = Math.max(maxY, y + ry);
-  }
-  ctx.save();
-  line(ctx, ink, lw * 2);
-  ctx.stroke(p);
-  ctx.restore();
-  ctx.fillStyle = fill;
-  ctx.fill(p);
-  ctx.save();
-  ctx.clip(p);
-  const g = ctx.createLinearGradient(minX, minY, minX + (maxX - minX) * 0.6, maxY);
-  g.addColorStop(0, "rgba(248,246,240,0.5)");
-  g.addColorStop(0.45, "rgba(248,246,240,0)");
-  g.addColorStop(1, `rgba(23,22,20,${shade})`);
-  ctx.fillStyle = g;
-  ctx.fillRect(minX, minY, maxX - minX, maxY - minY);
-  ctx.restore();
+// A rounded union of lobes (rocks, stones, bushes, piles) drawn as one
+// object: one outline around the whole silhouette, a flat fill and one
+// crisp shadow shape on the lower right.
+//   lobes   [[x, y, rx, ry], ...]
+//   fill    flat colour (default silver)
+//   ink, lw outline colour and width. The default is a background line
+//           (slate, 1.6 px); lw 0 = no outline. On the playfield pass
+//           ink: C.ink, lw: LINE.prop.
+//   shade   the shadow: a colour, `true` (next darker tone), a number
+//           0..1 (how far the fill leans toward ink; default 0.38), or
+//           0 / null for none
+// Returns the Path2D of the silhouette.
+export function blob(ctx, lobes, { fill = C.silver, ink = C.slate, lw = 1.6, shade = 0.38 } = {}) {
+  const p = shape.lobes(lobes);
+  if (lw > 0) inkBehind(ctx, p, lw, ink);
+  const tone = typeof shade === "number" ? (shade > 0 ? mix(fill, C.ink, shade * 0.6) : null) : shade;
+  cel(ctx, p, { fill, shade: tone, amount: 0.2 });
   return p;
 }
 
-// A pine tree: stacked inked tiers with a shaded side.
-export function pine(ctx, x, base, h, r, { fill = C.slate, ink = C.ink, lw = 1.6 } = {}) {
-  const tiers = 4;
-  ctx.fillStyle = C.charcoal;
-  ctx.fillRect(x - 3, base - h * 0.18, 6, h * 0.18);
-  for (let i = 0; i < tiers; i++) {
-    const tb = base - h * 0.12 - (i * h * 0.78) / tiers;
-    const tw = (h * 0.42 * (tiers - i)) / tiers;
+// A cartoon pine: one silhouette of three rounded tiers on a short trunk,
+// flat fill, the right half one tone darker.
+//   x, base, h   centre x, ground y and height
+//   fill         flat colour (default slate). Far trees: use a pale tone.
+//   ink, lw      outline colour and width. Default lw 0 (no outline), which
+//                is right for backgrounds and silhouettes.
+//   shade        colour of the darker half, `true` (default: a little
+//                darker than `fill`), or null for a flat tree
+export function pine(ctx, x, base, h, r, { fill = C.slate, ink = C.ink, lw = 0, shade = true } = {}) {
+  const trunk = shape.rect(x - h * 0.035, base - h * 0.17, h * 0.07, h * 0.17);
+  const tree = new Path2D();
+  for (let i = 0; i < 3; i++) {
+    const tb = base - h * 0.14 - i * h * 0.25;
+    const tw = h * (0.3 - i * 0.075);
     const th = h * 0.36;
-    const p = new Path2D();
-    p.moveTo(x - tw, tb);
-    p.quadraticCurveTo(x - tw * 0.3, tb - th * 0.4, x, tb - th);
-    p.quadraticCurveTo(x + tw * 0.3, tb - th * 0.4, x + tw, tb);
-    p.quadraticCurveTo(x, tb - th * 0.12, x - tw, tb);
-    p.closePath();
-    wash(ctx, p, fill, C.ink, { dir: "right", strength: 0.45, x: x - tw, y: tb - th, w: tw * 2, h: th });
-    line(ctx, ink, lw);
-    ctx.stroke(p);
+    tree.moveTo(x - tw, tb);
+    tree.quadraticCurveTo(x - tw * 0.3, tb - th * 0.42, x, tb - th);
+    tree.quadraticCurveTo(x + tw * 0.3, tb - th * 0.42, x + tw, tb);
+    tree.quadraticCurveTo(x, tb + th * 0.14, x - tw, tb);
+    tree.closePath();
+  }
+  if (lw > 0) {
+    inkBehind(ctx, trunk, lw, ink);
+    inkBehind(ctx, tree, lw, ink);
+  }
+  ctx.fillStyle = darker(fill, 1);
+  ctx.fill(trunk);
+  ctx.fillStyle = fill;
+  ctx.fill(tree);
+  const dark = shade === true ? darker(fill, 0.55) : shade;
+  if (dark) {
+    ctx.save();
+    ctx.clip(tree);
+    ctx.fillStyle = dark;
+    ctx.fillRect(x + h * 0.03, base - h - 2, h * 0.4, h + 4);
+    ctx.restore();
   }
 }
 
-// A perched black bird (crow) or, when flying, a flapping silhouette.
+// A perched black bird (crow) or, when flying, a flapping silhouette: a
+// bold little ink shape with a paper eye.
 export function crow(ctx, x, y, t, fly, gx = 0, gy = 0) {
   ctx.save();
+  ctx.fillStyle = C.ink;
   if (fly) {
     ctx.translate(x + gx, y - 24 + gy);
-    const f = Math.sin(fly * 16) * 9;
-    ctx.fillStyle = C.ink;
+    const f = Math.sin(fly * 16) * 10;
     ctx.beginPath();
-    ctx.moveTo(-24, -f);
-    ctx.quadraticCurveTo(-10, -8 - f * 0.4, 0, 0);
-    ctx.quadraticCurveTo(10, -8 - f * 0.4, 24, -f);
-    ctx.quadraticCurveTo(10, 2, 0, 6);
-    ctx.quadraticCurveTo(-10, 2, -24, -f);
+    ctx.moveTo(-27, -f);
+    ctx.quadraticCurveTo(-13, -11 - f * 0.4, -2, -3);
+    ctx.quadraticCurveTo(0, -5, 2, -3);
+    ctx.quadraticCurveTo(13, -11 - f * 0.4, 27, -f);
+    ctx.quadraticCurveTo(13, 3, 5, 7);
+    ctx.quadraticCurveTo(0, 10, -5, 7);
+    ctx.quadraticCurveTo(-13, 3, -27, -f);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(6, -3, 5, 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(9, -6);
+    ctx.lineTo(18, -2);
+    ctx.lineTo(9, 0);
+    ctx.closePath();
     ctx.fill();
     ctx.restore();
     return;
   }
   const bob = Math.sin(t * 2 + x) * 1.2;
   ctx.translate(x, y + bob);
-  line(ctx, C.ink, 2);
+  line(ctx, C.ink, 2.4);
   ctx.beginPath();
   ctx.moveTo(-3, -9);
   ctx.lineTo(-4, 0);
-  ctx.moveTo(3, -9);
-  ctx.lineTo(4, 0);
+  ctx.moveTo(4, -9);
+  ctx.lineTo(5, 0);
   ctx.stroke();
-  const body = new Path2D();
-  body.moveTo(-20, -14);
-  body.bezierCurveTo(-14, -28, 8, -30, 12, -20);
-  body.bezierCurveTo(14, -12, 4, -8, -6, -9);
-  body.lineTo(-26, -8);
-  body.closePath();
-  ctx.fillStyle = C.ink;
-  ctx.fill(body);
+  // Fat body with a tail, and a round head.
   ctx.beginPath();
-  ctx.arc(11, -28, 7.5, 0, TAU);
+  ctx.moveTo(-28, -8);
+  ctx.quadraticCurveTo(-20, -18, -14, -22);
+  ctx.bezierCurveTo(-6, -33, 12, -32, 14, -19);
+  ctx.bezierCurveTo(15, -10, 4, -6, -8, -7);
+  ctx.closePath();
   ctx.fill();
   ctx.beginPath();
-  ctx.moveTo(17, -30);
-  ctx.lineTo(28, -26);
+  ctx.arc(11, -29, 8.5, 0, TAU);
+  ctx.fill();
+  // Beak.
+  ctx.beginPath();
+  ctx.moveTo(17, -33);
+  ctx.lineTo(30, -27);
   ctx.lineTo(17, -24);
   ctx.closePath();
   ctx.fillStyle = C.slate;
   ctx.fill();
+  // Eye.
   ctx.fillStyle = C.paper;
   ctx.beginPath();
-  ctx.arc(13, -30, 2, 0, TAU);
+  ctx.arc(13, -31, 2.6, 0, TAU);
   ctx.fill();
   ctx.restore();
 }
 
-// Drifting mist over a chasm or a cellar floor.
-export function drawMist(ctx, camX, g, { top = 610, color = "rgba(207,203,195,", dark = "rgba(23,22,20," } = {}) {
-  const grad = ctx.createLinearGradient(0, top - 30, 0, H);
-  grad.addColorStop(0, `${dark}0)`);
-  grad.addColorStop(1, `${dark}0.85)`);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, top - 30, W, H - top + 30);
-  for (let i = 0; i < 9; i++) {
-    const sp = 260;
-    const x = ((i * 173 - camX * 0.9 - g.time * (10 + i * 2)) % (W + sp) + W + sp) % (W + sp) - sp / 2;
-    const y = top + 30 + (i % 3) * 26;
-    const r = 70 + (i % 4) * 20;
-    const m = ctx.createRadialGradient(x, y, 0, x, y, r);
-    m.addColorStop(0, `${color}0.35)`);
-    m.addColorStop(1, `${color}0)`);
-    ctx.fillStyle = m;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+// A colour made translucent. Accepts a palette colour or the old
+// "rgba(r,g,b," prefix form.
+const tint = (c, a) => (c.endsWith(",") ? `${c}${a})` : alpha(c, a));
+
+let mistGrad = null;
+let mistKey = "";
+let mistCtx = null;
+const mistHash = (n, b) => Math.abs(Math.sin(n * 12.9898 + b * 78.233) * 43758.5453) % 1;
+
+// Drifting mist over a chasm or a cellar floor, drawn per frame in front of
+// the playfield. Two parts, both clean:
+//   - the frame darkens toward the bottom (a gradient: allowed for mist), so
+//     a pit reads as deep and the bottom edge stays a dark foreground tone;
+//   - three flat fog banks with low, lobed, crisp tops drift past at
+//     different speeds, each a little denser than the one behind it.
+// It starts at `top`, below where anything is played.
+//   top     y where the fog banks begin (default 610)
+//   color   fog colour (default silver). A palette colour or a mix();
+//           the old "rgba(r,g,b," prefix form is still accepted
+//   dark    colour the depth fades to (default ink)
+//   depth   how dark the very bottom gets, 0..1 (default 0.85; 0 = none)
+//   amount  fog strength multiplier (default 1; 0 = no fog banks)
+export function drawMist(ctx, camX, g, { top = 610, color = C.silver, dark = C.ink, depth = 0.85, amount = 1 } = {}) {
+  if (depth > 0) {
+    const key = `${top}|${dark}|${depth}`;
+    if (mistCtx !== ctx || mistKey !== key) {
+      mistGrad = ctx.createLinearGradient(0, top - 30, 0, H);
+      mistGrad.addColorStop(0, tint(dark, 0));
+      mistGrad.addColorStop(1, tint(dark, depth));
+      mistCtx = ctx;
+      mistKey = key;
+    }
+    ctx.fillStyle = mistGrad;
+    ctx.fillRect(0, top - 30, W, H - top + 30);
+  }
+  if (amount <= 0) return;
+  for (let b = 0; b < 3; b++) {
+    const sp = 150 + b * 50; // lobe spacing
+    const base = top + 34 + b * 24; // the line the lobes sit on
+    const tall = 18 + b * 7; // lobe height
+    const off = camX * (0.75 + b * 0.2) + g.time * (9 + b * 7) + b * 137;
+    const first = Math.floor(off / sp) - 1;
+    ctx.fillStyle = tint(color, Math.min(1, (0.1 + b * 0.05) * amount));
+    ctx.beginPath();
+    ctx.moveTo(-sp, H);
+    ctx.lineTo(-sp, base);
+    for (let cell = first; cell * sp - off < W + sp; cell++) {
+      const h1 = mistHash(cell, b);
+      const h2 = mistHash(cell + 31.7, b);
+      const cx = cell * sp - off + (h1 - 0.5) * sp * 0.2;
+      ctx.ellipse(cx, base, sp * (0.62 + h2 * 0.26), tall * (0.55 + h1 * 0.45), 0, Math.PI, TAU);
+    }
+    ctx.lineTo(W + sp, base);
+    ctx.lineTo(W + sp, H);
+    ctx.closePath();
+    ctx.fill();
   }
 }
 

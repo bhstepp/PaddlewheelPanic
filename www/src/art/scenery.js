@@ -1048,47 +1048,7 @@ export function drawForeground(ctx, camX, g) {
   tile(ctx, L.front, camX * 1.35, FRONT_TOP);
 }
 
-// A unified paper-and-watercolor finish over the whole illustrated frame:
-// broad soft blooms, darker pooled edges and fine fibres. Painted once.
-let finish = null;
-export function drawPaperFinish(ctx) {
-  if (!finish) {
-    const lay = makeLayer(W, H, 1);
-    const c = lay.ctx;
-    const r = rng(2024);
-    for (let i = 0; i < 70; i++) {
-      const x = r() * W;
-      const y = r() * H;
-      const rad = 60 + r() * 220;
-      const g = c.createRadialGradient(x, y, rad * 0.2, x, y, rad);
-      const dark = r() < 0.6;
-      g.addColorStop(0, dark ? "rgba(23,22,20,0.05)" : "rgba(248,246,240,0.06)");
-      g.addColorStop(0.85, dark ? "rgba(23,22,20,0.035)" : "rgba(248,246,240,0.02)");
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      c.fillStyle = g;
-      c.fillRect(x - rad, y - rad, rad * 2, rad * 2);
-    }
-    // Pooled pigment toward the frame edges.
-    const e = c.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, W * 0.62);
-    e.addColorStop(0, "rgba(23,22,20,0)");
-    e.addColorStop(1, "rgba(23,22,20,0.18)");
-    c.fillStyle = e;
-    c.fillRect(0, 0, W, H);
-    // Paper fibres.
-    c.strokeStyle = C.ink;
-    c.lineWidth = 0.6;
-    c.globalAlpha = 0.08;
-    c.beginPath();
-    for (let i = 0; i < 1400; i++) {
-      const x = r() * W;
-      const y = r() * H;
-      const a = r() * TAU;
-      const l = 2 + r() * 6;
-      c.moveTo(x, y);
-      c.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + 1, y + Math.sin(a) * l * 0.5 + 1, x + Math.cos(a) * l, y + Math.sin(a) * l);
-    }
-    c.stroke();
-    finish = lay;
-  }
-  ctx.drawImage(finish.canvas, 0, 0, W, H);
-}
+// No-op, kept for the call site in game.js: the frame used to get a blotchy
+// paper-and-watercolor overlay here. The cel style has no paper finish; the
+// only finish over the picture is the subtle film layer (art/film.js).
+export function drawPaperFinish(ctx) {}

@@ -7,6 +7,7 @@
 // Options: jump=1 (jump shortly before the capture), whistle=1, hold=1
 // (keep the jump held, e.g. to grab a hook), power=drum (give a power-up).
 import { Game } from "../www/src/game.js";
+import { CONFIG } from "../www/src/config.js";
 import { drawHUD, drawHint } from "../www/src/ui.js";
 import { drawFilm } from "../www/src/art/film.js";
 import { levelDef } from "../www/src/levels/index.js";
@@ -19,7 +20,7 @@ const zone = ZONES.find((z) => z.id === (q.get("zone") || "river"));
 g.load(def, q.get("chunks") || q.get("zone") ? { zone } : {});
 const x = +(q.get("x") || 300);
 const p = g.level.platforms.filter((p) => p.type === "dock" && p.x <= x).pop();
-g.hero.x = Math.min(x, p.x + p.w - 20); g.hero.y = p.y; g.hero.ground = p; g.camX = g.hero.x - 1280 / 3;
+g.hero.x = Math.min(x, p.x + p.w - 20); g.hero.y = p.y; g.hero.ground = p; g.camX = g.hero.x - 1280 * CONFIG.cameraLead;
 g.meter = +(q.get("meter") || 20);
 if (q.get("power")) g.hero.power = { kind: q.get("power"), t: 9, uses: 3 };
 const steps = Math.round(+(q.get("t") || 0.6) * 120);

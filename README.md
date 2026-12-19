@@ -89,7 +89,7 @@ tools/                  dev-only preview pages, the level checker and the
 
 ### Making levels
 
-A level is either hand-placed objects (`levels/1-1.js`) or a list of chunks with a difficulty from 0 to 1 (`levels/2-1.js`). The chunks live in `levels/chunks.js`. Serve the repo root and open `tools/level-check.html` to have the planning bot play every level and a week of daily matinees. Each one should be won.
+A level is a list of chunks, each with a difficulty from 0 to 1 and sometimes options (`levels/1-1.js`), or hand-placed objects. The chunks live in `levels/chunks.js` and are authored in time, not pixels: each chunk runs at one speed from the level's speed profile (`speed: [start, end]` in px/s, else its zone's default in `config.js`), and its gaps and spacings come from that speed, the zone song's tempo and jumps simulated with the game's own physics. Serve the repo root and open `tools/level-check.html` to have the planning bot play every level and a week of daily matinees. Each one should be won.
 
 ## Art and audio
 

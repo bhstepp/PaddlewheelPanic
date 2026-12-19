@@ -1,4 +1,5 @@
 // Loads level data (hand-placed objects or a chunk list) and spawns entities.
+import { CONFIG } from "./config.js";
 import { Dock } from "./entities/dock.js";
 import { Crate } from "./entities/crate.js";
 import { Barrel } from "./entities/barrel.js";
@@ -7,30 +8,77 @@ import { Critter } from "./entities/critter.js";
 import { Note } from "./entities/note.js";
 import { Deco } from "./entities/deco.js";
 import { Spring, Crumble, BeatPlatform, Lift, Balloon, Hook, Power, Reel, Switch, Ghost } from "./entities/mechanics.js";
-import { buildFromChunks } from "./levels/chunks.js";
+import { buildFromChunks, smoothstep } from "./levels/chunks.js";
 import { rng } from "./art/ink.js";
 
 const PLATFORMS = { dock: Dock, crate: Crate, barrel: Barrel, raft: Raft, spring: Spring, crumble: Crumble, beat: BeatPlatform, lift: Lift, balloon: Balloon };
-const PX_PER_FT = 12;
 
-// Turn a level definition into plain objects plus the landing x.
+// A level's run speed [start, end] in px/s: its own, else its zone's default
+// (chase levels end a little faster). `zone` is the zone it plays in.
+export function speedProfile(def, zone) {
+  if (def.speed) return def.speed;
+  const z = CONFIG.zoneSpeed[zone?.id] ?? CONFIG.zoneSpeed.river;
+  return def.boss ? [z[0], z[1] + CONFIG.chaseSpeedBonus] : z;
+}
+
+// Turn a level definition into plain objects, the landing x and the speed
+// breakpoints ({ x, v }: the run speed from x on).
+// opts: { bpm, speed: [start, end] }.
 export function expandLevel(def, theme, opts = {}) {
+  const speed = opts.speed ?? def.speed ?? CONFIG.zoneSpeed.river;
   if (def.chunks) {
-    const { objects, landingX } = buildFromChunks(def.chunks, rng(def.seed ?? 1), theme, opts);
-    return { objects, landingX };
+    return buildFromChunks(def.chunks, rng(def.seed ?? 1), theme, { ...opts, speed });
   }
-  return { objects: def.objects, landingX: def.landing.x };
+  // Hand-placed: ramp from start to end speed across the level, in steps.
+  const landingX = def.landing.x;
+  const breaks = [];
+  const n = Math.max(2, Math.round(landingX / 1000) + 1);
+  for (let i = 0; i < n; i++) {
+    breaks.push({ x: (landingX * i) / (n - 1), v: speed[0] + (speed[1] - speed[0]) * smoothstep(i / (n - 1)) });
+  }
+  return { objects: def.objects, landingX, breaks };
+}
+
+// A loaded level: lists of entities plus the run-speed profile.
+export class Level {
+  // Run speed at x: the speed of the chunk x is in, blended linearly over
+  // the last speed.blend px before each chunk starts (the end of the safe
+  // ledge every chunk starts after), so a chunk is crossed at its own speed.
+  speedAt(x) {
+    const { xs, vs, blend } = this.speed;
+    // The chunk x is in: the last breakpoint at or before x.
+    let lo = 0;
+    let hi = xs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (xs[mid] <= x) lo = mid;
+      else hi = mid - 1;
+    }
+    const next = lo + 1;
+    if (next >= xs.length) return vs[lo];
+    // Over its last `blend` px, blend into the next chunk's speed.
+    const x1 = xs[next];
+    const x0 = Math.max(xs[lo], x1 - blend);
+    if (x <= x0 || x1 <= x0) return vs[lo];
+    return vs[lo] + ((vs[next] - vs[lo]) * (x - x0)) / (x1 - x0);
+  }
 }
 
 export function loadLevel(def, theme, opts = {}) {
-  const { objects, landingX } = expandLevel(def, theme, opts);
-  const level = {
+  const { objects, landingX, breaks } = expandLevel(def, theme, opts);
+  const level = Object.assign(new Level(), {
     id: def.id,
     name: def.name,
     boss: !!def.boss,
     landing: { x: landingX },
-    pxPerFt: PX_PER_FT,
-    lengthFt: Math.round(landingX / PX_PER_FT),
+    pxPerFt: CONFIG.pxPerFt,
+    lengthFt: Math.round(landingX / CONFIG.pxPerFt),
+    // Never changes during a run (frozen, so copies of the game share it).
+    speed: Object.freeze({
+      xs: Object.freeze(breaks.map((b) => b.x)),
+      vs: Object.freeze(breaks.map((b) => b.v)),
+      blend: CONFIG.speedBlend,
+    }),
     platforms: [],
     critters: [],
     notes: [],
@@ -40,7 +88,7 @@ export function loadLevel(def, theme, opts = {}) {
     powers: [],
     reels: [],
     switches: [],
-  };
+  });
   for (const o of objects) {
     if (PLATFORMS[o.type]) {
       level.platforms.push(new PLATFORMS[o.type](o));

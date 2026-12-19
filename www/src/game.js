@@ -1,6 +1,6 @@
 // One run of a level: world state, rules, and world rendering.
 import { CONFIG } from "./config.js";
-import { loadLevel } from "./level.js";
+import { loadLevel, speedProfile } from "./level.js";
 import { createHero, stepHero, heroRect, startJump } from "./physics.js";
 import { createChaser } from "./entities/chasers.js";
 import { POWER_NAMES, POWER_TIPS, instrument } from "./entities/mechanics.js";
@@ -30,13 +30,14 @@ export class Game {
     this.theme = getTheme(this.zone.theme);
     this.songId = this.zone.song;
     this.bpm = SONGS[this.songId].bpm;
+    this.speedRange = speedProfile(def, this.zone);
     this.boat = createChaser(this.theme.chaser);
     this.ghostRun = opts.ghost ?? null;
     this.reset();
   }
 
   reset() {
-    this.level = loadLevel(this.def, this.theme, { bpm: this.bpm });
+    this.level = loadLevel(this.def, this.theme, { bpm: this.bpm, speed: this.speedRange });
     const first = this.level.platforms.find((p) => p.type === "dock");
     this.hero = createHero(first.x + 80, first.y);
     this.hero.ground = first;
@@ -209,7 +210,7 @@ export class Game {
         dt,
         held,
         L.platforms,
-        L.landing.x,
+        L.speedAt(h.x),
         {
           jump: () => {
             this.hooks.sfx("jump");
@@ -412,7 +413,7 @@ export class Game {
         if (h.swing) h.swing = null;
         if (h.ground) {
           h.ground = null;
-          h.vy = -420;
+          h.vy = -CONFIG.hurtHop;
         }
         this.addMeter(CONFIG.meterHit);
         this.fx.pop(h.x, h.y - 120, "OUCH!");
@@ -429,10 +430,13 @@ export class Game {
     const p = h.lastSafe;
     const lo = p.x + 30;
     const hi = p.x + p.w - 60;
-    let x = lo > hi ? p.x + p.w / 2 : Math.max(lo, Math.min(h.safeX - 160, hi));
+    // A little way back, so there is time to get ready for what he missed.
+    const back = this.level.speedAt(h.safeX) * CONFIG.respawnLead;
+    let x = lo > hi ? p.x + p.w / 2 : Math.max(lo, Math.min(h.safeX - back, hi));
     // Don't respawn inside a crate.
+    const hw = CONFIG.heroHalfWidth;
     for (const q of this.level.platforms) {
-      if (q !== p && q.solid === "full" && x + 20 > q.x && x - 20 < q.x + q.w && q.y < p.y) x = q.x - 24;
+      if (q !== p && q.solid === "full" && x + hw + 4 > q.x && x - hw - 4 < q.x + q.w && q.y < p.y) x = q.x - hw - 8;
     }
     // Popped barrels, crumbled ledges and balloons come back so the way
     // ahead is always passable.
@@ -532,6 +536,8 @@ export class Game {
         beat: this.beat,
         shadow: !!h.ground,
         reach,
+        speed: h.speed,
+        dash: h.power?.kind === "washboard" && h.state === "run",
       });
       if (h.power && h.state === "run") {
         // The instrument floats beside him while it lasts.
@@ -560,9 +566,10 @@ export class Game {
       y: g[i + 1],
       pose: POSES[g[i + 2]] ?? "run",
       t: this.time,
-      phase: this.time * 22,
+      phase: g[i] * CONFIG.strideRate, // as far as it has run
       scale: CONFIG.heroScale,
       shadow: false,
+      speed: this.level.speedAt(g[i]),
     });
     ctx.restore();
   }

@@ -4,6 +4,9 @@ import { platform } from "./platform.js";
 
 const PROGRESS = "progress.v2";
 const SETTINGS = "settings.v1";
+// Ghost runs are only good for the levels they were recorded on: bump this
+// whenever the courses or the run speed change, so stale ghosts are ignored.
+const GHOSTS = "ghost.v2";
 
 let progress = { levels: {}, daily: {} };
 let settings = { muted: false, filter: "standard", sfx: true };
@@ -83,11 +86,11 @@ export function recordDaily(date, score) {
 
 // Ghost replays are stored separately so progress writes stay small.
 export async function loadGhost(key) {
-  return platform.load(`ghost.${key}`);
+  return platform.load(`${GHOSTS}.${key}`);
 }
 
 export function saveGhost(key, ghost) {
-  platform.save(`ghost.${key}`, ghost);
+  platform.save(`${GHOSTS}.${key}`, ghost);
 }
 
 export function getSettings() {

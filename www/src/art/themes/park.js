@@ -1,10 +1,11 @@
 // Jubilee Pier: the grand finale, a sunny seaside fair.
 //
 // Back to front: a bright sky with a big sun and two clouds, a Ferris wheel
-// turning slowly, a coaster hill and a big top, a few stalls along the quay,
-// bunting across the top of the frame, the sea; then the boardwalk the hero
-// runs on; and in front of it the near water and a low railing. The Captain
-// thunders along the waterline in a coaster train.
+// turning slowly, the low ridge of the far shore, a coaster hill and a big
+// top, a few stalls along the quay, bunting across the top of the frame, the
+// sea; then the boardwalk the hero runs on; and in front of it the near
+// water and a low railing. The Captain thunders along the waterline in a
+// coaster train, riding high on a throne at the back of its first car.
 //
 // The rules are the River's (see ../scenery.js and ../../entities/dock.js):
 //   Backdrop   Flat, pale, outline-free shapes of two or three tones, each
@@ -16,8 +17,8 @@
 //   Dressing   Quieter than anything you can touch: see QUIET.
 import { PALETTE as C } from "../palette.js";
 import { CONFIG } from "../../config.js";
-import { TAU, LINE, rng, makeLayer, layerRes, cached, shape, cel, shapeCel, ink, inkBehind, rope, piling, tone } from "../ink.js";
-import { star } from "../draw.js";
+import { TAU, LINE, rng, makeLayer, layerRes, cached, shape, cel, shapeCel, ink, inkBehind, rimShade, rope, piling, tone, alpha } from "../ink.js";
+import { star, puff } from "../draw.js";
 import { registerChaser } from "../../entities/chasers.js";
 import { Chaser, captain } from "../../entities/chaser.js";
 import { W, H, tile, periodic, paintSky, paintCloud } from "./common.js";
@@ -32,15 +33,19 @@ const CLOUD_BELLY = tone(4.3);
 // The wheel is the farthest thing and so the palest: a ghost of a wheel.
 const WHEEL = { x: 640, y: 210, r: 160, span: 2600, parallax: 0.04, fill: tone(4.42), floor: tone(4.28) };
 const FAR = { w: 3000, top: 200, parallax: 0.12 };
-const HILL = { fill: tone(4.12), trestle: tone(4.0), track: tone(3.95) }; // the coaster
-const TENT = { stripes: [tone(4.62), tone(4.28)], trim: tone(3.98) };
+const RIDGE = { y: 318, fill: tone(3.86) }; // the far shore, behind the coaster
+// The play band (y 280-520) sits between silver and ash, like the River's:
+// pale enough that the backdrop stays behind, dark enough that the notes,
+// the hero's white cap and the paper treads stand out against it.
+const HILL = { fill: tone(3.68), trestle: tone(3.52), track: tone(3.45) }; // the coaster
+const TENT = { stripes: [tone(4.05), tone(3.72)], trim: tone(3.45) };
 // The midway: four pieces in a long strip, bunched so that a good stretch
 // of every lap is bare quay under open sky.
 const MID = { w: 4400, top: 170, parallax: 0.3 };
 // Three tones a stall: a pale wall, a dark stripe (the awning's, and the
 // shade inside the booth) and a light stripe.
-const STALL = { wall: tone(4.45), dark: tone(3.9), light: tone(4.58) };
-const HELTER = tone(4.1); // the slide winding round the helter-skelter
+const STALL = { wall: tone(4.04), dark: tone(3.35), light: tone(4.2) };
+const HELTER = tone(3.6); // the slide winding round the helter-skelter
 const QUAY = tone(3.3);
 const MIRROR = tone(3.5); // the quay mirrored in the water
 const FLAGS = [C.silver, tone(3.6)]; // the bunting
@@ -248,6 +253,11 @@ function paintFar(res) {
   const lay = makeLayer(FAR.w, bottom - FAR.top, res);
   const { ctx } = lay;
   ctx.translate(0, -FAR.top);
+  // The far shore: one low, smooth ridge behind everything else on the quay,
+  // so that the open sky stops above the play band.
+  const ridge = [];
+  for (let x = -10; x <= FAR.w + 10; x += 10) ridge.push([x, RIDGE.y + periodic(x, FAR.w, [[15, 2, 2.2], [8, 5, 0.7]])]);
+  flat(ctx, shape.poly([[-10, bottom], ...ridge, [FAR.w + 10, bottom]]), RIDGE.fill, 0);
   // The coaster: one pale band under a rolling track, with a hint of trestle.
   const track = (x) => 356 + periodic(x, FAR.w, [[62, 3, 0.4], [20, 7, 1.9]]);
   const line = [];
@@ -720,6 +730,9 @@ function lift(ctx, l) {
 // close row of lit bulbs. About to go (the last half beat): the bulbs go
 // out one by one from the right, and in the second half of the warning the
 // whole step flashes white with black bulbs (the engine shakes it as well).
+// All through that half beat it trembles (b.tremble, 0..1; until the engine
+// gives it, the warning's own ramp): it shivers and rocks, rattle marks fly
+// off both ends, longer as it shakes harder, and its outline flickers bold.
 // Gone: only a dashed outline, to show where it will be. It snaps shut and
 // open, squashed flat: it never fades.
 const MARQUEE = { h: 24, tread: 12, bulb: 4.3, pitch: 28, out: C.slate };
@@ -740,10 +753,17 @@ function beat(ctx, b, g) {
   ctx.setLineDash([]);
   if (b.vis > 0.04) {
     const warn = b.warn ?? 0;
-    const flash = warn > 0.5 && Math.floor(g.time * 14) % 2 === 0;
+    const t = g.time ?? 0;
+    const tremble = Math.min(1, Math.max(0, b.tremble ?? warn));
+    const flash = warn > 0.5 && Math.floor(t * 14) % 2 === 0;
     ctx.translate(x + w / 2, y + 12);
+    if (tremble > 0) {
+      ctx.translate(0, Math.sin(t * 83) * 1.8 * tremble);
+      ctx.rotate(Math.sin(t * 41) * 0.012 * tremble);
+    }
     ctx.scale(0.9 + 0.1 * b.vis, b.vis);
     stamp(ctx, `pk:marquee:${w}:${flash}`, w + 12, MARQUEE.h + 12, 6, 6, -w / 2, -12, (c) => paintMarquee(c, w, flash));
+    if (tremble > 0 && !flash && Math.sin(t * 60) > 1 - 1.4 * tremble) ink(ctx, shape.round(-w / 2, -12, w, MARQUEE.h, 6), LINE.prop + 2.5 * tremble);
     // The bulbs, drawn over the sprite: they count down from the right.
     const n = Math.max(1, Math.round((w - 30) / MARQUEE.pitch));
     const lit = warn ? Math.ceil((1 - warn) * (n + 1)) : n + 1;
@@ -752,8 +772,30 @@ function beat(ctx, b, g) {
       const on = k < lit;
       dot(ctx, -w / 2 + 15 + ((w - 30) * k) / n, by, MARQUEE.bulb * (on ? 1 : 0.85), flash ? C.ink : on ? C.paper : MARQUEE.out);
     }
+    if (tremble > 0) rattle(ctx, w, tremble, t);
   }
   ctx.restore();
+}
+
+// Rattle marks off both ends of a trembling step: three short ink ticks
+// fanning out from each end, longer as it shakes harder, flickering.
+function rattle(ctx, w, k, t) {
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = LINE.small;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    const jig = 1 + 0.25 * Math.sin(t * 70 + side * 1.3);
+    const len = (5 + 10 * k) * jig;
+    for (const a of [-0.55, 0, 0.55]) {
+      const [ux, uy] = [Math.cos(a) * side, Math.sin(a)];
+      const x0 = side * (w / 2 + 7) + ux * 2;
+      const y0 = uy * 9;
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + ux * len, y0 + uy * len);
+    }
+  }
+  ctx.stroke();
 }
 
 // A coil spring: a striped pad on two fat turns of coil that run down into
@@ -944,6 +986,218 @@ function bar(ctx, b) {
   });
 }
 
+// ---------------------------------------------------------------- the boss lever
+
+// The boss level's lever, the one thing that holds the Captain off: a
+// carnival ticket box in the big top's broad stripes (paper and ash, its
+// shadow side a charcoal band), a ticket poking out of its side, and a
+// slate lid with the slot the handle comes out of, all inside one 4 px
+// outline. No paper on top: a lever is not a place to land. No words
+// either. It keeps the game's own lever geometry (a 44 x 34 box, the pivot
+// 30 px up, the knob 40 px from it), with a 6 px ink handle and a paper
+// knob. While the hero comes up to it the knob throbs on the beat between
+// two rings of sound, as on the Manor's trunk; while a whistle would pull
+// it right now (s.lit) a paper glow swells behind the knob, the knob's
+// outline turns bold and the rings hold steady, one more each side.
+const LEVER = { w: 44, h: 34, lid: 9, pivot: 30, len: 40, knob: 9, arm: 6 };
+
+// Painted with the middle of the box's foot at the origin.
+function paintTicketBox(ctx) {
+  const { w, h, lid } = LEVER;
+  const box = shape.round(-w / 2, -h + 3, w, h - 3, 4);
+  const cap = shape.round(-w / 2 - 3, -h - 1, w + 6, lid + 1, 4);
+  inkBehind(ctx, box);
+  inkBehind(ctx, cap);
+  // The ticket, coming out of the box's side over its outline, its far
+  // end torn along the perforation.
+  ctx.save();
+  ctx.translate(-w / 2 + 3, -15);
+  ctx.rotate(-0.42);
+  const ticket = shape.poly([[2, -4.5], [-14, -4.5], [-12, -2.25], [-14, 0], [-12, 2.25], [-14, 4.5], [2, 4.5]]);
+  shapeCel(ctx, ticket, { fill: C.paper, line: LINE.detail });
+  ctx.restore();
+  ctx.fillStyle = C.paper;
+  ctx.fill(box);
+  ctx.save();
+  ctx.clip(box);
+  ctx.fillStyle = C.ash;
+  for (const k of [1, 3]) ctx.fillRect(-w / 2 + (k * w) / 5, -h, w / 5, h);
+  ctx.restore();
+  rimShade(ctx, box, C.charcoal, 8, 1.5);
+  // The lid, and the slot in it.
+  cel(ctx, cap, { fill: C.slate, shade: C.charcoal, depth: 3 });
+  ctx.fillStyle = C.ink;
+  ctx.fill(shape.round(-9, -h - 1, 18, 6, 3));
+}
+
+function lever(ctx, s, g) {
+  const { x, y } = s;
+  const { pivot, len, knob, arm } = LEVER;
+  const a = -0.7 + (s.flipped ?? 0) * 1.4;
+  const py = y - pivot;
+  const kx = x + Math.sin(a) * len;
+  const ky = py - Math.cos(a) * len;
+  const beat = g?.beat ?? 0;
+  const lit = !s.used && !!s.lit;
+  const waiting = !s.used && (lit || (!!g?.hero && g.hero.x < x && x - g.hero.x < 500));
+  stamp(ctx, "pk:ticketbox:2", LEVER.w + 44, LEVER.h + 14, LEVER.w / 2 + 26, LEVER.h + 8, x, y, paintTicketBox);
+  const r = knob * (1 + (waiting ? 0.16 * beat : 0));
+  if (lit) {
+    // The glow: a paper disc behind the knob that swells on the beat.
+    ctx.beginPath();
+    ctx.arc(kx, ky, 22 + beat * 6, 0, TAU);
+    ctx.fillStyle = alpha(C.paper, 0.92);
+    ctx.fill();
+    ctx.strokeStyle = C.silver;
+    ctx.lineWidth = LINE.small;
+    ctx.stroke();
+  }
+  stroke(ctx, [[x, py], [kx, ky]], arm);
+  shapeCel(ctx, shape.oval(x, py, 5.5), { fill: C.silver, shade: C.ash, depth: 2.5, line: LINE.small });
+  shapeCel(ctx, shape.oval(kx, ky, r), { fill: C.paper, shade: C.silver, depth: 3.5, line: lit ? LINE.big : LINE.prop });
+  if (!waiting) return;
+  // Rings of sound either side of the knob: pulsing while the hero comes up
+  // to it, bold and steady (and one more) while it is lit.
+  ctx.save();
+  if (!lit) ctx.globalAlpha *= 0.55 + 0.45 * Math.sin((g?.time ?? 0) * 6);
+  ctx.lineCap = "round";
+  for (const [lw, color] of [[LINE.small + (lit ? 4 : 3), C.ink], [LINE.small, C.paper]]) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    for (const side of [0, Math.PI]) {
+      for (const d of lit ? [10, 19] : [10]) {
+        ctx.moveTo(kx + Math.cos(side - 0.6) * (r + d), ky + Math.sin(side - 0.6) * (r + d));
+        ctx.arc(kx, ky, r + d, side - 0.6, side + 0.6);
+      }
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- the ghost-train ghost
+
+// A bedsheet spook off the ghost train, the size of the Manor's and round
+// its 24 px body: the sheet thrown over two raised arms ("boo!"), a hem
+// that flaps, big pie-cut eyes that look the hero's way and a small round
+// mouth; paper with a silver cel on the lower right, inside one 4.5 px ink
+// outline. While awake it casts a soft flat shadow on the floor under it
+// (o.floorY): wide and dark when it floats low (jump it), medium when high
+// (slide under it), small and pale up by the ceiling (let it be).
+// Whistled at, it fades to a quarter and shuts its eyes: harmless. A
+// practice ghost (o.soft) is drawn at half strength, and once touched
+// (o.puff) it goes up in a puff of paper smoke.
+const SPOOK = { line: 4.5, eye: [6, 9.5], eyeX: 9, eyeY: -21, cut: 0.62 };
+// The shadow's [half width, half height, ink opacity] for each height class
+// (the Studio's): low, high, ceiling.
+const SPOOK_SHADOW = { low: [36, 6, 0.46], high: [25, 4.5, 0.27], ceiling: [14, 3, 0.13] };
+// Until the level gives a height class, it is the nearest of these heights
+// of its middle over the floor (as the level sets it).
+const SPOOK_HEIGHT = { low: 40, high: 96, ceiling: 180 };
+
+function spookBody(t, seed) {
+  const arm = Math.sin(t * 5 + seed) * 2.5; // the arms bob, out of step with the hem
+  const p = new Path2D();
+  p.moveTo(-24, 22);
+  p.bezierCurveTo(-26, 8, -29, -2, -34, -11 + arm);
+  p.quadraticCurveTo(-38, -19 + arm, -30, -19 + arm);
+  p.bezierCurveTo(-25, -19 + arm, -22, -21, -21, -25);
+  p.bezierCurveTo(-20, -36, -11, -41, 0, -41);
+  p.bezierCurveTo(11, -41, 20, -36, 21, -25);
+  p.bezierCurveTo(22, -21, 25, -19 - arm, 30, -19 - arm);
+  p.quadraticCurveTo(38, -19 - arm, 34, -11 - arm);
+  p.bezierCurveTo(29, -2, 26, 8, 24, 22);
+  const n = 4;
+  for (let i = 0; i < n; i++) {
+    const x0 = 24 - (i * 48) / n;
+    const x1 = 24 - ((i + 1) * 48) / n;
+    const dip = 31 + Math.sin(t * 7 + i * 1.7 + seed) * 4;
+    p.quadraticCurveTo((x0 + x1) / 2 + 3, dip, x1, i === n - 1 ? 22 : 25);
+  }
+  p.closePath();
+  p.bounds = [-38, -41, 76, 72];
+  p.size = 60;
+  return p;
+}
+
+// A pie-cut eye: an ink oval with a wedge cut out of it toward `dir`
+// (-1 left, 1 right), the cut a little above the middle.
+function pieEye(ctx, x, y, dir) {
+  const [rx, ry] = SPOOK.eye;
+  const mid = dir < 0 ? Math.PI + 0.5 : -0.5;
+  ctx.beginPath();
+  ctx.moveTo(x + dir * 0.8, y - 1);
+  ctx.ellipse(x, y, rx, ry, 0, mid + SPOOK.cut / 2, mid - SPOOK.cut / 2 + TAU);
+  ctx.closePath();
+  ctx.fillStyle = C.ink;
+  ctx.fill();
+}
+
+function spookShadow(ctx, o) {
+  const floor = o.floorY;
+  if (typeof floor !== "number") return;
+  const up = floor - (o.y0 ?? o.cy);
+  const near = Object.keys(SPOOK_HEIGHT).reduce((a, k) => (Math.abs(SPOOK_HEIGHT[k] - up) < Math.abs(SPOOK_HEIGHT[a] - up) ? k : a));
+  const [rx, ry, a] = SPOOK_SHADOW[o.heightClass] ?? SPOOK_SHADOW[near];
+  const bob = Math.max(-1, Math.min(1, ((o.cy ?? 0) - (o.y0 ?? o.cy ?? 0)) / 18)); // -1 up .. 1 down
+  const k = 1 + bob * 0.08;
+  ctx.fillStyle = alpha(C.ink, a * (1 + bob * 0.15));
+  ctx.beginPath();
+  ctx.ellipse(o.x, floor + 1.5, rx * k, ry * k, 0, 0, TAU);
+  ctx.fill();
+}
+
+function ghost(ctx, o, g) {
+  const t = g.time ?? 0;
+  if (o.puff > 0) {
+    // A practice ghost, touched: it goes up in a puff of paper smoke.
+    const u = Math.max(0, Math.min(1, o.puff / (CONFIG.puffTime ?? 0.6)));
+    const k = 46 * (0.75 + (1 - u) * 0.6);
+    ctx.save();
+    ctx.globalAlpha *= Math.min(1, u * 1.8);
+    puff(ctx, [[o.x - k * 0.62, o.cy + k * 0.12, k * 0.48], [o.x - k * 0.12, o.cy - k * 0.3, k * 0.6], [o.x + k * 0.58, o.cy + k * 0.05, k * 0.5], [o.x + k * 0.1, o.cy + k * 0.38, k * 0.46]], C.paper, LINE.small);
+    ctx.restore();
+    return;
+  }
+  const seed = (o.x0 ?? o.x) * 0.01;
+  const stun = o.stun ?? 0;
+  const body = spookBody(t, seed);
+  ctx.save();
+  if (o.soft) ctx.globalAlpha *= 0.5; // a practice ghost is pale, as the game draws it
+  if (stun <= 0) spookShadow(ctx, o);
+  ctx.translate(o.x, o.cy);
+  ctx.rotate(Math.sin(t * 2.6 + seed) * 0.06);
+  if (stun > 0) {
+    // Whistled at: it fades to a quarter (and back as it wakes) and shuts
+    // its eyes.
+    const k = Math.min(1, stun * 4, (2.5 - stun) * 8);
+    ctx.globalAlpha *= 1 - 0.75 * Math.max(0, k);
+    ctx.fillStyle = C.paper;
+    ctx.fill(body);
+    ink(ctx, body, SPOOK.line);
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = LINE.small;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (const s of [-1, 1]) {
+      const ex = s * SPOOK.eyeX;
+      ctx.moveTo(ex - 5, SPOOK.eyeY - 1);
+      ctx.quadraticCurveTo(ex, SPOOK.eyeY + 5, ex + 5, SPOOK.eyeY - 1);
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  cel(ctx, body, { fill: C.paper, shade: C.silver, depth: 8 });
+  ink(ctx, body, SPOOK.line);
+  const look = (g.hero?.x ?? o.x - 1) < o.x ? -1 : 1;
+  for (const s of [-1, 1]) pieEye(ctx, s * SPOOK.eyeX + look * 1.5, SPOOK.eyeY, look);
+  ctx.fillStyle = C.ink;
+  ctx.fill(shape.oval(look * 1.5, -1, 5, 6 + Math.sin(t * 5 + seed) * 1.5));
+  ctx.restore();
+}
+
 // ---------------------------------------------------------------- dressing
 
 // The quiet finish for tall dressing (the same as the docks': see
@@ -1104,30 +1358,36 @@ function decoGate(ctx, d, g) {
 // a car stays well below that line (so the boardwalk's paper tread shows
 // over it) all the way to the nose: the train never hides the hero's
 // footing when the Captain is close. What gives it its height is at the
-// back of the Captain's car, well behind the nose: a raised box seat, where
-// he rides high as the brakeman, and a tall seat back behind him.
+// back of the Captain's car, well behind the nose: a throne, a raised box
+// seat where he rides high as the brakeman and a tall seat back behind him.
 const CAR = { len: 172, pitch: 184, wall: -64, floor: -24, wheel: 14 };
 const RAIL = -12; // top of the rail
-// The box seat and seat back of the lead car (car coordinates), and where
-// the Captain sits on it: his shoulders above the band the sliding hero
-// passes through, his front a good 120 px behind the nose.
-const SEAT = { x0: -96, x1: 16, top: -142, back: -238, capX: -40, capY: -150, capS: 1.15 };
+// The Captain's car is longer than the others, at the back, where the
+// throne stands; its wheels (car coordinates).
+const LEAD = { tail: 50, wheels: [-100, 50] };
+// The throne on the lead car (car coordinates), and where the Captain sits
+// on it: his shoulders above the band the sliding hero passes through, the
+// box's front 120 px behind the nose and his head some 175 px behind it, so
+// that even with the Captain right on the hero's heels the two heads stay
+// well apart. Nothing in the car's front 40 px rises above its wall.
+const SEAT = { x0: -146, x1: -34, top: -142, back: -230, capX: -90, capY: -150, capS: 1.15 };
 
 // The low tub every car is built on, nose to the right, with its seat back
-// at the rear rising to `back` (or a plain rear, with no `back`). The
-// middle of the car is at x = 0.
-function tubPath(back) {
+// at the rear rising to `back` (or a plain rear, with no `back`), `tail` px
+// longer at the back than the others. The middle of a car is at x = 0.
+function tubPath(back, tail = 0) {
+  const r = -84 - tail; // the rear foot
   const body = new Path2D();
-  body.moveTo(-84, CAR.floor);
+  body.moveTo(r, CAR.floor);
   if (back) {
-    body.lineTo(-86, back + 22);
-    body.quadraticCurveTo(-87, back, -66, back);
-    body.quadraticCurveTo(-46, back, -44, back + 24);
+    body.lineTo(r - 2, back + 22);
+    body.quadraticCurveTo(r - 3, back, r + 18, back);
+    body.quadraticCurveTo(r + 38, back, r + 40, back + 24);
   } else {
-    body.lineTo(-86, CAR.wall + 10);
-    body.quadraticCurveTo(-86, CAR.wall, -74, CAR.wall);
+    body.lineTo(r - 2, CAR.wall + 10);
+    body.quadraticCurveTo(r - 2, CAR.wall, r + 10, CAR.wall);
   }
-  body.lineTo(-42, CAR.wall);
+  body.lineTo(r + 42, CAR.wall);
   body.lineTo(36, CAR.wall);
   body.quadraticCurveTo(74, CAR.wall, 82, -46);
   body.quadraticCurveTo(88, CAR.floor, 66, CAR.floor);
@@ -1136,11 +1396,11 @@ function tubPath(back) {
 }
 
 // The tub's bold stripes, below its wall.
-function carStripes(ctx, body) {
+function carStripes(ctx, body, tail = 0) {
   ctx.save();
   ctx.clip(body);
   ctx.fillStyle = C.ink;
-  for (let x = -78; x < 50; x += 36) ctx.fillRect(x, CAR.wall + 8, 18, 60);
+  for (let x = -78 - tail; x < 50; x += 36) ctx.fillRect(x, CAR.wall + 8, 18, 60);
   ctx.restore();
 }
 
@@ -1153,12 +1413,15 @@ function paintCar(ctx) {
   ink(ctx, body, LINE.big);
 }
 
-// The Captain's car: the tub, a plain paper box seat on it with a rounded
-// front, and a tall seat back, all inside one outline; one line marks where
-// the box sits on the tub. The box is left plain: the sliding hero's head
-// passes in front of it.
+// The Captain's car: the long tub with the throne on its back half, a box
+// seat with a rounded front and a tall seat back, all inside one outline;
+// one line marks where the box sits on the tub. The throne is silver with a
+// charcoal shadow band down its right side, a step quieter than the paper
+// tub and the treads the hero lands on; paper only for a rim along the top
+// of the seat back and the star of the show on its crest, over his cap. The
+// box is left plain: the sliding hero's head passes in front of it.
 function paintLeadCar(ctx) {
-  const tub = tubPath(null);
+  const tub = tubPath(null, LEAD.tail);
   const r = 30; // the box's rounded front
   const front = [];
   for (let i = 0; i <= 6; i++) {
@@ -1168,13 +1431,17 @@ function paintLeadCar(ctx) {
   const box = shape.poly([[SEAT.x0, CAR.wall + 6], [SEAT.x0, SEAT.top], ...front, [SEAT.x1 + 3, CAR.wall + 6]]);
   const back = shape.round(SEAT.x0, SEAT.back, 62, CAR.wall - SEAT.back, 26);
   for (const p of [back, box, tub]) inkBehind(ctx, p, LINE.big);
-  cel(ctx, back, { fill: C.paper, shade: C.silver, depth: 8 });
+  ctx.fillStyle = C.silver;
+  ctx.fill(back);
+  rimShade(ctx, back, C.paper, 0, -6);
+  rimShade(ctx, back, C.charcoal, 9, 0);
   cel(ctx, tub, { fill: C.paper, shade: C.silver, depth: 9 });
-  cel(ctx, box, { fill: C.paper, shade: C.silver, depth: 9 });
-  carStripes(ctx, tub);
+  ctx.fillStyle = C.silver;
+  ctx.fill(box);
+  rimShade(ctx, box, C.charcoal, 9, 1.5);
+  carStripes(ctx, tub, LEAD.tail);
   stroke(ctx, [[SEAT.x0 + 3, CAR.wall], [SEAT.x1, CAR.wall]], LINE.detail);
-  // The star of the show, on the crest of the seat back over his cap.
-  star(ctx, SEAT.x0 + 31, SEAT.back + 19, 12.5, true, LINE.small);
+  star(ctx, SEAT.x0 + 28, SEAT.back + 18, 12.5, true, LINE.small);
 }
 
 function wheel(ctx, x, y, r, spin) {
@@ -1205,27 +1472,27 @@ class Coaster extends Chaser {
     // Three cars, the Captain riding high on the front one.
     for (let i = 2; i >= 0; i--) {
       ctx.save();
-      ctx.translate(front - i * CAR.pitch, Math.sin(t * 10 + i * 2) * 1.5);
+      ctx.translate(front - i * CAR.pitch - (i ? LEAD.tail : 0), Math.sin(t * 10 + i * 2) * 1.5);
       if (i) stroke(ctx, [[80, -36], [CAR.pitch - 80, -36]], 8);
       if (i) stamp(ctx, "pk:car:2", 196, 150, 98, 144, 0, 0, paintCar);
       else {
-        stamp(ctx, "pk:car:lead", 206, 252, 108, 246, 0, 0, paintLeadCar);
+        stamp(ctx, "pk:car:lead:3", 260, 250, 162, 242, 0, 0, paintLeadCar);
         // His base is cut flat inside the box seat's top line.
         ctx.save();
         ctx.beginPath();
-        ctx.rect(-130, -300, 260, 300 + SEAT.top + 1);
+        ctx.rect(-220, -300, 440, 300 + SEAT.top + 1);
         ctx.clip();
         captain(ctx, SEAT.capX, SEAT.capY, t * ((g.bpm ?? 120) / 120), SEAT.capS, { rim: C.paper });
         ctx.restore();
       }
-      for (const wx of [-50, 50]) wheel(ctx, wx, RAIL - CAR.wheel, CAR.wheel, this.wheel);
+      for (const wx of i ? [-50, 50] : LEAD.wheels) wheel(ctx, wx, RAIL - CAR.wheel, CAR.wheel, this.wheel);
       ctx.restore();
     }
 
     // A few sparks fly back from the wheels of the Captain's car.
     for (let i = 0; i < 3; i++) {
       const k = (t * 2.4 + i / 3) % 1;
-      const x = front + (i === 1 ? 50 : -50) - 14 - k * 40;
+      const x = front + LEAD.wheels[i === 1 ? 1 : 0] - 14 - k * 40;
       const y = RAIL - 3 - Math.sin(k * Math.PI) * (14 + i * 6);
       const pts = [];
       for (let j = 0; j < 8; j++) {
@@ -1263,7 +1530,7 @@ export default {
   chaser: "coaster",
   drawBackground,
   drawForeground,
-  skins: { ledge, block, crumble, hook, lift, beat, spring, balloon, shelf, bar },
+  skins: { ledge, block, crumble, hook, lift, beat, spring, balloon, shelf, bar, ghost, switch: lever },
   decos: {
     popcorn: decoPopcorn,
     balloons: decoLamp,

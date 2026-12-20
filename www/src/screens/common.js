@@ -270,12 +270,31 @@ export const KEYLINE = Object.freeze({ width: 2.5, inset: 4 });
 
 // A tag: an ink pill (round ends) with a paper keyline. invert: a paper pill
 // with an ink rim and an ink keyline, the HUD's one accent (the Captain in
-// striking distance).
-export function tag(ctx, x, y, w, h, { invert = false } = {}) {
+// striking distance). tail: the x of the right foot of a speech tail on the
+// pill's lower edge (see TAIL): the tag is then something the hero says.
+export function tag(ctx, x, y, w, h, { invert = false, tail = null } = {}) {
   const ground = invert ? C.paper : C.ink;
   const line = invert ? C.ink : C.paper;
   const k = KEYLINE.inset;
   ctx.save();
+  if (tail !== null) {
+    // One outline round the pill and its tail, and the keyline follows it in,
+    // into the tail too: stroked inside the outline, paper out to the
+    // keyline's inner edge, then the ground colour back up to its outer edge.
+    const p = tailPill(x, y, w, h, tail);
+    ctx.fillStyle = ground;
+    ctx.fill(p);
+    ctx.clip(p);
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 2 * (k + KEYLINE.width / 2);
+    ctx.stroke(p);
+    ctx.strokeStyle = ground;
+    ctx.lineWidth = 2 * (k - KEYLINE.width / 2);
+    ctx.stroke(p);
+    ctx.restore();
+    return;
+  }
   roundRect(ctx, x, y, w, h, h / 2);
   ctx.fillStyle = ground;
   ctx.fill();
@@ -289,6 +308,31 @@ export function tag(ctx, x, y, w, h, { invert = false } = {}) {
   ctx.strokeStyle = line;
   ctx.stroke();
   ctx.restore();
+}
+
+// A speech tail: a wedge `w` px wide where it leaves a tag's lower edge,
+// `len` px long, leaning down and to the right at `angle` (toward the hero:
+// he always stands to the right of what he says).
+export const TAIL = Object.freeze({ w: 12, len: 14, angle: 0.7 });
+
+// The outline of a pill with a speech tail whose right foot is at x = foot
+// on its lower edge, as one closed path.
+function tailPill(x, y, w, h, foot) {
+  const r = h / 2;
+  const b1 = Math.min(foot, x + w - r);
+  const b0 = Math.max(x + r, b1 - TAIL.w);
+  const mid = (b0 + b1) / 2;
+  const p = new Path2D();
+  p.moveTo(x + r, y);
+  p.lineTo(x + w - r, y);
+  p.arc(x + w - r, y + r, r, -Math.PI / 2, Math.PI / 2);
+  p.lineTo(b1, y + h);
+  p.lineTo(mid + Math.cos(TAIL.angle) * TAIL.len, y + h + Math.sin(TAIL.angle) * TAIL.len);
+  p.lineTo(b0, y + h);
+  p.lineTo(x + r, y + h);
+  p.arc(x + r, y + r, r, Math.PI / 2, Math.PI * 1.5);
+  p.closePath();
+  return p;
 }
 
 // A count on a round paper badge with a 3 px ink ring, centred at (x, y),
@@ -341,11 +385,13 @@ export function spacedWidth(ctx, text, size, spacing) {
 // game's note glyph, and a count (such as "\u00D73") on a badge that rides
 // the tag's right end. The group is drawn about anchor x (align "left",
 // "center" or "right": its left edge, middle or right edge there), centred
-// on y. left: as for badge(). Returns the group's width.
-export function wordTag(ctx, x, y, text, { size = 22, spacing = 2, align = "center", count = null, left = 1 } = {}) {
+// on y. left: as for badge(). tail: a speech tail under the tag's right end
+// (just short of the badge), for a word the hero says. Returns the group's
+// width.
+export function wordTag(ctx, x, y, text, { size = 22, spacing = 2, align = "center", count = null, left = 1, tail = false } = {}) {
   const L = tagLayout(ctx, text, size, spacing, count);
   const x0 = align === "left" ? x : align === "right" ? x - L.full : x - L.full / 2;
-  tag(ctx, x0, y - L.h / 2, L.tw, L.h);
+  tag(ctx, x0, y - L.h / 2, L.tw, L.h, { tail: tail ? x0 + L.foot : null });
   let cx = x0 + L.pad;
   if (L.note) {
     noteGlyph(ctx, cx + L.nw * 0.4, y - size * 0.02, size * 1.04, C.paper, C.ink);
@@ -377,5 +423,8 @@ function tagLayout(ctx, text, size, spacing, count) {
   // The badge's centre sits r / 4 in from the tag's right end, a clear step
   // after the word.
   const tw = pad + nw + gap + ww + (count ? r * 1.25 + (word ? 6 : 14) : pad);
-  return { h, pad, word, note, nw, gap, r, tw, full: tw + (count ? r * 0.75 : 0) };
+  // A speech tail's right foot: where the round right end begins, or, under
+  // a badge, 3 px short of where the badge crosses the tag's lower edge.
+  const foot = count ? tw - r * 0.25 - Math.sqrt(Math.max(0, r * r - (h * h) / 4)) - 3 : tw - h / 2;
+  return { h, pad, word, note, nw, gap, r, tw, foot, full: tw + (count ? r * 0.75 : 0) };
 }

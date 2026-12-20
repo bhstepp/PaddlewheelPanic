@@ -114,8 +114,10 @@ export function drawTitle(ctx, t, beat, stats) {
 // distance, the Captain and the pause button. It ends 66 px down, so the
 // highest notes (the balloon hops' tops, at y 72) keep their heads in view
 // under it, as do the Mountains' boughs (from y 84) and every hook's grip
-// (y 200). A short column under the notes tag, left of the hero (the stretch
-// he has passed), holds the combo and the instrument he carries.
+// (y 200); a tag that a note, reel or pickup still to take does reach into
+// fades over it (see clearFor). A short column under the notes tag, left of
+// the hero (the stretch he has passed), holds the combo and the instrument
+// he carries.
 
 const HUD = Object.freeze({
   top: 14, // the row's top, under the safe inset
@@ -129,21 +131,57 @@ const HUD = Object.freeze({
   danger: 0.75, // the Captain's tag lights up past this
 });
 
-// The pause button's target: 58 px round the 56 px button, which main.js
-// pads by 14 all round, so 86 px (46.6 CSS px on an 844 x 390 phone, 44.7
-// on a 667 x 375 one).
+// The pause button: a 56 px disc at the row's right end.
+function pauseDisc(safe) {
+  return { x: W - safe.right - HUD.side - 28, y: safe.top + HUD.top + HUD.h / 2, r: 28 };
+}
+
+// The pause button's target: 62 px round the disc, which main.js pads by 14
+// all round, so 90 px from the safe area's top edge down (45 CSS px on a
+// 360 px tall phone, 48.7 on an 844 x 390 one), all of it on screen.
 export function pauseButtonRect(safe) {
-  return { x: W - safe.right - HUD.side - 57, y: safe.top + HUD.top + HUD.h / 2 - 29, w: 58, h: 58 };
+  return { x: W - safe.right - HUD.side - 61, y: safe.top + 14, w: 62, h: 62 };
+}
+
+// How strongly to draw a HUD tag (or a hint card) that the things he is
+// after reach into: full, down to 1 - drop at `depth` px in. things: screen
+// boxes [x0, y0, x1, y1]; box: the tag's; grow: how far round it counts.
+function clearFor(things, box, depth, drop = 0.65, grow = 0) {
+  let into = 0;
+  for (const b of things) {
+    const d = Math.min(b[2] - (box.x - grow), box.x + box.w + grow - b[0], b[3] - (box.y - grow), box.y + box.h + grow - b[1]);
+    if (d > into) into = d;
+  }
+  return 1 - drop * Math.min(1, into / depth);
+}
+
+// The notes, reels and pickups still to take, as screen boxes (a note's
+// with its bob and beat), that reach above y = below.
+function thingsAbove(game, below) {
+  const out = [];
+  const L = game.level;
+  if (!L) return out;
+  const cam = game.camX;
+  for (const n of L.notes) if (!n.collected && n.y - 31 < below) out.push([n.x - 16 - cam, n.y - 31, n.x + 21 - cam, n.y + 26]);
+  for (const k of L.reels) if (!k.taken && k.y - 24 < below) out.push([k.x - 24 - cam, k.y - 24, k.x + 24 - cam, k.y + 24]);
+  for (const q of L.powers) if (!q.taken && q.y - 30 < below) out.push([q.x - 30 - cam, q.y - 30, q.x + 30 - cam, q.y + 30]);
+  return out;
 }
 
 export function drawHUD(ctx, game, safe) {
+  hudFrame++;
   const top = safe.top + HUD.top;
   const cy = top + HUD.h / 2;
   const h = game.hero;
+  // What he is after, up in the row: a tag over one fades to 0.35 by 20 px
+  // in, so it stays in sight.
+  const things = thingsAbove(game, top + HUD.h);
+  const clear = (x, w) => (things.length ? clearFor(things, { x, y: top, w, h: HUD.h }, 20) : 1);
   ctx.save();
 
   // Notes, round the whistle's ring (full: a whistle is ready).
   const lx = safe.left + HUD.side;
+  ctx.globalAlpha = clear(lx, HUD.notesW);
   tag(ctx, lx, top, HUD.notesW, HUD.h);
   const ix = lx + 30;
   ctx.lineWidth = 4.5;
@@ -160,6 +198,7 @@ export function drawHUD(ctx, game, safe) {
   noteGlyph(ctx, ix + 1, cy + 1, 22 * (1 + game.beat * 0.1), C.paper, C.ink);
   // Notes collected (the style bonus is no note).
   spacedText(ctx, `\u00D7 ${game.notes}`, lx + 58, cy + 2, 28, 1, { align: "left" });
+  ctx.globalAlpha = 1;
 
   // The combo: its count on a badge, whose ring runs down as the combo's
   // time does.
@@ -194,17 +233,20 @@ export function drawHUD(ctx, game, safe) {
   }
 
   // Distance.
+  ctx.globalAlpha = clear(W / 2 - HUD.distW / 2, HUD.distW);
   tag(ctx, W / 2 - HUD.distW / 2, top, HUD.distW, HUD.h);
   spacedText(ctx, `${game.distanceFt} FT`, W / 2, cy + 2, 28, 3);
+  ctx.globalAlpha = 1;
 
   // The Captain: how close he is. Past the danger mark his tag turns
   // paper (the HUD's one accent) and throbs on the beat.
-  const pb = pauseButtonRect(safe);
+  const pd = pauseDisc(safe);
   const mw = HUD.capW;
-  const mx = pb.x - HUD.capGap - mw;
+  const mx = pd.x - pd.r - 1 - HUD.capGap - mw;
   const m = Math.max(0, game.meter / 100);
   const danger = m > HUD.danger;
   ctx.save();
+  ctx.globalAlpha = clear(mx, mw);
   if (danger) {
     const s = 1 + 0.045 * game.beat;
     ctx.translate(mx + mw / 2, cy);
@@ -242,10 +284,11 @@ export function drawHUD(ctx, game, safe) {
   ctx.restore();
 
   // Pause button.
-  const px = pb.x + pb.w / 2;
-  const py = pb.y + pb.h / 2;
+  const px = pd.x;
+  const py = pd.y;
+  ctx.globalAlpha = clear(px - pd.r, pd.r * 2);
   ctx.beginPath();
-  ctx.arc(px, py, 28, 0, TAU);
+  ctx.arc(px, py, pd.r, 0, TAU);
   ctx.fillStyle = C.ink;
   ctx.fill();
   ctx.beginPath();
@@ -265,14 +308,27 @@ export function drawHUD(ctx, game, safe) {
 //
 // A tutorial card: a small framed card (ink, its rules in paper) that hangs
 // just under the HUD's top row, between its columns, above the hooks (they
-// hang at y 200) and the hero's head on all but the highest jumps. When he
-// does rise into it, it fades so he stays in sight. game: for where the
-// hero is (optional).
+// hang at y 200) and the hero's head on all but the highest jumps. When he,
+// or a note, reel, pickup or hook grip still ahead of him, reaches into it,
+// it fades so they stay in sight. game: for where they are (optional). It
+// is not drawn under the pause card (drawPause): its clock stands still
+// meanwhile, and it shows again when play goes on.
 
 const HINT = Object.freeze({ k: 0.55, size: 24, spacing: 2.5, min: 18, padX: 18, padY: 8 });
 
+// The hero's art round his feet, by pose (x0, y0, x1, y1 at scale 1); any
+// other pose: the most any of them reaches.
+const HERO_BOX = { run: [-60, -198, 90, 6], jump: [-77, -186, 74, 19], dive: [-59, -225, 65, 7], slide: [-168, -60, 87, 0] };
+const HERO_ANY = [-77, -225, 90, 19];
+
+// Frames drawn (drawHUD counts them) and the last one the pause card was
+// drawn in: a hint is drawn before the pause card in a frame, so this is
+// how it knows the game is paused.
+let hudFrame = 0;
+let pausedFrame = -1;
+
 export function drawHint(ctx, hintState, coarse, safe = { top: 0, left: 0, right: 0 }, game = null) {
-  if (!hintState) return;
+  if (!hintState || pausedFrame === hudFrame) return;
   const t = hintState.t;
   // It fades in over its first 0.2 s and out over the last CONFIG.hintFade
   // before it ends (end: when it goes, game.showHint).
@@ -293,11 +349,19 @@ export function drawHint(ctx, hintState, coarse, safe = { top: 0, left: 0, right
   const x = Math.round(W / 2 - w / 2);
   const y = safe.top + HUD.top + HUD.h + HUD.rowGap;
   if (game) {
+    // He, and what he is after, stay in sight: the card fades to 0.35 by
+    // 30 px in (the things count from 8 px round it).
     const hero = game.hero;
+    const k = CONFIG.heroScale;
+    const b = HERO_BOX[game.heroPose?.()] ?? HERO_ANY;
     const hx = hero.x - game.camX;
-    const top = hero.y - CONFIG.heroArtHeight * CONFIG.heroScale;
-    const into = Math.min(y + h - top, hx + 45 - x, x + w - (hx - 45)); // how far into the card he reaches
-    if (into > 0) a *= 1 - 0.65 * Math.min(1, into / 30);
+    const card = { x, y, w, h };
+    const things = thingsAbove(game, y + h + 8);
+    const cam = game.camX;
+    for (const g of game.level?.hooks ?? []) if (g.y - 18 < y + h + 8) things.push([g.x - 18 - cam, g.y - 18, g.x + 18 - cam, g.y + 18]);
+    const him = clearFor([[hx + b[0] * k, hero.y + b[1] * k, hx + b[2] * k, hero.y + b[3] * k]], card, 30);
+    const them = things.length ? clearFor(things, card, 30, 0.65, 8) : 1;
+    a *= Math.max(0.35, him * them);
   }
   ctx.globalAlpha = a;
   smallFrame(ctx, { x, y, w, h }, HINT.k, { color: C.paper, fill: C.ink });
@@ -308,20 +372,21 @@ export function drawHint(ctx, hintState, coarse, safe = { top: 0, left: 0, right
 // ---------------------------------------------------------------- pause
 
 const PAUSE_BUTTONS = [
-  { id: "resume", y: 248 },
-  { id: "sound", y: 334 },
-  { id: "restart", y: 420 },
+  { id: "resume", y: 236 },
+  { id: "sound", y: 326 },
+  { id: "restart", y: 416 },
   { id: "map", y: 506 },
 ];
 
-// 60 px pills, 86 px apart; pad 13 makes each an 86 px target (46.6 CSS px
-// on an 844 x 390 phone, 44.7 on a 667 x 375 one) that meets the next
+// 60 px pills, 90 px apart; pad 15 makes each a 90 px target (45 CSS px on
+// a 360 px tall phone, 48.7 on an 844 x 390 one) that meets the next
 // without overlapping it. main.js tests them with inside(), which reads pad.
 export function pauseButtons() {
-  return PAUSE_BUTTONS.map((b) => ({ id: b.id, x: W / 2 - 170, y: b.y, w: 340, h: 60, pad: 13 }));
+  return PAUSE_BUTTONS.map((b) => ({ id: b.id, x: W / 2 - 170, y: b.y, w: 340, h: 60, pad: 15 }));
 }
 
 export function drawPause(ctx, muted) {
+  pausedFrame = hudFrame;
   ctx.globalAlpha = 0.8;
   ctx.fillStyle = C.ink;
   ctx.fillRect(0, 0, W, H);
@@ -331,8 +396,8 @@ export function drawPause(ctx, muted) {
   ctx.fillRect(W / 2 - 300, 90, 600, 530);
   const m = FRAME.inset - FRAME.outer / 2;
   boldFrame(ctx, { x: W / 2 - 300 - m, y: 90 - m, w: 600 + 2 * m, h: 530 + 2 * m }, { color: C.paper });
-  spacedText(ctx, "INTERMISSION", W / 2, 168, 44, 8);
-  divider(ctx, W / 2, 216, 150);
+  spacedText(ctx, "INTERMISSION", W / 2, 156, 44, 8);
+  divider(ctx, W / 2, 200, 150);
   const labels = { resume: "RESUME", sound: muted ? "SOUND: OFF" : "SOUND: ON", restart: "RESTART", map: "MAP" };
-  for (const b of pauseButtons()) button(ctx, b, labels[b.id], { primary: b.id === "resume", size: 26, spacing: 4 });
+  for (const b of pauseButtons()) button(ctx, b, labels[b.id], { primary: b.id === "resume", size: 24, spacing: 4 });
 }

@@ -1,19 +1,54 @@
-// Particles and pop-up text in world space.
-import { PALETTE as C, SERIF } from "./art/palette.js";
+// Particles, accents and pop-up words in world space.
+//
+// Words about the hero (Game.heroPop and the fall words: align "right") are
+// gameplay feedback, chiefly the style combo's words. They all wear one look,
+// the word tag (screens/common.js), with a running combo's count on a badge.
+// Each keeps the place on screen where it appeared, behind his back, so it
+// can be read at run speed, and a newer word takes over from an older one.
+//
+// Words the engine pops at a thing in the playfield (align "center": a
+// barrel's POP!, a lever's CRASH!, a pickup's name, a WHAM!) are sound
+// effects and labels. They are drawn as wordless cartoon accents in the
+// kit's lines, at the same place and moment. A springboard's bounce gets
+// one too (BOING: three speed arcs fanning up and a squash ring), and a
+// balloon's a POP: a paper starburst and three flying scraps.
+import { PALETTE as C } from "./art/palette.js";
 import { TAU, noteGlyph, roundRect } from "./art/draw.js";
+import { LINE, cel, ink } from "./art/ink.js";
+import { POWER_NAMES, instrument } from "./entities/mechanics.js";
+import { reelIcon, wordTag, wordTagWidth } from "./screens/common.js";
 import { CONFIG } from "./config.js";
+
+// The accent each playfield word becomes (see accentOf).
+const ACCENT_OF = new Map([
+  ["POP!", "pop"],
+  ["WHAM!", "wham"],
+  ["FILM REEL!", "reel"],
+]);
+for (const [kind, name] of Object.entries(POWER_NAMES)) ACCENT_OF.set(name, `power:${kind}`);
+const accentOf = (text) => ACCENT_OF.get(text) ?? (text.startsWith("CRASH!") ? "crash" : null);
+
+// How long each accent lasts (a word lasted 0.9 s).
+const ACCENT_LIFE = { boing: 0.45, pop: 0.6, wham: 0.55, crash: 0.9, reel: 0.9, power: 0.9 };
+
+// A word tag's size: bigger as the combo builds.
+const TAG = { size: 22, mid: 24, top: 26, spacing: 2, rise: 46, margin: 10, minSize: 18 };
 
 export class FX {
   constructor() {
     this.parts = [];
     this.pops = [];
     this.rings = [];
+    this.accents = [];
+    this.lastDust = null;
   }
 
   reset() {
     this.parts = [];
     this.pops = [];
     this.rings = [];
+    this.accents = [];
+    this.lastDust = null;
   }
 
   splash(x, size = 1) {
@@ -28,14 +63,19 @@ export class FX {
   }
 
   splinters(x, y, quiet = false) {
-    for (let i = 0; i < 14; i++) {
+    // A balloon (quiet: its bounce says POP! behind the hero) just bursts;
+    // a barrel flies apart into staves as well.
+    for (let i = 0; i < (quiet ? 0 : 14); i++) {
       this.parts.push({
         kind: "splinter", x, y, vx: (Math.random() - 0.5) * 520, vy: -200 - Math.random() * 380,
         r: 6 + Math.random() * 10, rot: Math.random() * TAU, vr: (Math.random() - 0.5) * 20,
         life: 0, max: 1.1, g: 1500,
       });
     }
-    if (!quiet) this.pop(x, y - 30, "POP!");
+    // The POP accent: a barrel's just above it, where its word was; a
+    // balloon's at its middle.
+    if (quiet) this.accent("pop", x, y + 10);
+    else this.pop(x, y - 30, "POP!");
   }
 
   debris(x, y) {
@@ -73,6 +113,7 @@ export class FX {
 
   // A puff of dust; size scales the cloud (a landing from a dive is bigger).
   dust(x, y, size = 1) {
+    this.lastDust = { x, y };
     for (let i = 0; i < 6 * size; i++) {
       this.parts.push({
         kind: "dust", x: x + (Math.random() - 0.5) * 30 * size, y: y - 4, vx: (Math.random() - 0.5) * 140 * size, vy: -30 - Math.random() * 50 * size,
@@ -96,9 +137,35 @@ export class FX {
   }
 
   // A rising word. align "right" puts its right end at x (words about the
-  // hero go behind his back; see Game.heroPop).
+  // hero go behind his back; see Game.heroPop). A word popped at a thing in
+  // the playfield becomes its accent instead.
   pop(x, y, text, align = "center") {
+    const kind = align === "center" ? accentOf(text) : null;
+    if (kind) {
+      this.accent(kind, x, y);
+      return;
+    }
+    // A bounce off a springboard (or a stunned critter) puffs dust at the
+    // pad and then says BOING!: the BOING accent goes where the dust went.
+    if (align === "right" && text.startsWith("BOING!") && this.lastDust) this.accent("boing", this.lastDust.x, this.lastDust.y - 6);
+    // A newer word about the hero takes over: older ones clear out fast.
+    if (align === "right") for (const p of this.pops) if (p.align === "right") p.max = Math.min(p.max, p.life + 0.12);
     this.pops.push({ x, y, text, align, life: 0, max: 0.9 });
+  }
+
+  // A wordless accent (see the top of this file) at (x, y).
+  accent(kind, x, y) {
+    const base = kind.startsWith("power:") ? "power" : kind;
+    const seed = Math.random() * 1000;
+    const frags = [];
+    if (base === "pop") {
+      for (const a of [-2.45, -1.2, -0.35]) {
+        const b = a + (Math.random() - 0.5) * 0.3;
+        const v = 250 + Math.random() * 90;
+        frags.push({ vx: Math.cos(b) * v, vy: Math.sin(b) * v, rot: Math.random() * TAU, vr: (Math.random() - 0.5) * 14 });
+      }
+    }
+    this.accents.push({ kind, base, x, y, life: 0, max: ACCENT_LIFE[base], seed, frags });
   }
 
   update(dt) {
@@ -115,6 +182,9 @@ export class FX {
     this.rings = this.rings.filter((r) => r.life < r.max);
     for (const p of this.pops) p.life += dt;
     this.pops = this.pops.filter((p) => p.life < p.max);
+    for (const a of this.accents) a.life += dt;
+    this.accents = this.accents.filter((a) => a.life < a.max);
+    this.lastDust = null;
   }
 
   draw(ctx) {
@@ -209,20 +279,208 @@ export class FX {
       }
     }
     ctx.globalAlpha = 1;
-    for (const p of this.pops) {
-      const k = p.life / p.max;
-      ctx.globalAlpha = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
-      const y = p.y - k * 50;
-      ctx.font = `bold 26px ${SERIF}`;
-      ctx.textAlign = p.align;
-      ctx.textBaseline = "middle";
-      ctx.lineWidth = 6;
-      ctx.lineJoin = "round";
-      ctx.strokeStyle = C.paper;
-      ctx.strokeText(p.text, p.x, y);
-      ctx.fillStyle = C.ink;
-      ctx.fillText(p.text, p.x, y);
-    }
+    for (const a of this.accents) drawAccent(ctx, a);
+    ctx.globalAlpha = 1;
+    // The camera: where the screen's left edge is in the world.
+    const m = ctx.getTransform();
+    const camLeft = -m.e / m.a;
+    for (const p of this.pops) this.drawWord(ctx, p, camLeft);
     ctx.globalAlpha = 1;
   }
+
+  // One word. A word about the hero stays where it appeared on screen
+  // (screen x: p.sx, taken when it is first drawn, in the frame it pops).
+  drawWord(ctx, p, camLeft) {
+    const k = p.life / 0.9;
+    const fade = p.max - p.life < 0.12 && p.max < 0.9 ? (p.max - p.life) / 0.12 : 1;
+    const alpha = Math.min(fade, k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3);
+    if (alpha <= 0) return;
+    const hero = p.align === "right";
+    if (hero && p.sx === undefined) p.sx = p.x - camLeft;
+    let x = hero ? camLeft + p.sx : p.x;
+    // Ease out of the pop, then rise and slow.
+    const t = Math.min(1, p.life / 0.14);
+    const s = t < 1 ? 0.55 + 0.45 * t + Math.sin(t * Math.PI) * 0.16 : 1;
+    const y = p.y - TAG.rise * (1 - (1 - k) * (1 - k));
+    const m = /^(.*?)\s*(\u00D7\d+)$/.exec(p.text);
+    const word = m ? m[1] : p.text;
+    const count = m ? m[2] : null;
+    const n = count ? Number(count.slice(1)) : 1;
+    let size = n >= 8 ? TAG.top : n >= 4 ? TAG.mid : TAG.size;
+    if (hero) {
+      // A long word shrinks (to 18 px at the least) before it would leave
+      // the screen on the left; then it moves right a little.
+      const room = p.sx - TAG.margin;
+      const width = () => wordTagWidth(ctx, word, { size, spacing: TAG.spacing, count });
+      while (width() > room && size > TAG.minSize) size -= 1;
+      x += Math.max(0, Math.min(24, width() - room));
+    }
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    // Bigger combos tip back a touch; it all turns and grows about the
+    // tag's right end, so it never reaches into his back.
+    if (hero && n >= 4) ctx.rotate(-0.06);
+    ctx.scale(s, s);
+    wordTag(ctx, 0, 0, word, { size, spacing: TAG.spacing, align: hero ? "right" : "center", count });
+    ctx.restore();
+  }
+}
+
+// ---------------------------------------------------------------- accents
+
+// A paper starburst with a silver cel shadow and an ink outline: n points of
+// radius r (jag: how ragged the points are), turned by rot.
+function burst(ctx, x, y, r, n, jag, seed, rot, line = LINE.prop) {
+  const p = new Path2D();
+  for (let i = 0; i < n * 2; i++) {
+    const a = rot + (i * Math.PI) / n;
+    const h = Math.abs(Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453) % 1;
+    const rr = i % 2 === 0 ? r * (1 - jag * h) : r * (0.5 + 0.08 * h);
+    if (i === 0) p.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    else p.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  p.closePath();
+  cel(ctx, p, { fill: C.paper, shade: C.silver, depth: Math.max(3, r * 0.14) });
+  ink(ctx, p, line);
+}
+
+// An ink stroke with a paper casing, so it reads over dark scenery too.
+function cased(ctx, trace, w) {
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = C.paper;
+  ctx.lineWidth = w + 4;
+  trace();
+  ctx.stroke();
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = w;
+  trace();
+  ctx.stroke();
+}
+
+// Short impact strokes round a burst, from r0 to r1, n of them.
+function impact(ctx, x, y, r0, r1, n, rot, w = LINE.prop) {
+  cased(ctx, () => {
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const a = rot + (i * TAU) / n;
+      ctx.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0);
+      ctx.lineTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1);
+    }
+  }, w);
+}
+
+const easeOut = (t) => 1 - (1 - t) * (1 - t);
+// 0 -> 1 with a little overshoot, over the first `d` s.
+const popIn = (life, d) => {
+  const t = Math.min(1, life / d);
+  return t < 1 ? 0.35 + 0.65 * t + Math.sin(t * Math.PI) * 0.25 : 1;
+};
+
+function drawAccent(ctx, a) {
+  const k = a.life / a.max;
+  const { x, y } = a;
+  ctx.save();
+  if (a.base === "boing") {
+    // Three short speed arcs fanning up from the pad, and a squash ring.
+    const e = easeOut(k);
+    ctx.globalAlpha = k < 0.55 ? 1 : 1 - (k - 0.55) / 0.45;
+    cased(ctx, () => {
+      ctx.beginPath();
+      ctx.ellipse(x, y + 2, 30 + e * 44, 6 + e * 8, 0, 0, TAU);
+    }, LINE.small);
+    const r0 = 34 + e * 30;
+    const len = 30 * (1 - k * 0.5);
+    cased(ctx, () => {
+      ctx.beginPath();
+      for (const ang of [-2.25, -Math.PI / 2, -0.89]) {
+        // Near-radial strokes; the side ones curve a little outward.
+        const bow = (ang + Math.PI / 2) * 0.16;
+        ctx.moveTo(x + Math.cos(ang) * r0, y + Math.sin(ang) * r0);
+        ctx.quadraticCurveTo(
+          x + Math.cos(ang - bow) * (r0 + len * 0.5), y + Math.sin(ang - bow) * (r0 + len * 0.5),
+          x + Math.cos(ang) * (r0 + len), y + Math.sin(ang) * (r0 + len),
+        );
+      }
+    }, LINE.prop);
+  } else if (a.base === "pop") {
+    // A paper starburst that flashes out and shrinks away, and three scraps.
+    const g = a.life < 0.07 ? 0.45 + (a.life / 0.07) * 0.75 : a.life < 0.2 ? 1.2 - ((a.life - 0.07) / 0.13) * 0.2 : Math.max(0, 1 - (a.life - 0.26) / 0.16);
+    ctx.save();
+    ctx.globalAlpha = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4;
+    // The scraps fly out from behind the burst's rim.
+    for (const f of a.frags) {
+      const t = a.life;
+      const v = Math.hypot(f.vx, f.vy);
+      const fx = x + (f.vx / v) * 20 + f.vx * t;
+      const fy = y + (f.vy / v) * 20 + f.vy * t + 450 * t * t;
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(f.rot + f.vr * t);
+      const p = new Path2D();
+      p.moveTo(-11, -3);
+      p.quadraticCurveTo(0, -12, 12, -3);
+      p.lineTo(4, 8);
+      p.closePath();
+      ctx.fillStyle = C.paper;
+      ctx.fill(p);
+      ink(ctx, p, LINE.detail);
+      ctx.restore();
+    }
+    ctx.restore();
+    if (g > 0) burst(ctx, x, y, 40 * Math.min(1.2, g), 8, 0.2, a.seed, a.seed);
+  } else if (a.base === "wham" || a.base === "crash") {
+    // A ragged impact burst with strokes flying off it.
+    const big = a.base === "crash";
+    const r = big ? 56 : 36;
+    const g = popIn(a.life, 0.1);
+    ctx.globalAlpha = k < 0.65 ? 1 : 1 - (k - 0.65) / 0.35;
+    const e = easeOut(Math.min(1, a.life / 0.3));
+    impact(ctx, x, y, r * (1.05 + e * 0.35), r * (1.3 + e * 0.6), big ? 7 : 5, a.seed);
+    burst(ctx, x, y, r * g, big ? 11 : 8, 0.3, a.seed, a.seed * 0.7);
+    // The heart of the blow: a small ragged ink burst.
+    ctx.fillStyle = C.ink;
+    ctx.beginPath();
+    for (let i = 0; i < 14; i++) {
+      const an = a.seed * 1.3 + (i * Math.PI) / 7;
+      const h = Math.abs(Math.sin(a.seed * 7.1 + i * 3.7) * 9137.3) % 1;
+      const rr = (i % 2 === 0 ? r * (0.3 + 0.12 * h) : r * 0.15) * g;
+      ctx.lineTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // A pickup: its emblem pops up, rises as its word did and fades out.
+    const g = popIn(a.life, 0.14);
+    const yy = y - TAG.rise * easeOut(k);
+    ctx.globalAlpha = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
+    if (a.life < 0.3) {
+      const e = easeOut(a.life / 0.3);
+      ctx.save();
+      ctx.globalAlpha *= 1 - e;
+      impact(ctx, x, yy, 30 + e * 16, 40 + e * 26, 8, a.seed, LINE.small);
+      ctx.restore();
+    }
+    ctx.translate(x, yy);
+    ctx.scale(g, g);
+    if (a.base === "reel") {
+      reelIcon(ctx, 0, 0, 20, { fill: C.ink, rim: C.paper, spin: a.life * 5 });
+      ctx.beginPath();
+      ctx.arc(0, 0, 24.4, 0, TAU);
+      ctx.lineWidth = LINE.small;
+      ctx.strokeStyle = C.ink;
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(0, 0, 26, 0, TAU);
+      ctx.fillStyle = C.paper;
+      ctx.fill();
+      ctx.lineWidth = LINE.small;
+      ctx.strokeStyle = C.ink;
+      ctx.stroke();
+      instrument(ctx, a.kind.slice(6), 0, 1, 0.82);
+    }
+  }
+  ctx.restore();
 }

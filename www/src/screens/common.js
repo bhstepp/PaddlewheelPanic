@@ -12,7 +12,7 @@
 // booth, the rectangle's own `pad` on the cards; see inside()), so that every
 // target is at least 44 CSS px tall on a phone held sideways.
 import { PALETTE as C, SERIF } from "../art/palette.js";
-import { TAU, roundRect, spacedText } from "../art/draw.js";
+import { TAU, roundRect, spacedText, noteGlyph } from "../art/draw.js";
 import { CONFIG } from "../config.js";
 
 // ---------------------------------------------------------------- frame
@@ -213,4 +213,169 @@ export function starRow(ctx, x, y, n, r = 9, dark = false) {
     ctx.stroke();
   }
   ctx.restore();
+}
+
+// ---------------------------------------------------------------- play screen
+//
+// The play screen's members of the family. The HUD's readouts and the words
+// that pop about the hero are tags: ink pills with a paper keyline just
+// inside the edge (the ink carries them over light scenery, the keyline over
+// dark). A count rides on a round paper badge with an ink ring. A hint card
+// wears the frame at a smaller scale.
+
+// The frame at scale k (0 < k < 1) in box r, for small cards: the gap and
+// the bosses shrink with k, but the outer rule stays bold (4 px, a prop's
+// line, at the least) and the inner one 2 px at the least. The outer rule's
+// outer edge lies `edge` px inside r, so a card filled with `fill` keeps a
+// thin margin that parts the rule from whatever lies behind the card.
+export function smallFrame(ctx, r, k, { color = C.paper, fill = null, edge = 4 } = {}) {
+  const f = smallFrameSize(k, edge);
+  const x = r.x + f.m;
+  const y = r.y + f.m;
+  const w = r.w - f.m * 2;
+  const h = r.h - f.m * 2;
+  ctx.save();
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+  }
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = f.outer;
+  ctx.strokeRect(x, y, w, h);
+  ctx.lineWidth = f.inner;
+  ctx.strokeRect(x + f.gap, y + f.gap, w - f.gap * 2, h - f.gap * 2);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (const [bx, by] of [[x + f.at, y + f.at], [x + w - f.at, y + f.at], [x + f.at, y + h - f.at], [x + w - f.at, y + h - f.at]]) {
+    ctx.moveTo(bx + f.boss, by);
+    ctx.arc(bx, by, f.boss, 0, TAU);
+  }
+  ctx.fill();
+  ctx.restore();
+}
+
+// smallFrame()'s measures. inset: how far in from the box's edge its
+// content may start (the inner rule's inner edge).
+export function smallFrameSize(k, edge = 4) {
+  const outer = Math.max(4, FRAME.outer * k);
+  const inner = Math.max(2, FRAME.inner * k);
+  const gap = Math.max(FRAME.gap * k, (outer + inner) / 2 + 3);
+  const m = edge + outer / 2; // from the box's edge to the outer rule's middle
+  return { outer, inner, gap, m, boss: Math.max(5, FRAME.boss * k), at: FRAME.bossAt * k, inset: m + gap + inner / 2 };
+}
+
+// The keyline's width and how far inside a tag's edge it runs.
+export const KEYLINE = Object.freeze({ width: 2.5, inset: 4 });
+
+// A tag: an ink pill (round ends) with a paper keyline. invert: a paper pill
+// with an ink rim and an ink keyline, the HUD's one accent (the Captain in
+// striking distance).
+export function tag(ctx, x, y, w, h, { invert = false } = {}) {
+  const ground = invert ? C.paper : C.ink;
+  const line = invert ? C.ink : C.paper;
+  const k = KEYLINE.inset;
+  ctx.save();
+  roundRect(ctx, x, y, w, h, h / 2);
+  ctx.fillStyle = ground;
+  ctx.fill();
+  if (invert) {
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = C.ink;
+    ctx.stroke();
+  }
+  roundRect(ctx, x + k, y + k, w - k * 2, h - k * 2, h / 2 - k);
+  ctx.lineWidth = KEYLINE.width;
+  ctx.strokeStyle = line;
+  ctx.stroke();
+  ctx.restore();
+}
+
+// A count on a round paper badge with a 3 px ink ring, centred at (x, y),
+// r its outer radius. left (0..1): how much of the ring stays ink, from the
+// top round clockwise; the rest turns slate (a combo's time running out).
+export function badge(ctx, x, y, r, text, { size = Math.round(r * 1.02), left = 1 } = {}) {
+  const ring = 3;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r - ring / 2, 0, TAU);
+  ctx.fillStyle = C.paper;
+  ctx.fill();
+  ctx.lineWidth = ring;
+  ctx.strokeStyle = C.ink;
+  ctx.stroke();
+  if (left < 1) {
+    const a0 = -Math.PI / 2 + TAU * Math.max(0, left);
+    ctx.beginPath();
+    ctx.arc(x, y, r - ring / 2, a0, Math.PI * 1.5);
+    ctx.strokeStyle = C.slate;
+    ctx.stroke();
+  }
+  // "×" sits a little smaller than the figure after it.
+  const m = /^\u00D7(.*)$/.exec(text);
+  if (m) {
+    const xs = Math.round(size * 0.8);
+    ctx.font = `bold ${size}px ${SERIF}`;
+    const wn = ctx.measureText(m[1]).width;
+    ctx.font = `bold ${xs}px ${SERIF}`;
+    const wx = ctx.measureText("\u00D7").width;
+    const x0 = x - (wn + wx) / 2;
+    spacedText(ctx, "\u00D7", x0, y + size * 0.08, xs, 0, { align: "left", color: C.ink });
+    spacedText(ctx, m[1], x0 + wx, y + size * 0.05, size, 0, { align: "left", color: C.ink });
+  } else {
+    spacedText(ctx, text, x, y + size * 0.05, size, 0, { color: C.ink });
+  }
+  ctx.restore();
+}
+
+// Width of `text` in spaced bold capitals (as spacedText draws it).
+export function spacedWidth(ctx, text, size, spacing) {
+  ctx.font = `bold ${size}px ${SERIF}`;
+  const chars = [...text];
+  let w = spacing * (chars.length - 1);
+  for (const ch of chars) w += ctx.measureText(ch).width;
+  return w;
+}
+
+// A word on a tag: spaced paper capitals, a leading "\u266A" drawn as the
+// game's note glyph, and a count (such as "\u00D73") on a badge that rides
+// the tag's right end. The group is drawn about anchor x (align "left",
+// "center" or "right": its left edge, middle or right edge there), centred
+// on y. left: as for badge(). Returns the group's width.
+export function wordTag(ctx, x, y, text, { size = 22, spacing = 2, align = "center", count = null, left = 1 } = {}) {
+  const L = tagLayout(ctx, text, size, spacing, count);
+  const x0 = align === "left" ? x : align === "right" ? x - L.full : x - L.full / 2;
+  tag(ctx, x0, y - L.h / 2, L.tw, L.h);
+  let cx = x0 + L.pad;
+  if (L.note) {
+    noteGlyph(ctx, cx + L.nw * 0.4, y - size * 0.02, size * 1.04, C.paper, C.ink);
+    cx += L.nw + L.gap;
+  }
+  if (L.word) spacedText(ctx, L.word, cx, y + size * 0.06, size, spacing, { align: "left" });
+  if (count) badge(ctx, x0 + L.tw - L.r * 0.25, y, L.r, count, { left });
+  return L.full;
+}
+
+// The width wordTag() would draw.
+export function wordTagWidth(ctx, text, { size = 22, spacing = 2, count = null } = {}) {
+  return tagLayout(ctx, text, size, spacing, count).full;
+}
+
+function tagLayout(ctx, text, size, spacing, count) {
+  const h = Math.round(size * 1.7);
+  const pad = h * 0.48;
+  let word = text;
+  let note = false;
+  if (word.startsWith("\u266A")) {
+    note = true;
+    word = word.slice(1).trim();
+  }
+  const nw = note ? size * 0.74 : 0; // the glyph's width
+  const gap = note && word ? size * 0.62 : 0;
+  const ww = word ? spacedWidth(ctx, word, size, spacing) : 0;
+  const r = count ? Math.round(h * 0.62) : 0; // the badge's radius
+  // The badge's centre sits r / 4 in from the tag's right end, a clear step
+  // after the word.
+  const tw = pad + nw + gap + ww + (count ? r * 1.25 + (word ? 6 : 14) : pad);
+  return { h, pad, word, note, nw, gap, r, tw, full: tw + (count ? r * 0.75 : 0) };
 }
